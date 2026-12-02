@@ -14,9 +14,9 @@ final class VoidAuthRuntimeConfigTest {
         var config = VoidAuthRuntimeConfig.load(write("language: pt-BR\n"));
         assertEquals(45, config.loginTimeoutSeconds());
         assertEquals("minecraft:entity.player.levelup", config.successSound());
-        assertEquals(3, config.maximumFailures());
+        assertEquals(1, config.maximumFailures());
         assertEquals(300, config.windowSeconds());
-        assertEquals(30, config.cooldownSeconds());
+        assertEquals(1, config.cooldownSeconds());
         assertEquals(5, config.maximumPerIp());
     }
 

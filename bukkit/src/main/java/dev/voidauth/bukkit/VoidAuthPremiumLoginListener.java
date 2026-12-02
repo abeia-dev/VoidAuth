@@ -9,12 +9,14 @@ import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.player.User;
 import com.github.retrooper.packetevents.wrapper.login.client.WrapperLoginClientEncryptionResponse;
 import com.github.retrooper.packetevents.wrapper.login.client.WrapperLoginClientLoginStart;
+import com.github.retrooper.packetevents.wrapper.login.server.WrapperLoginServerDisconnect;
 import com.github.retrooper.packetevents.wrapper.login.server.WrapperLoginServerEncryptionRequest;
 import dev.voidauth.core.VoidAuthLoginChallenge;
 import dev.voidauth.core.VoidAuthProfileVerifier;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPipeline;
 import io.netty.handler.codec.MessageToByteEncoder;
@@ -34,9 +36,17 @@ import java.util.function.BiPredicate;
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+import net.kyori.adventure.text.Component;
 
 /** Per-connection Mojang proof for direct mixed login on an offline-mode Paper server. */
 final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
+    private static final String MSG_PREMIUM_PROOF = "VoidAuth: this original account requires a valid Microsoft "
+            + "session. Connect with your original account.";
+    private static final String MSG_UNAVAILABLE = "VoidAuth: account verification is temporarily unavailable. "
+            + "Please try again in a moment.";
+    private static final String MSG_REJECTED = "VoidAuth: login rejected.";
+    private static final String MSG_BUSY = "VoidAuth: another login is already in progress.";
+
     private record Pending(String name, UUID clientUuid, UUID mojangUuid, ClientVersion version,
             VoidAuthLoginChallenge challenge) { }
     private record Ticket(UUID mojangUuid, long expiresAt) { }
@@ -96,13 +106,17 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
             return;
         }
         event.setCancelled(true);
-        if (inflight.putIfAbsent(channel, true) != null) { disconnect(channel); return; }
+        if (inflight.putIfAbsent(channel, true) != null) { disconnect(user, MSG_BUSY); return; }
         try {
             workers.execute(() -> {
                 var currentVerifier = verifier;
-                if (currentVerifier == null) { disconnect(channel); return; }
+                if (currentVerifier == null) { disconnect(user, MSG_UNAVAILABLE); return; }
                 VoidAuthProfileVerifier.Result result = currentVerifier.lookup(name);
-                if (result == null || result.status() == null) { disconnect(channel); return; }
+                if (result == null || result.status() == null
+                        || result.status() == VoidAuthProfileVerifier.Status.UNAVAILABLE) {
+                    disconnect(user, MSG_UNAVAILABLE);
+                    return;
+                }
                 if (result.status() == VoidAuthProfileVerifier.Status.OFFLINE) {
                     inflight.remove(channel);
                     resume(user, name, version, clientUuid);
@@ -114,10 +128,11 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
                         challenges.put(channel, new Pending(name, clientUuid, result.uuid(), version, challenge));
                         user.sendPacket(new WrapperLoginServerEncryptionRequest(
                                 "", challenge.publicKey(), challenge.verifyToken(), true));
-                    } catch (GeneralSecurityException ex) { disconnect(channel); }
-                } else disconnect(channel);
+                    } catch (GeneralSecurityException ex) { disconnect(user, MSG_REJECTED); }
+                } else disconnect(user, result.status() == VoidAuthProfileVerifier.Status.PREMIUM
+                        ? MSG_PREMIUM_PROOF : MSG_REJECTED);
             });
-        } catch (RejectedExecutionException ex) { disconnect(channel); }
+        } catch (RejectedExecutionException ex) { disconnect(user, MSG_REJECTED); }
     }
 
     private void finish(PacketReceiveEvent event) {
@@ -128,33 +143,41 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
         event.setCancelled(true);
         var packet = new WrapperLoginClientEncryptionResponse(event);
         var token = packet.getEncryptedVerifyToken();
-        if (token.isEmpty()) { disconnect(channel); return; }
+        if (token.isEmpty()) { disconnect(user, MSG_PREMIUM_PROOF); return; }
         var opened = pending.challenge().openResponse(packet.getEncryptedSharedSecret(), token.get());
-        if (opened.isEmpty()) { disconnect(channel); return; }
+        if (opened.isEmpty()) { disconnect(user, MSG_PREMIUM_PROOF); return; }
         try (var proof = opened.get()) {
             byte[] secret = proof.sharedSecret();
             try {
                 installEncryption(channel, secret);
             } catch (GeneralSecurityException | RuntimeException ex) {
-                disconnect(channel);
+                disconnect(user, MSG_REJECTED);
                 return;
             } finally { Arrays.fill(secret, (byte) 0); }
             String hash = proof.serverHash();
             try {
                 workers.execute(() -> {
                     var currentVerifier = verifier;
-                    if (currentVerifier == null) { disconnect(channel); return; }
+                    if (currentVerifier == null) { disconnect(user, MSG_UNAVAILABLE); return; }
                     var result = currentVerifier.hasJoined(pending.name(), pending.mojangUuid(), hash);
-                    if (result == null || result.status() != VoidAuthProfileVerifier.Status.VERIFIED
+                    if (result == null || result.status() == null
+                            || result.status() == VoidAuthProfileVerifier.Status.UNAVAILABLE) {
+                        disconnect(user, MSG_UNAVAILABLE);
+                        return;
+                    }
+                    if (result.status() != VoidAuthProfileVerifier.Status.VERIFIED
                             || !pending.mojangUuid().equals(result.uuid()) || result.name() == null
-                            || !pending.name().equalsIgnoreCase(result.name())) { disconnect(channel); return; }
+                            || !pending.name().equalsIgnoreCase(result.name())) {
+                        disconnect(user, MSG_PREMIUM_PROOF);
+                        return;
+                    }
                     String ip = ip(user);
-                    if (ip == null) { disconnect(channel); return; }
+                    if (ip == null) { disconnect(user, MSG_REJECTED); return; }
                     verified.put(key(pending.name(), ip), new Ticket(result.uuid(), clock.millis() + 30000));
                     inflight.remove(channel);
                     resume(user, pending.name(), pending.version(), pending.clientUuid());
                 });
-            } catch (RejectedExecutionException ex) { disconnect(channel); }
+            } catch (RejectedExecutionException ex) { disconnect(user, MSG_REJECTED); }
         }
     }
 
@@ -187,10 +210,22 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
         return name.toLowerCase(Locale.ROOT) + '@' + ip;
     }
 
-    private void disconnect(Object channel) {
+    private void disconnect(User user, String reason) {
+        Object channel = user.getChannel();
         inflight.remove(channel);
         challenges.remove(channel);
-        ((Channel) channel).close();
+        Channel ch = (Channel) channel;
+        Runnable task = () -> {
+            if (ch.isActive()) {
+                user.sendPacket(new WrapperLoginServerDisconnect(Component.text(reason)));
+            }
+            ch.close();
+        };
+        if (ch.eventLoop().inEventLoop()) task.run();
+        else {
+            try { ch.eventLoop().execute(task); }
+            catch (RejectedExecutionException ex) { ch.close(); }
+        }
     }
 
     private static final class Decrypt extends MessageToMessageDecoder<ByteBuf> {

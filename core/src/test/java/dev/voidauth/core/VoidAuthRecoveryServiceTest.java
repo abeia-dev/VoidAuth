@@ -26,7 +26,7 @@ final class VoidAuthRecoveryServiceTest {
             var passwords = new VoidAuthPasswordStorage(8192, 1, 1);
             var auth = new VoidAuthAuthService(accounts, passwords, clock);
             assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.register(uuid, "RecoverUser",
-                    "first secret".toCharArray(), "first secret".toCharArray()));
+                    "first-secret".toCharArray(), "first-secret".toCharArray()));
             byte[] key = new byte[32];
             new SecureRandom().nextBytes(key);
             var recovery = new VoidAuthRecoveryService(accounts, sessions, passwords,
@@ -52,15 +52,15 @@ final class VoidAuthRecoveryServiceTest {
             now.set(now.get().plusSeconds(30));
             char[] code = VoidAuthTotp.code(secret, now.get().getEpochSecond()).toCharArray();
             assertEquals(VoidAuthRecoveryService.Result.SUCCESS, recovery.recover(uuid, code,
-                    "second secret".toCharArray(), "second secret".toCharArray(), address));
+                    "second-secret".toCharArray(), "second-secret".toCharArray(), address));
             assertFalse(autoLogin.eligible(uuid, address));
             assertFalse(sessions.isAuthenticated(uuid));
-            assertEquals(VoidAuthAuthService.Result.INVALID_PASSWORD, auth.login(uuid, "first secret".toCharArray()));
-            assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.login(uuid, "second secret".toCharArray()));
+            assertEquals(VoidAuthAuthService.Result.INVALID_PASSWORD, auth.login(uuid, "first-secret".toCharArray()));
+            assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.login(uuid, "second-secret".toCharArray()));
             assertEquals(VoidAuthRecoveryService.Result.INVALID_CODE, recovery.recover(uuid, code,
-                    "third secret".toCharArray(), "third secret".toCharArray(), address));
+                    "third-secret".toCharArray(), "third-secret".toCharArray(), address));
             assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.unregister(uuid,
-                    "second secret".toCharArray(), "second secret".toCharArray()));
+                    "second-secret".toCharArray(), "second-secret".toCharArray()));
             assertTrue(accounts.recovery(uuid).isEmpty());
         }
     }

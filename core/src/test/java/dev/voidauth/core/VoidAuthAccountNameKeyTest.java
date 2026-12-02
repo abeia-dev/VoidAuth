@@ -20,15 +20,15 @@ final class VoidAuthAccountNameKeyTest {
             UUID first = UUID.randomUUID();
             UUID second = UUID.randomUUID();
             assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.register(first, "MixedCase",
-                    "strong password".toCharArray(), "strong password".toCharArray()));
+                    "strong-password".toCharArray(), "strong-password".toCharArray()));
             assertEquals("MixedCase", store.findByName("mixedcase").orElseThrow().name());
             assertEquals(VoidAuthAuthService.Result.ALREADY_REGISTERED, auth.register(second, "MIXEDCASE",
-                    "strong password".toCharArray(), "strong password".toCharArray()));
+                    "strong-password".toCharArray(), "strong-password".toCharArray()));
             assertTrue(store.find(second).isEmpty());
             assertEquals(VoidAuthAuthService.Result.SUCCESS,
-                    auth.unregister(first, "strong password".toCharArray(), "strong password".toCharArray()));
+                    auth.unregister(first, "strong-password".toCharArray(), "strong-password".toCharArray()));
             assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.register(second, "MIXEDCASE",
-                    "strong password".toCharArray(), "strong password".toCharArray()));
+                    "strong-password".toCharArray(), "strong-password".toCharArray()));
         }
     }
 

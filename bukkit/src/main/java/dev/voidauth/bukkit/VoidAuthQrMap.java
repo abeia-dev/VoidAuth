@@ -44,18 +44,45 @@ final class VoidAuthQrMap {
     }
 
     static int remove(JavaPlugin plugin, Player player) {
-        NamespacedKey marker = new NamespacedKey(plugin, "2fa_qr");
+        NamespacedKey marker = marker(plugin);
         int removed = 0;
         for (int slot = 0; slot < player.getInventory().getSize(); slot++) {
             ItemStack item = player.getInventory().getItem(slot);
-            if (item == null || !(item.getItemMeta() instanceof MapMeta meta)) continue;
-            if (meta.getPersistentDataContainer().has(marker, PersistentDataType.BYTE)) {
-                player.getInventory().setItem(slot, null);
-                removed++;
-            }
+            if (!isQrMap(plugin, item)) continue;
+            player.getInventory().setItem(slot, null);
+            removed++;
         }
         player.updateInventory();
         return removed;
+    }
+
+    /** Reports whether the stack is an authenticator QR map issued by this plugin. */
+    static boolean isQrMap(JavaPlugin plugin, ItemStack item) {
+        if (item == null) return false;
+        if (!(item.getItemMeta() instanceof MapMeta meta)) return false;
+        return meta.getPersistentDataContainer().has(marker(plugin), PersistentDataType.BYTE);
+    }
+
+    /**
+     * Removes every authenticator QR map from a collection of item stacks.
+     *
+     * <p>Stacks that are not marked as an authenticator QR map are left untouched.</p>
+     *
+     * @return the number of removed maps
+     */
+    static int removeFrom(JavaPlugin plugin, java.util.Collection<ItemStack> items) {
+        if (items == null || items.isEmpty()) return 0;
+        int removed = 0;
+        for (java.util.Iterator<ItemStack> iterator = items.iterator(); iterator.hasNext();) {
+            if (!isQrMap(plugin, iterator.next())) continue;
+            iterator.remove();
+            removed++;
+        }
+        return removed;
+    }
+
+    private static NamespacedKey marker(JavaPlugin plugin) {
+        return new NamespacedKey(plugin, "2fa_qr");
     }
 
     private static final class QrRenderer extends MapRenderer {

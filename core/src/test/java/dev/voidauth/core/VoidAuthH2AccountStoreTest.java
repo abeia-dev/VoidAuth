@@ -16,8 +16,8 @@ final class VoidAuthH2AccountStoreTest {
         try (VoidAuthAccountStore store = new VoidAuthAccountStore(url, "sa", "", 3)) {
             var auth = new VoidAuthAuthService(store, new VoidAuthPasswordStorage(8192, 1, 1), Clock.systemUTC());
             assertEquals(VoidAuthAuthService.Result.SUCCESS,
-                    auth.register(uuid, "H2Player", "strong password".toCharArray(), "strong password".toCharArray()));
-            assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.login(uuid, "strong password".toCharArray()));
+                    auth.register(uuid, "H2Player", "strong-password".toCharArray(), "strong-password".toCharArray()));
+            assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.login(uuid, "strong-password".toCharArray()));
         }
         try (VoidAuthAccountStore reopened = new VoidAuthAccountStore(url, "sa", "", 3)) {
             assertEquals("H2Player", reopened.find(uuid).orElseThrow().name());

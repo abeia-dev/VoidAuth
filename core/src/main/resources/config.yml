@@ -10,9 +10,9 @@ authentication:
   success-sound: minecraft:entity.player.levelup
   # Rate limit changes require restart. Cooldown increases after repeated failures.
   rate-limit:
-    maximum-failures: 3
+    maximum-failures: 1
     window-seconds: 300
-    cooldown-seconds: 30
+    cooldown-seconds: 1
   # Time allowed to register or log in after joining. Requires restart.
   login-timeout-seconds: 45
 connections:

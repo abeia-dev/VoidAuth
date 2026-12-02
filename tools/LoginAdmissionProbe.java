@@ -56,6 +56,13 @@ public final class LoginAdmissionProbe {
                         return;
                     } else {
                         System.out.println(name + ": login packet id=" + packetId);
+                        if (packetId == 1 && args.length > 3 && args[3].equals("premium-fail")) {
+                            var failure = new ByteArrayOutputStream();
+                            writeVarInt(failure, 1); // encryption response with an empty token
+                            writeVarInt(failure, 0);
+                            writeVarInt(failure, 0);
+                            sendCompressed(output, failure.toByteArray(), compression);
+                        }
                         if (packetId == 2) {
                             if (args.length > 2 && args[2].equals("play"))
                                 continueConfiguration(name, input, output, compression,

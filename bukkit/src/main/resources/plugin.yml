@@ -12,20 +12,27 @@ commands:
   register:
     aliases: [reg, registrar]
     usage: /register <password> <password>
+    permission: voidauth.use.register
   login:
-    aliases: [log, entrar]
+    aliases: [log, entrar, l]
     usage: /login <password>
+    permission: voidauth.use.login
   changepassword:
     aliases: [changepass, mudarsenha]
     usage: /changepassword <current> <new> <new>
+    permission: voidauth.use.changepassword
   logout:
     aliases: [sair]
     usage: /logout
+    permission: voidauth.use.logout
   unregister:
+    aliases: [unreg]
     usage: /unregister <password> <password>
+    permission: voidauth.use.unregister
   2fa:
     aliases: [recovery]
     usage: /2fa <setup|confirm <code>|recover <code> <new-password> <new-password>>
+    permission: voidauth.use.2fa
   forcelogin:
     usage: /forcelogin <nick>
     permission: voidauth.impersonate
@@ -46,6 +53,18 @@ permissions:
     default: op
   voidauth.command.import:
     default: op
+  voidauth.use.login:
+    default: true
+  voidauth.use.register:
+    default: true
+  voidauth.use.changepassword:
+    default: true
+  voidauth.use.unregister:
+    default: true
+  voidauth.use.2fa:
+    default: true
+  voidauth.use.logout:
+    default: true
   voidauth.*:
     default: op
     children:
@@ -59,6 +78,12 @@ permissions:
       voidauth.command.changepass: true
       voidauth.command.export: true
       voidauth.command.import: true
+      voidauth.use.login: true
+      voidauth.use.register: true
+      voidauth.use.changepassword: true
+      voidauth.use.unregister: true
+      voidauth.use.2fa: true
+      voidauth.use.logout: true
   voidauth.admin:
     default: op
   voidauth.impersonate:

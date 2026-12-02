@@ -19,7 +19,7 @@ final class VoidAuthStorageConfigTest {
         try (var store = config.open(directory, Map.of())) {
             var auth = new VoidAuthAuthService(store, new VoidAuthPasswordStorage(8192, 1, 1), Clock.systemUTC());
             assertEquals(VoidAuthAuthService.Result.SUCCESS,
-                    auth.register(UUID.randomUUID(), "LocalUser", "strong password".toCharArray(), "strong password".toCharArray()));
+                    auth.register(UUID.randomUUID(), "LocalUser", "strong-password".toCharArray(), "strong-password".toCharArray()));
         }
         assertTrue(Files.isRegularFile(directory.resolve("accounts.db")));
     }

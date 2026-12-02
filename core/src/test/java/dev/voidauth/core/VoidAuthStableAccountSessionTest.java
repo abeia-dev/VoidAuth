@@ -30,7 +30,7 @@ final class VoidAuthStableAccountSessionTest {
             var passwords = new VoidAuthPasswordStorage(8192, 1, 1);
             var auth = new VoidAuthAuthService(accounts, passwords, clock);
             assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.register(accountId, "LinkedPlayer",
-                    "first secret".toCharArray(), "first secret".toCharArray(),
+                    "first-secret".toCharArray(), "first-secret".toCharArray(),
                     VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE));
             assertTrue(accounts.bindVerifiedIdentity(accountId, VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM,
                     premiumId));
@@ -42,7 +42,7 @@ final class VoidAuthStableAccountSessionTest {
             var auto = new VoidAuthAutoLoginService(accounts, sessions, clock, key);
 
             sessions.begin(premiumId, accountId, address, VoidAuthSessionStore.Identity.JAVA_PREMIUM);
-            assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.login(accountId, "first secret".toCharArray()));
+            assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.login(accountId, "first-secret".toCharArray()));
             assertTrue(sessions.authenticate(premiumId, address));
             assertEquals(accountId, api.getAccount(premiumId).orElseThrow().uuid());
             var enrollment = recovery.beginEnrollment(premiumId).orElseThrow();
@@ -55,7 +55,7 @@ final class VoidAuthStableAccountSessionTest {
             sessions.disconnect(premiumId);
 
             sessions.begin(offlineId, accountId, address, VoidAuthSessionStore.Identity.JAVA_OFFLINE);
-            assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.login(accountId, "first secret".toCharArray()));
+            assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.login(accountId, "first-secret".toCharArray()));
             assertTrue(sessions.authenticate(offlineId, address));
             assertTrue(auto.remember(offlineId, address));
             assertTrue(accounts.trust(accountId).isPresent());
@@ -65,10 +65,10 @@ final class VoidAuthStableAccountSessionTest {
             now.set(now.get().plusSeconds(30));
             String secondCode = VoidAuthTotp.code(secret, now.get().getEpochSecond());
             assertEquals(VoidAuthRecoveryService.Result.SUCCESS, recovery.recover(offlineId,
-                    secondCode.toCharArray(), "second secret".toCharArray(),
-                    "second secret".toCharArray(), address));
+                    secondCode.toCharArray(), "second-secret".toCharArray(),
+                    "second-secret".toCharArray(), address));
             assertFalse(auto.eligible(offlineId, address));
-            assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.login(accountId, "second secret".toCharArray()));
+            assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.login(accountId, "second-secret".toCharArray()));
             assertFalse(sessions.isAuthenticated(offlineId));
         }
     }

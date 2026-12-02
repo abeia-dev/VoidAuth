@@ -57,7 +57,7 @@ public final class VoidAuthPendingGuardListener implements Listener {
             "login", "log", "entrar", "l",
             "register", "reg", "registrar",
             "changepassword", "changepass", "mudarsenha",
-            "unregister",
+            "unregister", "unreg",
             "2fa", "recovery");
 
     private final Predicate<Player> pending;

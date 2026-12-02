@@ -6,12 +6,12 @@ import org.junit.jupiter.api.Test;
 final class VoidAuthPasswordStorageTest {
     @Test void hashesAndVerifiesWithoutExposingPassword() {
         VoidAuthPasswordStorage storage = new VoidAuthPasswordStorage(8192, 1, 1);
-        String hash = storage.hash("correct horse battery".toCharArray());
+        String hash = storage.hash("correct-horse-battery".toCharArray());
         assertTrue(hash.startsWith("$argon2id$v=19$m=8192,t=1,p=1$"));
-        assertFalse(hash.contains("correct horse battery"));
-        assertTrue(storage.verify("correct horse battery".toCharArray(), hash));
+        assertFalse(hash.contains("correct-horse-battery"));
+        assertTrue(storage.verify("correct-horse-battery".toCharArray(), hash));
         assertFalse(storage.verify("incorrect".toCharArray(), hash));
-        assertFalse(storage.verify("correct horse battery".toCharArray(), "bad hash"));
+        assertFalse(storage.verify("correct-horse-battery".toCharArray(), "bad hash"));
     }
 
     @Test void defaultUsesResponsiveParameters() {

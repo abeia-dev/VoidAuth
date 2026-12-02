@@ -18,6 +18,24 @@ final class VoidAuthAccountExporterTest {
     private static final Clock CLOCK =
             Clock.fixed(Instant.parse("2026-12-02T12:00:00Z"), ZoneOffset.UTC);
 
+    @Test void exportsVerifiedOriginalAccountsWithoutPassword() throws Exception {
+        Path sourceFile = directory.resolve("premium-source.db");
+        Path targetFile = directory.resolve("premium-target.db");
+        UUID account = UUID.randomUUID();
+        String json;
+        try (var source = VoidAuthAccountStore.sqlite(sourceFile, 1)) {
+            assertTrue(source.insert(new VoidAuthAccount(account, "OriginalUser", "!mojang-verified-only", 1),
+                    VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, account));
+            json = new VoidAuthAccountExporter(CLOCK).exportToJson(source);
+        }
+        assertTrue(json.contains("!mojang-verified-only"));
+        try (var target = VoidAuthAccountStore.sqlite(targetFile, 1)) {
+            var result = new VoidAuthAccountExporter(CLOCK).importFromJson(json, target);
+            assertEquals(1, result.accountsImported());
+            assertEquals("!mojang-verified-only", target.find(account).orElseThrow().passwordHash());
+        }
+    }
+
     @Test void roundTripPreservesAccountsIdentitiesRecoveryAndPremiumAuto() throws Exception {
         var passwords = new VoidAuthPasswordStorage(8192, 1, 1);
         Path sourceFile = directory.resolve("source.db");
@@ -27,8 +45,8 @@ final class VoidAuthAccountExporterTest {
         UUID offlineIdentity = UUID.randomUUID();
         UUID premiumIdentity = UUID.randomUUID();
         UUID bedrockIdentity = UUID.randomUUID();
-        String alphaPassword = "Alpha secret phrase";
-        String betaPassword = "Beta secret phrase";
+        String alphaPassword = "Alpha-secret-phrase";
+        String betaPassword = "Beta-secret-phrase";
         String alphaHash = passwords.hash(alphaPassword.toCharArray());
         String betaHash = passwords.hash(betaPassword.toCharArray());
         String addressTag = "a".repeat(64);
@@ -118,7 +136,7 @@ final class VoidAuthAccountExporterTest {
         String json;
         try (var source = VoidAuthAccountStore.sqlite(directory.resolve("name-source.db"), 1)) {
             assertTrue(source.insert(new VoidAuthAccount(importedUuid, "TakenName",
-                    passwords.hash("Imported secret".toCharArray()), 1L),
+                    passwords.hash("Imported-secret".toCharArray()), 1L),
                     VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, importedUuid));
             json = new VoidAuthAccountExporter(CLOCK).exportToJson(source);
         }
@@ -126,7 +144,7 @@ final class VoidAuthAccountExporterTest {
         try (var target = VoidAuthAccountStore.sqlite(directory.resolve("name-target.db"), 1)) {
             UUID existing = UUID.randomUUID();
             assertTrue(target.insert(new VoidAuthAccount(existing, "TakenName",
-                    passwords.hash("Existing secret".toCharArray()), 2L),
+                    passwords.hash("Existing-secret".toCharArray()), 2L),
                     VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, existing));
 
             assertThrows(VoidAuthAccountExporter.ImportConflictException.class,
@@ -146,7 +164,7 @@ final class VoidAuthAccountExporterTest {
         String json;
         try (var source = VoidAuthAccountStore.sqlite(directory.resolve("identity-source.db"), 1)) {
             assertTrue(source.insert(new VoidAuthAccount(importedUuid, "NewAccount",
-                    passwords.hash("Imported secret".toCharArray()), 1L),
+                    passwords.hash("Imported-secret".toCharArray()), 1L),
                     VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premiumIdentity));
             json = new VoidAuthAccountExporter(CLOCK).exportToJson(source);
         }
@@ -154,7 +172,7 @@ final class VoidAuthAccountExporterTest {
         try (var target = VoidAuthAccountStore.sqlite(directory.resolve("identity-target.db"), 1)) {
             UUID existing = UUID.randomUUID();
             assertTrue(target.insert(new VoidAuthAccount(shared, "ExistingAccount",
-                    passwords.hash("Existing secret".toCharArray()), 2L)));
+                    passwords.hash("Existing-secret".toCharArray()), 2L)));
             assertTrue(target.bindVerifiedIdentity(shared,
                     VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premiumIdentity));
 
@@ -171,7 +189,7 @@ final class VoidAuthAccountExporterTest {
 
     @Test void rejectsInvalidFormatAndUnknownVersionWithoutWriting() throws Exception {
         var passwords = new VoidAuthPasswordStorage(8192, 1, 1);
-        String validHash = passwords.hash("Valid secret".toCharArray());
+        String validHash = passwords.hash("Valid-secret".toCharArray());
         String[] invalid = {
             "",
             "not json",
@@ -206,7 +224,7 @@ final class VoidAuthAccountExporterTest {
 
     @Test void rejectsRecoveryAndPremiumAutoDataThatCannotBePreserved() throws Exception {
         var passwords = new VoidAuthPasswordStorage(8192, 1, 1);
-        String hash = passwords.hash("Valid secret".toCharArray());
+        String hash = passwords.hash("Valid-secret".toCharArray());
         String badRecovery = "{\"format\":\"voidauth-accounts\",\"version\":1,\"accounts\":[{"
                 + "\"uuid\":\"" + UUID.randomUUID() + "\",\"name\":\"Recovery_User\","
                 + "\"passwordHash\":\"" + hash + "\",\"createdAt\":1,"

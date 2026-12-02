@@ -28,7 +28,7 @@ final class VoidAuthAutoLoginServiceTest {
             var auto = new VoidAuthAutoLoginService(accounts, sessions, clock, key);
             assertFalse(auto.remember(uuid, "192.0.2.1"));
             assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.register(uuid, "AutoPlayer",
-                    "first secret".toCharArray(), "first secret".toCharArray()));
+                    "first-secret".toCharArray(), "first-secret".toCharArray()));
             assertFalse(auto.remember(uuid, "192.0.2.1"));
             sessions.begin(uuid, "192.0.2.1", VoidAuthSessionStore.Identity.JAVA_OFFLINE);
             assertTrue(sessions.authenticate(uuid, "192.0.2.1"));
@@ -52,12 +52,12 @@ final class VoidAuthAutoLoginServiceTest {
             assertTrue(sessions.authenticate(uuid, "192.0.2.1"));
             assertTrue(auto.remember(uuid, "192.0.2.1"));
             assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.changePassword(uuid,
-                    "first secret".toCharArray(), "second secret".toCharArray(), "second secret".toCharArray()));
+                    "first-secret".toCharArray(), "second-secret".toCharArray(), "second-secret".toCharArray()));
             assertFalse(auto.eligible(uuid, "192.0.2.1"));
             assertTrue(accounts.trust(uuid).isEmpty());
             assertTrue(auto.remember(uuid, "192.0.2.1"));
             assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.unregister(uuid,
-                    "second secret".toCharArray(), "second secret".toCharArray()));
+                    "second-secret".toCharArray(), "second-secret".toCharArray()));
             assertTrue(accounts.trust(uuid).isEmpty());
         }
     }
@@ -72,7 +72,7 @@ final class VoidAuthAutoLoginServiceTest {
             var sessions = new VoidAuthSessionStore(clock, Duration.ofMinutes(5));
             var auth = new VoidAuthAuthService(accounts, new VoidAuthPasswordStorage(8192, 1, 1), clock);
             assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.register(uuid, "RestartUser",
-                    "first secret".toCharArray(), "first secret".toCharArray()));
+                    "first-secret".toCharArray(), "first-secret".toCharArray()));
             sessions.begin(uuid, "192.0.2.1", VoidAuthSessionStore.Identity.JAVA_OFFLINE);
             assertTrue(sessions.authenticate(uuid, "192.0.2.1"));
             assertTrue(new VoidAuthAutoLoginService(accounts, sessions, clock, key).remember(uuid, "192.0.2.1"));

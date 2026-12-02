@@ -562,7 +562,7 @@ public final class VoidAuthAccountExporter {
 
     private static boolean validPasswordHash(String value) {
         if (value == null) return false;
-        if (VoidAuthAccountStore.UNREGISTERED_HASH.equals(value)) return true;
+        if (VoidAuthAccountStore.UNREGISTERED_HASH.equals(value) || "!mojang-verified-only".equals(value)) return true;
         Matcher matcher = ARGON2ID_HASH.matcher(value);
         if (!matcher.matches()) return false;
         try {

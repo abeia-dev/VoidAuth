@@ -81,6 +81,7 @@ public final class VoidAuthSensitiveLogSanitizer {
             case "login":
             case "log":
             case "entrar":
+            case "l":
             case "register":
             case "reg":
             case "registrar":
@@ -88,6 +89,7 @@ public final class VoidAuthSensitiveLogSanitizer {
             case "changepass":
             case "mudarsenha":
             case "unregister":
+            case "unreg":
                 maskAll(secrets, spans.size());
                 break;
             case "2fa":

@@ -35,9 +35,9 @@ public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound
 
     public static final int DEFAULT_LOGIN_TIMEOUT_SECONDS = 45;
     public static final String DEFAULT_SUCCESS_SOUND = "minecraft:entity.player.levelup";
-    public static final int DEFAULT_MAXIMUM_FAILURES = 3;
+    public static final int DEFAULT_MAXIMUM_FAILURES = 1;
     public static final int DEFAULT_WINDOW_SECONDS = 300;
-    public static final int DEFAULT_COOLDOWN_SECONDS = 30;
+    public static final int DEFAULT_COOLDOWN_SECONDS = 1;
     public static final int DEFAULT_MAXIMUM_PER_IP = 5;
 
     public static final int MIN_LOGIN_TIMEOUT_SECONDS = 5;

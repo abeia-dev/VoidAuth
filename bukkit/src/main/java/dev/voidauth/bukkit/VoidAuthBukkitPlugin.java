@@ -42,6 +42,8 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import io.papermc.paper.connection.PlayerConfigurationConnection;
 import io.papermc.paper.event.connection.configuration.AsyncPlayerConnectionConfigureEvent;
 import io.papermc.paper.event.player.PlayerCustomClickEvent;
@@ -56,6 +58,7 @@ import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
@@ -102,18 +105,20 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         final String address;
         final boolean registered;
         final boolean original;
+        final boolean recoveryAvailable;
         volatile boolean recoveryMode;
         final ArrayBlockingQueue<VoidAuthAuthService.Result> results = new ArrayBlockingQueue<>(1);
         final AtomicBoolean processing = new AtomicBoolean();
 
         PreJoinAttempt(PlayerConfigurationConnection connection, UUID accountUuid, String name,
-                String address, boolean registered, boolean original) {
+                String address, boolean registered, boolean original, boolean recoveryAvailable) {
             this.connection = connection;
             this.accountUuid = accountUuid;
             this.name = name;
             this.address = address;
             this.registered = registered;
             this.original = original;
+            this.recoveryAvailable = recoveryAvailable;
         }
     }
     private final java.util.Map<UUID, PreJoinAttempt> preJoinAttempts = new java.util.concurrent.ConcurrentHashMap<>();
@@ -122,6 +127,22 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private static final Duration IMPERSONATION_TICKET_TTL = Duration.ofSeconds(60);
     private static final String IMPERSONATION_SENSITIVE_BLOCKED =
             "VoidAuth: this action is disabled during an administrative impersonation session.";
+
+    /** Per-player permission nodes that gate the offline security commands. */
+    private static final String PERMISSION_LOGIN = "voidauth.use.login";
+    private static final String PERMISSION_REGISTER = "voidauth.use.register";
+    private static final String PERMISSION_CHANGE_PASSWORD = "voidauth.use.changepassword";
+    private static final String PERMISSION_UNREGISTER = "voidauth.use.unregister";
+    private static final String PERMISSION_TWO_FACTOR = "voidauth.use.2fa";
+    private static final String PERMISSION_LOGOUT = "voidauth.use.logout";
+
+    /** Shown when an original (verified) account tries to use an offline-only security command. */
+    private static final String ORIGINAL_SESSION_COMMAND_BLOCKED =
+            "VoidAuth: original accounts cannot use offline security commands.";
+
+    /** Shown when the authenticator QR map is dropped or lost with the inventory. */
+    private static final String QR_MAP_PROTECTED =
+            "VoidAuth: the authenticator QR map cannot be dropped.";
     private VoidAuthImpersonationTicket impersonationTickets;
     private record ImpersonationAdmission(UUID playerUuid, UUID accountUuid, String name, String address,
             boolean original, String issuerName, long expiresAt) {
@@ -133,6 +154,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private final java.util.Map<UUID, ImpersonationAdmission> impersonationAdmissions =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Set<UUID> impersonating = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Impersonation sessions that entered an original account; they cannot use offline commands. */
+    private final java.util.Set<UUID> originalImpersonating = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     @Override public void onLoad() {
         VoidAuthLog4jFilter.install();
@@ -162,8 +185,11 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 proxyVerifier = new VoidAuthMojangDirectVerifier(Clock.systemUTC());
             }
             if (identityMode != VoidAuthIdentityMode.ONLINE)
+                // Share the proxy verifier so the admission check reuses its cached profile
+                // instead of issuing a second request for the same name to the same endpoint.
                 offlineAdmission = new VoidAuthOfflineAdmission(accounts,
-                        new VoidAuthMojangDirectVerifier(Clock.systemUTC()));
+                        proxyVerifier != null ? proxyVerifier
+                                : new VoidAuthMojangDirectVerifier(Clock.systemUTC()));
             if (identityMode == VoidAuthIdentityMode.MIXED) {
                 premiumWorkers = new java.util.concurrent.ThreadPoolExecutor(2, 2, 0,
                         java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>(32),
@@ -228,6 +254,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         forcedPreJoin.clear();
         impersonationAdmissions.clear();
         impersonating.clear();
+        originalImpersonating.clear();
         if (impersonationTickets != null) impersonationTickets.clear();
         eventBus.clear();
         Bukkit.getServicesManager().unregisterAll(this);
@@ -297,6 +324,71 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         return sessions == null || !sessions.isAuthenticated(player.getUniqueId());
     }
 
+    /**
+     * Returns the permission node that gates an offline security command.
+     *
+     * @param command the normalized command name
+     * @return the permission node, or {@code null} when the command is not gated
+     */
+    private static String commandPermission(String command) {
+        if (command == null) return null;
+        return switch (command) {
+            case "login" -> PERMISSION_LOGIN;
+            case "register" -> PERMISSION_REGISTER;
+            case "changepassword" -> PERMISSION_CHANGE_PASSWORD;
+            case "unregister" -> PERMISSION_UNREGISTER;
+            case "2fa" -> PERMISSION_TWO_FACTOR;
+            default -> null;
+        };
+    }
+
+    /** Reports whether the sender may use an offline security command. */
+    private static boolean hasCommandPermission(org.bukkit.command.CommandSender sender, String command) {
+        String permission = commandPermission(command);
+        return permission == null || sender.hasPermission(permission);
+    }
+
+    /**
+     * Reports whether the connection is an original (verified) session.
+     *
+     * <p>Online mode, verified premium sessions and administrative impersonation of an original
+     * account all identify the player as the owner of the account, so the offline security
+     * commands never apply to them.</p>
+     */
+    private boolean originalSession(UUID uuid) {
+        if (uuid == null) return false;
+        if (identityMode == VoidAuthIdentityMode.ONLINE) return true;
+        if (premiumSessions.containsKey(uuid)) return true;
+        return originalImpersonating.contains(uuid);
+    }
+
+    /**
+     * Builds the response the server sends for a command the sender may not use.
+     *
+     * <p>The wording and the highlighting mirror the vanilla Brigadier answer for an unknown
+     * command, so a denied permission is indistinguishable from a command that does not exist.
+     * Only the command label is echoed, never the arguments, which may hold a password.</p>
+     */
+    private static Component unknownCommand(String commandLabel) {
+        Component error = Component.translatable("command.unknown.command").color(NamedTextColor.RED);
+        Component context = Component.text(commandLabel == null ? "" : commandLabel,
+                        NamedTextColor.RED)
+                .decorate(TextDecoration.UNDERLINED)
+                .append(Component.translatable("command.context.here").color(NamedTextColor.RED)
+                        .decorate(TextDecoration.ITALIC));
+        return error.append(Component.newline()).append(context);
+    }
+
+    /** Reports whether the account owns an authenticator enrollment. */
+    private boolean recoveryEnrolled(UUID accountUuid) {
+        if (accountUuid == null || accounts == null) return false;
+        try {
+            return accounts.recovery(accountUuid).isPresent();
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
     @Override public boolean onCommand(org.bukkit.command.CommandSender sender,
             org.bukkit.command.Command command, String label, String[] args) {
         if (command.getName().equalsIgnoreCase("forcelogin")) {
@@ -314,6 +406,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             return true;
         }
         if (command.getName().equalsIgnoreCase("logout")) {
+            if (!sender.hasPermission(PERMISSION_LOGOUT)) {
+                sender.sendMessage(unknownCommand(command.getName()));
+                return true;
+            }
             if (!(sender instanceof Player player)) sender.sendMessage("VoidAuth: this command requires a player.");
             else if (args.length != 0) player.sendMessage("Usage: /logout");
             else if (pending(player)) player.sendMessage("VoidAuth: log in first.");
@@ -341,6 +437,17 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             return true;
         }
         if (!command.getName().equalsIgnoreCase("voidauth")) {
+            String securityCommand = passwordCommandName(command.getName());
+            if (commandPermission(securityCommand) != null) {
+                if (!hasCommandPermission(sender, securityCommand)) {
+                    sender.sendMessage(unknownCommand(command.getName()));
+                    return true;
+                }
+                if (sender instanceof Player player && originalSession(player.getUniqueId())) {
+                    player.sendMessage(ORIGINAL_SESSION_COMMAND_BLOCKED);
+                    return true;
+                }
+            }
             sender.sendMessage("VoidAuth: password commands must be sent directly by a player.");
             return true;
         }
@@ -1216,7 +1323,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                         .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
                         .isPresent();
             }
-            attempt = new PreJoinAttempt(connection, accountUuid, name, address, registered, original);
+            attempt = new PreJoinAttempt(connection, accountUuid, name, address, registered, original,
+                    !original && registered && recoveryEnrolled(accountUuid));
             if (preJoinTickets.containsKey(uuid) || preJoinAttempts.putIfAbsent(uuid, attempt) != null) {
                 connection.disconnect(Component.text("VoidAuth: another login is already in progress."));
                 return;
@@ -1229,7 +1337,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     return;
                 }
                 connection.getAudience().showDialog(VoidAuthPreJoinDialog.create(
-                        registered, !original && registered, messages));
+                        registered, attempt.recoveryAvailable, messages));
                 long remaining = deadline - System.nanoTime();
                 if (remaining <= 0) break;
                 VoidAuthAuthService.Result result = attempt.results.poll(remaining, TimeUnit.NANOSECONDS);
@@ -1270,7 +1378,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             return;
         }
         if (event.getIdentifier().equals(VoidAuthPreJoinDialog.RECOVERY)
-                && attempt.registered && !attempt.original) {
+                && attempt.registered && !attempt.original && attempt.recoveryAvailable) {
             attempt.recoveryMode = true;
             connection.getAudience().showDialog(VoidAuthPreJoinDialog.recovery(null, messages));
             return;
@@ -1278,7 +1386,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (event.getIdentifier().equals(VoidAuthPreJoinDialog.BACK)) {
             attempt.recoveryMode = false;
             connection.getAudience().showDialog(VoidAuthPreJoinDialog.create(
-                    attempt.registered, !attempt.original && attempt.registered, messages));
+                    attempt.registered, attempt.recoveryAvailable, messages));
             return;
         }
         if (event.getIdentifier().equals(VoidAuthPreJoinDialog.RECOVERY_SUBMIT)) {
@@ -1295,7 +1403,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (cancellation.isPresent()) {
             attempt.processing.set(false);
             connection.getAudience().showDialog(VoidAuthPreJoinDialog.error(attempt.registered,
-                    cancellationMessage(cancellation, register ? "registration" : "login"), messages));
+                    attempt.recoveryAvailable, cancellationMessage(cancellation, register ? "registration" : "login"),
+                    messages));
             return;
         }
         String rawPassword = event.getDialogResponseView().getText(VoidAuthPreJoinDialog.PASSWORD);
@@ -1305,6 +1414,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 || (register && (rawConfirmation == null || rawConfirmation.isBlank()))) {
             attempt.processing.set(false);
             connection.getAudience().showDialog(VoidAuthPreJoinDialog.error(attempt.registered,
+                    attempt.recoveryAvailable,
                     messages.get(register ? "dialog-confirmation-required" : "dialog-password-required"), messages));
             return;
         }
@@ -1354,7 +1464,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
 
     private void handlePreJoinRecovery(PlayerConfigurationConnection connection, PreJoinAttempt attempt,
             PlayerCustomClickEvent event) {
-        if (!attempt.recoveryMode || attempt.original || !attempt.registered
+        if (!attempt.recoveryMode || attempt.original || !attempt.registered || !attempt.recoveryAvailable
                 || event.getDialogResponseView() == null || !attempt.processing.compareAndSet(false, true)) return;
         String rawCode = event.getDialogResponseView().getText(VoidAuthPreJoinDialog.CODE);
         String rawPassword = event.getDialogResponseView().getText(VoidAuthPreJoinDialog.NEW_PASSWORD);
@@ -1521,8 +1631,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                             return;
                         }
                         impersonating.add(uuid);
+                        originalImpersonating.add(uuid);
                         if (!sessions.authenticate(uuid, address)) {
                             impersonating.remove(uuid);
+                            originalImpersonating.remove(uuid);
                             player.kickPlayer("VoidAuth: authentication session expired.");
                             return;
                         }
@@ -1606,6 +1718,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         admittedPremium.remove(event.getPlayer().getUniqueId());
         impersonationAdmissions.remove(event.getPlayer().getUniqueId());
         impersonating.remove(event.getPlayer().getUniqueId());
+        originalImpersonating.remove(event.getPlayer().getUniqueId());
         UUID token = connectionTokens.remove(event.getPlayer().getUniqueId());
         if (token != null && connectionLimiter != null) connectionLimiter.release(token);
         if (sessions != null) sessions.disconnect(event.getPlayer().getUniqueId());
@@ -1623,7 +1736,18 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     @EventHandler(ignoreCancelled = true) public void onInventory(InventoryClickEvent event) {
         if (event.getWhoClicked() instanceof Player player && pending(player)) event.setCancelled(true);
     }
-    @EventHandler(ignoreCancelled = true) public void onDrop(PlayerDropItemEvent event) { if (pending(event.getPlayer())) event.setCancelled(true); }
+    @EventHandler(ignoreCancelled = true) public void onDrop(PlayerDropItemEvent event) {
+        if (VoidAuthQrMap.isQrMap(this, event.getItemDrop().getItemStack())) {
+            event.setCancelled(true);
+            event.getPlayer().sendMessage(QR_MAP_PROTECTED);
+            return;
+        }
+        if (pending(event.getPlayer())) event.setCancelled(true);
+    }
+    @EventHandler public void onDeath(PlayerDeathEvent event) {
+        if (VoidAuthQrMap.removeFrom(this, event.getDrops()) > 0)
+            event.getPlayer().sendMessage(QR_MAP_PROTECTED);
+    }
     @EventHandler(ignoreCancelled = true) public void onInventoryDrag(org.bukkit.event.inventory.InventoryDragEvent event) {
         if (event.getWhoClicked() instanceof Player player && pending(player)) event.setCancelled(true);
     }
@@ -1674,6 +1798,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 event.setCancelled(true);
                 if (event.getPlayer() instanceof Player player)
                     Bukkit.getScheduler().runTask(VoidAuthBukkitPlugin.this, () -> {
+                        if (!allowSecurityCommand(player, command)) return;
                         if (command.equals("2fa")) processRecovery(player, raw);
                         else process(player, raw);
                     });
@@ -1681,8 +1806,29 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
     }
 
+    /**
+     * Applies the per-player permission and the original-account restriction to a security command.
+     *
+     * <p>Both refusals are answered here, before the command is processed, so a denied permission
+     * or an original account never reaches the authentication services.</p>
+     *
+     * @return {@code true} when the command may be processed
+     */
+    private boolean allowSecurityCommand(Player player, String command) {
+        if (!hasCommandPermission(player, command)) {
+            player.sendMessage(unknownCommand(command));
+            return false;
+        }
+        if (originalSession(player.getUniqueId())) {
+            player.sendMessage(ORIGINAL_SESSION_COMMAND_BLOCKED);
+            return false;
+        }
+        return true;
+    }
+
     private void processRecovery(Player player, String raw) {
         if (!player.isOnline() || recovery == null) return;
+        if (!allowSecurityCommand(player, "2fa")) return;
         if (impersonationBlocks(player)) {
             player.sendMessage(IMPERSONATION_SENSITIVE_BLOCKED);
             return;
@@ -1781,6 +1927,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (!player.isOnline()) return;
         String[] parts = raw.split(" ");
         String command = passwordCommandName(parts[0]);
+        if (!allowSecurityCommand(player, command)) return;
         if ((command.equals("changepassword") || command.equals("unregister"))
                 && impersonationBlocks(player)) {
             player.sendMessage(IMPERSONATION_SENSITIVE_BLOCKED);
@@ -1914,9 +2061,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         normalized = normalized.startsWith("voidauth:") ? normalized.substring("voidauth:".length()) : normalized;
         return switch (normalized) {
             case "recovery" -> "2fa";
-            case "log", "entrar" -> "login";
+            case "log", "entrar", "l" -> "login";
             case "reg", "registrar" -> "register";
             case "changepass", "mudarsenha" -> "changepassword";
+            case "unreg" -> "unregister";
             default -> normalized;
         };
     }

@@ -16,7 +16,51 @@ final class VoidAuthPasswordPolicyTest {
         assertFalse(policy.accepts("short".toCharArray()));
         assertFalse(policy.accepts("PASSWORD".toCharArray()));
         assertFalse(policy.accepts("much too long".toCharArray()));
-        assertTrue(policy.accepts("safe pass".toCharArray()));
+        assertTrue(policy.accepts("safe-pass1".toCharArray()));
+    }
+
+    @Test void rejectsWhitespaceAtEveryPosition() {
+        var policy = new VoidAuthPasswordPolicy(8, 12, List.of("password"));
+        assertFalse(policy.accepts(" safepass1".toCharArray()));
+        assertFalse(policy.accepts("safe pass1".toCharArray()));
+        assertFalse(policy.accepts("safepass1 ".toCharArray()));
+    }
+
+    @Test void rejectsTabsAndLineBreaks() {
+        var policy = new VoidAuthPasswordPolicy(8, 12, List.of("password"));
+        assertFalse(policy.accepts("safe\tpass1".toCharArray()));
+        assertFalse(policy.accepts("safe\npass1".toCharArray()));
+        assertFalse(policy.accepts("safe\r\npass1".toCharArray()));
+    }
+
+    @Test void rejectsUnicodeWhitespace() {
+        var policy = new VoidAuthPasswordPolicy(8, 12, List.of("password"));
+        assertFalse(policy.accepts("safe\u2003pass1".toCharArray()));
+        assertFalse(policy.accepts("safe\u3000pass1".toCharArray()));
+        assertFalse(policy.accepts("safe\u2009pass1".toCharArray()));
+    }
+
+    @Test void acceptsPasswordWithoutWhitespace() {
+        var policy = new VoidAuthPasswordPolicy(8, 12, List.of("password"));
+        assertTrue(policy.accepts("safe-pass1".toCharArray()));
+        assertTrue(policy.accepts("SenhaForte9".toCharArray()));
+    }
+
+    @Test void reportsTheReasonOfEveryFailure() {
+        var policy = new VoidAuthPasswordPolicy(8, 12, List.of("password"));
+        assertEquals(VoidAuthPasswordPolicy.Rejection.NULL_PASSWORD, policy.rejectionReason(null).orElseThrow());
+        assertEquals(VoidAuthPasswordPolicy.Rejection.TOO_SHORT, policy.rejectionReason("short".toCharArray()).orElseThrow());
+        assertEquals(VoidAuthPasswordPolicy.Rejection.TOO_LONG,
+                policy.rejectionReason("much too long".toCharArray()).orElseThrow());
+        assertEquals(VoidAuthPasswordPolicy.Rejection.BLOCKED,
+                policy.rejectionReason("PASSWORD".toCharArray()).orElseThrow());
+        assertEquals(VoidAuthPasswordPolicy.Rejection.CONTAINS_WHITESPACE,
+                policy.rejectionReason("safe pass1".toCharArray()).orElseThrow());
+        assertEquals(VoidAuthPasswordPolicy.Rejection.CONTAINS_WHITESPACE,
+                policy.rejectionReason("safe\tpass1".toCharArray()).orElseThrow());
+        assertEquals(VoidAuthPasswordPolicy.Rejection.CONTAINS_WHITESPACE,
+                policy.rejectionReason("safe\npass1".toCharArray()).orElseThrow());
+        assertTrue(policy.rejectionReason("safe-pass1".toCharArray()).isEmpty());
     }
 
     @Test void loadsCustomRulesAndRejectsWrongTypes() throws Exception {

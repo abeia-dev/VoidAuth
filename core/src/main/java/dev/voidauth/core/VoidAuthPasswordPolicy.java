@@ -3,10 +3,25 @@ package dev.voidauth.core;
 import java.util.List;
 import java.nio.file.Path;
 import java.io.IOException;
+import java.util.Optional;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 
 public record VoidAuthPasswordPolicy(int minimumLength, int maximumLength, List<String> blocked) {
+    /** The rule a candidate password breaks. */
+    public enum Rejection {
+        /** No password was supplied. */
+        NULL_PASSWORD,
+        /** The password is shorter than {@link VoidAuthPasswordPolicy#minimumLength()}. */
+        TOO_SHORT,
+        /** The password is longer than {@link VoidAuthPasswordPolicy#maximumLength()}. */
+        TOO_LONG,
+        /** The password contains at least one whitespace character. */
+        CONTAINS_WHITESPACE,
+        /** The password is on the blocked list, compared without regard to case. */
+        BLOCKED
+    }
+
     public VoidAuthPasswordPolicy {
         if (minimumLength < 1 || maximumLength < minimumLength || maximumLength > 1024)
             throw new IllegalArgumentException("Invalid password length limits");
@@ -38,15 +53,41 @@ public record VoidAuthPasswordPolicy(int minimumLength, int maximumLength, List<
                 node.path("maximum-length").asInt(128), denied);
     }
 
+    /**
+     * Checks whether a password satisfies every rule of this policy.
+     *
+     * @param password the candidate password
+     * @return true when the password is accepted
+     */
     public boolean accepts(char[] password) {
-        if (password == null || password.length < minimumLength || password.length > maximumLength) return false;
+        return rejectionReason(password).isEmpty();
+    }
+
+    /**
+     * Explains why a password is refused.
+     *
+     * <p>Besides the configured length limits and the blocked list, a password is refused when it
+     * contains any whitespace character. This covers the plain space, tabs, line breaks and every
+     * Unicode space reported by {@link Character#isWhitespace(char)}, wherever it appears in the
+     * password.</p>
+     *
+     * @param password the candidate password
+     * @return the broken rule, or an empty optional when the password is accepted
+     */
+    public Optional<Rejection> rejectionReason(char[] password) {
+        if (password == null) return Optional.of(Rejection.NULL_PASSWORD);
+        if (password.length < minimumLength) return Optional.of(Rejection.TOO_SHORT);
+        if (password.length > maximumLength) return Optional.of(Rejection.TOO_LONG);
         for (String value : blocked) {
             if (value.length() != password.length) continue;
             boolean equal = true;
             for (int i = 0; i < password.length; i++)
                 equal &= Character.toLowerCase(password[i]) == Character.toLowerCase(value.charAt(i));
-            if (equal) return false;
+            if (equal) return Optional.of(Rejection.BLOCKED);
         }
-        return true;
+        for (char character : password) {
+            if (Character.isWhitespace(character)) return Optional.of(Rejection.CONTAINS_WHITESPACE);
+        }
+        return Optional.empty();
     }
 }

@@ -17,12 +17,12 @@ final class VoidAuthAccountIdentityTest {
             var service = new VoidAuthAuthService(store, new VoidAuthPasswordStorage(8192, 1, 1),
                     java.time.Clock.systemUTC());
             assertEquals(VoidAuthAuthService.Result.SUCCESS, service.register(offline, "LocalUser",
-                    "strong password".toCharArray(), "strong password".toCharArray(),
+                    "strong-password".toCharArray(), "strong-password".toCharArray(),
                     VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE));
             assertEquals(offline, store.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, offline).orElseThrow());
             assertTrue(store.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, offline).isEmpty());
             assertEquals(VoidAuthAuthService.Result.SUCCESS, service.register(premium, "PremiumUser",
-                    "strong password".toCharArray(), "strong password".toCharArray()));
+                    "strong-password".toCharArray(), "strong-password".toCharArray()));
             assertEquals(premium, store.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premium).orElseThrow());
             UUID rejected = UUID.randomUUID();
             assertFalse(store.insert(new VoidAuthAccount(rejected, "RejectedUser", "hash", 1),

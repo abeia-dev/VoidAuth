@@ -32,7 +32,11 @@ final class VoidAuthPreJoinDialog {
     }
 
     static Dialog error(boolean registered, String error, VoidAuthMessages messages) {
-        return create(registered, error, NamedTextColor.RED, false, messages);
+        return error(registered, false, error, messages);
+    }
+
+    static Dialog error(boolean registered, boolean recoveryAvailable, String error, VoidAuthMessages messages) {
+        return create(registered, error, NamedTextColor.RED, recoveryAvailable, messages);
     }
 
     static Dialog success(String message, VoidAuthMessages messages) {
