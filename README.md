@@ -182,6 +182,8 @@ Proteja o arquivo de export como protegeria o banco, porque ele carrega hash de 
 
 ## Licença
 
+# Comunidade da VoidBukkit: https://discord.gg/j82sapVvDf 
+
 GPL-3.0-only. Veja [LICENSE](LICENSE).
 
 O projeto embute o [PacketEvents](https://github.com/retrooper/packetevents), licenciado sob GPL-3.0-only, e por isso a obra combinada é GPL. Porções derivadas do [OpeNLogin](https://github.com/nickuc-com/OpeNLogin), sob MIT, mantêm seus avisos originais em [licenses/openlogin-MIT.txt](licenses/openlogin-MIT.txt).
