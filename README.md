@@ -42,39 +42,44 @@ O PacketEvents já vem embutido no jar, não instale separado.
 git clone https://github.com/abeia-dev/VoidAuth.git
 cd VoidAuth
 ./gradlew build
+```
 
-Os jars ficam em bukkit/build/libs/VoidAuth-<versão>.jar, velocity/build/libs/ e fabric/build/libs/.
+Os jars ficam em `bukkit/build/libs/VoidAuth-<versão>.jar`, `velocity/build/libs/` e `fabric/build/libs/`.
 
-Para gerar só o jar do Paper, com as libs embutidas e relocadas, rode ./gradlew :bukkit:shadowJar.
-Paper
+Para gerar só o jar do Paper, com as libs embutidas e relocadas, rode `./gradlew :bukkit:shadowJar`.
 
-    Pare o servidor.
-    Defina online-mode=false no server.properties.
-    Coloque o jar em plugins/.
-    Suba o servidor e pare de novo para gerar o plugins/VoidAuth/config.yml.
-    Ajuste authentication.identity-mode conforme a tabela de modos abaixo.
-    Suba o servidor.
+## Paper
 
-Com identity-mode: AUTO o plugin verifica cada conexão na Mojang: conta original entra verificada e conta sem original recebe o formulário de registro.
+1. Pare o servidor.
+2. Defina `online-mode=false` no `server.properties`.
+3. Coloque o jar em `plugins/`.
+4. Suba o servidor e pare de novo para gerar o `plugins/VoidAuth/config.yml`.
+5. Ajuste `authentication.identity-mode` conforme a tabela de modos abaixo.
+6. Suba o servidor.
 
-Não ligue online-mode=true junto com o modo AUTO, porque aí todo jogador chega autenticado e o plugin vira só um gerenciador de 2FA.
-Velocity
+Com `identity-mode: AUTO` o plugin verifica cada conexão na Mojang: conta original entra verificada e conta sem original recebe o formulário de registro.
 
-O modo PROXY serve para topologia com proxy: o proxy valida o forwarding moderno e o backend roda em online-mode=true.
+Não ligue `online-mode=true` junto com o modo `AUTO`, porque aí todo jogador chega autenticado e o plugin vira só um gerenciador de 2FA.
 
-    Configure player-info-forwarding-mode: modern e um forwarding-secret no velocity.toml.
-    Coloque o jar do módulo velocity no proxy e o do bukkit nos backends.
-    No backend, use authentication.identity-mode: PROXY.
+## Velocity
 
-O plugin confere o forwarding via reflexão no GlobalConfiguration do Paper e se recusa a subir se estiver desligado.
-Fabric
+O modo `PROXY` serve para topologia com proxy: o proxy valida o forwarding moderno e o backend roda em `online-mode=true`.
 
-O módulo fabric é um mod de servidor e também de cliente, para o estado de login misto. Coloque o jar em mods/ junto do Fabric API. O diálogo e o guard de movimento usam mixins, então não combine com outro plugin de auth no mesmo servidor.
-Configuração
+1. Configure `player-info-forwarding-mode: modern` e um `forwarding-secret` no `velocity.toml`.
+2. Coloque o jar do módulo `velocity` no proxy e o do `bukkit` nos backends.
+3. No backend, use `authentication.identity-mode: PROXY`.
 
-O arquivo é plugins/VoidAuth/config.yml e vem comentado chave por chave. Recarregue com /voidauth reload quando a chave permitir; as marcadas como restart exigem reinício.
-yaml
+O plugin confere o forwarding via reflexão no `GlobalConfiguration` do Paper e se recusa a subir se estiver desligado.
 
+## Fabric
+
+O módulo `fabric` é um mod de servidor e também de cliente, para o estado de login misto. Coloque o jar em `mods/` junto do Fabric API. O diálogo e o guard de movimento usam mixins, então não combine com outro plugin de auth no mesmo servidor.
+
+## Configuração
+
+O arquivo é `plugins/VoidAuth/config.yml` e vem comentado chave por chave. Recarregue com `/voidauth reload` quando a chave permitir; as marcadas como *restart* exigem reinício.
+
+```yaml
 language: pt-BR
 authentication:
   identity-mode: AUTO   # ONLINE | OFFLINE_ONLY | MIXED | AUTO | PROXY
@@ -86,19 +91,22 @@ authentication:
 passwords:
   minimum-length: 8
   maximum-length: 128
+```
 
-Modo	Comportamento
-ONLINE	Só conta original, online-mode=true
-OFFLINE_ONLY	Exige senha de todos, passando por registro e login
-MIXED / AUTO	Conta original entra verificada; os demais registram senha
-PROXY	Auth no proxy, backend com forwarding moderno
+| Modo | Comportamento |
+|---|---|
+| `ONLINE` | Só conta original, `online-mode=true` |
+| `OFFLINE_ONLY` | Exige senha de todos, passando por registro e login |
+| `MIXED` / `AUTO` | Conta original entra verificada; os demais registram senha |
+| `PROXY` | Auth no proxy, backend com forwarding moderno |
 
-Outras seções relevantes são prejoin.dialogs (auto, always ou never), prejoin.chat-fallback, titles.*, sessions.ip-binding e bedrock.mode.
-Banco de dados
+Outras seções relevantes são `prejoin.dialogs` (`auto`, `always` ou `never`), `prejoin.chat-fallback`, `titles.*`, `sessions.ip-binding` e `bedrock.mode`.
 
-Por padrão o VoidAuth usa SQLite em plugins/VoidAuth/accounts.db. Para MySQL, use:
-yaml
+## Banco de dados
 
+Por padrão o VoidAuth usa SQLite em `plugins/VoidAuth/accounts.db`. Para MySQL, use:
+
+```yaml
 storage:
   mode: MYSQL
   mysql:
@@ -109,27 +117,33 @@ storage:
     password-env: VOIDAUTH_DB_PASSWORD
     password: ""            # alternativa sem variável de ambiente
     pool-size: 5
+```
 
-A precedência é password-env, se definida e resolvida, depois password, e erro no startup se nenhuma existir. O recomendado é variável de ambiente; se preferir a senha no config.yml, o plugin a resolve em memória e não grava nada em disco, mas não versione esse arquivo com a senha dentro.
+A precedência é `password-env`, se definida e resolvida, depois `password`, e erro no startup se nenhuma existir. O recomendado é variável de ambiente; se preferir a senha no `config.yml`, o plugin a resolve em memória e não grava nada em disco, mas não versione esse arquivo com a senha dentro.
 
 Crie o banco e o usuário antes de subir: o VoidAuth cria as tabelas sozinho, mas não cria o schema do MySQL.
-Comandos
-Comando	Aliases	Permissão
-/register <senha> <senha>	reg, registrar	—
-/login <senha>	log, entrar	—
-/logout	sair	—
-/changepassword <atual> <nova> <nova>	changepass, mudarsenha	—
-/unregister <senha> <senha>	—	voidauth.command.unregister
-/2fa <setup|confirm|recover>	recovery	—
-/premium	—	—
-/forcelogin <nick>	—	voidauth.impersonate
-/voidauth <status|reload|debug|admin|verify|delete|dupeip|export|import>	—	voidauth.admin
-Permissões
 
-Todas têm default op: voidauth.admin, voidauth.impersonate, voidauth.forcelogin, voidauth.command.delete, voidauth.command.unregister, voidauth.command.dupeip, voidauth.command.register, voidauth.command.changepass, voidauth.command.export e voidauth.command.import. O nó voidauth.* agrupa todos.
-Migração de contas
-bash
+## Comandos
 
+| Comando | Aliases | Permissão |
+|---|---|---|
+| `/register <senha> <senha>` | `reg`, `registrar` | — |
+| `/login <senha>` | `log`, `entrar` | — |
+| `/logout` | `sair` | — |
+| `/changepassword <atual> <nova> <nova>` | `changepass`, `mudarsenha` | — |
+| `/unregister <senha> <senha>` | — | `voidauth.command.unregister` |
+| `/2fa <setup\|confirm\|recover>` | `recovery` | — |
+| `/premium` | — | — |
+| `/forcelogin <nick>` | — | `voidauth.impersonate` |
+| `/voidauth <status\|reload\|debug\|admin\|verify\|delete\|dupeip\|export\|import>` | — | `voidauth.admin` |
+
+## Permissões
+
+Todas têm default `op`: `voidauth.admin`, `voidauth.impersonate`, `voidauth.forcelogin`, `voidauth.command.delete`, `voidauth.command.unregister`, `voidauth.command.dupeip`, `voidauth.command.register`, `voidauth.command.changepass`, `voidauth.command.export` e `voidauth.command.import`. O nó `voidauth.*` agrupa todos.
+
+## Migração de contas
+
+```bash
 # snapshot do próprio VoidAuth
 /voidauth export contas.json
 /voidauth import contas.json          # dry-run
@@ -138,35 +152,40 @@ bash
 # de outros plugins
 /voidauth import authme /caminho/authme.db
 /voidauth import nlogin /caminho/users.yml
+```
 
 O import nunca sobrescreve conta existente: conflitos de UUID, nome ou identidade são detectados antes da primeira escrita, e uma falha no meio desfaz o que foi criado. Hashes legados como bcrypt, SHA-256 e SHA-512 continuam válidos e são promovidos para Argon2id no primeiro login.
 
 Proteja o arquivo de export como protegeria o banco, porque ele carrega hash de senha e ciphertext de recuperação.
-Floodgate e Bedrock
-Modo	Comportamento
-disabled	Floodgate detectado, jogadores Bedrock passam pelo login normal
-allow-unauthenticated	Jogador Bedrock entra sem senha
-link-required	Jogador Bedrock precisa de /login
-Solução de problemas
 
-Servidor não sobe e o plugin derruba tudo: versão de Paper abaixo do api-version suportado ou Floodgate em build antigo. Atualize o servidor.
+## Floodgate e Bedrock
 
-Cliente antigo não vê o formulário: comportamento esperado, o plugin cai no chat. Instale ViaVersion e ViaBackwards e prefira clientes atualizados.
+| Modo | Comportamento |
+|---|---|
+| `disabled` | Floodgate detectado, jogadores Bedrock passam pelo login normal |
+| `allow-unauthenticated` | Jogador Bedrock entra sem senha |
+| `link-required` | Jogador Bedrock precisa de `/login` |
 
-Todo jogador já entra autenticado: você deixou online-mode=true com identity-mode: AUTO. Volte para false.
+## Solução de problemas
 
-Premium não verifica: cliente pirata não passa pela Mojang, e conta original com nome trocado recentemente pode falhar no hasJoined. Peça /premium ou login por senha.
+**Servidor não sobe e o plugin derruba tudo:** versão de Paper abaixo do `api-version` suportado ou Floodgate em build antigo. Atualize o servidor.
 
-Senha apareceu no console: atualize o plugin. O filtro cobre /login e /register, mas plugins de terceiros que imprimem o chat podem furar.
+**Cliente antigo não vê o formulário:** comportamento esperado, o plugin cai no chat. Instale ViaVersion e ViaBackwards e prefira clientes atualizados.
 
-Perdi a chave de recuperação: os códigos são cifrados com a chave do servidor, e sem backup dela não há como decifrar.
-Licença
+**Todo jogador já entra autenticado:** você deixou `online-mode=true` com `identity-mode: AUTO`. Volte para `false`.
 
-GPL-3.0-only. Veja LICENSE.
+**Premium não verifica:** cliente pirata não passa pela Mojang, e conta original com nome trocado recentemente pode falhar no `hasJoined`. Peça `/premium` ou login por senha.
 
-O projeto embute o PacketEvents, licenciado sob GPL-3.0-only, e por isso a obra combinada é GPL. Porções derivadas do OpeNLogin, sob MIT, mantêm seus avisos originais em licenses/openlogin-MIT.txt.
-Terceiros
+**Senha apareceu no console:** atualize o plugin. O filtro cobre `/login` e `/register`, mas plugins de terceiros que imprimem o chat podem furar.
 
-A lista completa de dependências, licenças e links de fonte está em THIRD_PARTY.md.
+**Perdi a chave de recuperação:** os códigos são cifrados com a chave do servidor, e sem backup dela não há como decifrar.
 
-O bloco acima usa cerca de três crases, e os blocos internos de comando também usam três crases. Se o seu editor fechar o 
+## Licença
+
+GPL-3.0-only. Veja [LICENSE](LICENSE).
+
+O projeto embute o [PacketEvents](https://github.com/retrooper/packetevents), licenciado sob GPL-3.0-only, e por isso a obra combinada é GPL. Porções derivadas do [OpeNLogin](https://github.com/nickuc-com/OpeNLogin), sob MIT, mantêm seus avisos originais em [licenses/openlogin-MIT.txt](licenses/openlogin-MIT.txt).
+
+## Terceiros
+
+A lista completa de dependências, licenças e links de fonte está em [THIRD_PARTY.md](THIRD_PARTY.md).
