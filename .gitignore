@@ -1,0 +1,9 @@
+.gradle/
+.verify/
+.audit/
+.tools/
+build/
+**/build/
+*.log
+*.class
+*.md

@@ -1,0 +1,67 @@
+name: VoidAuth
+version: '${version}'
+main: dev.voidauth.bukkit.VoidAuthBukkitPlugin
+api-version: '26.3'
+load: POSTWORLD
+softdepend: [ProtocolLib, ProtocolSupport, ViaVersion, ViaBackwards, ViaRewind, Floodgate, Geyser-Spigot, PlaceholderAPI]
+description: Password authentication for verified Java players
+commands:
+  voidauth:
+    usage: /voidauth <status|reload|debug|admin|verify|forcelogin|delete|unregister|dupeip|register|changepass>
+    permission: voidauth.admin
+  register:
+    aliases: [reg, registrar]
+    usage: /register <password> <password>
+  login:
+    aliases: [log, entrar]
+    usage: /login <password>
+  changepassword:
+    aliases: [changepass, mudarsenha]
+    usage: /changepassword <current> <new> <new>
+  logout:
+    aliases: [sair]
+    usage: /logout
+  unregister:
+    usage: /unregister <password> <password>
+  2fa:
+    aliases: [recovery]
+    usage: /2fa <setup|confirm <code>|recover <code> <new-password> <new-password>>
+  forcelogin:
+    usage: /forcelogin <nick>
+    permission: voidauth.impersonate
+  premium:
+    usage: /premium
+permissions:
+  voidauth.command.delete:
+    default: op
+  voidauth.command.unregister:
+    default: op
+  voidauth.command.dupeip:
+    default: op
+  voidauth.command.register:
+    default: op
+  voidauth.command.changepass:
+    default: op
+  voidauth.command.export:
+    default: op
+  voidauth.command.import:
+    default: op
+  voidauth.*:
+    default: op
+    children:
+      voidauth.admin: true
+      voidauth.impersonate: true
+      voidauth.forcelogin: true
+      voidauth.command.delete: true
+      voidauth.command.unregister: true
+      voidauth.command.dupeip: true
+      voidauth.command.register: true
+      voidauth.command.changepass: true
+      voidauth.command.export: true
+      voidauth.command.import: true
+  voidauth.admin:
+    default: op
+  voidauth.impersonate:
+    default: op
+  voidauth.forcelogin:
+    default: op

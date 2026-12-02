@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "voidauth",
+  "version": "${version}",
+  "name": "VoidAuth",
+  "description": "Authentication for Minecraft servers",
+  "environment": "server",
+  "entrypoints": {
+    "main": ["dev.voidauth.fabric.VoidAuthFabric"]
+  },
+  "mixins": ["voidauth.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "26.3",
+    "java": ">=25",
+    "fabric-api": ">=0.167.0"
+  }
+}

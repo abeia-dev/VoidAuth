@@ -1,0 +1,1403 @@
+package dev.voidauth.fabric;
+
+import dev.voidauth.api.VoidAuthApi;
+import dev.voidauth.api.VoidAuthEventBus;
+import dev.voidauth.api.VoidAuthPreLoginEvent;
+import dev.voidauth.api.VoidAuthPreRegisterEvent;
+import dev.voidauth.core.*;
+import dev.voidauth.fabric.mixin.VoidAuthLoginProfileAccessor;
+import dev.voidauth.fabric.mixin.VoidAuthConfigurationAccessor;
+import dev.voidauth.fabric.mixin.VoidAuthCommonConnectionAccessor;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+import java.net.InetSocketAddress;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
+import net.minecraft.server.network.ServerCommonPacketListenerImpl;
+import net.minecraft.server.network.ConfigurationTask;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.common.ServerboundCustomClickActionPacket;
+import net.minecraft.nbt.CompoundTag;
+import net.fabricmc.fabric.api.networking.v1.FabricServerConfigurationPacketListenerImpl;
+import net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerLoginConnectionEvents;
+import net.fabricmc.loader.api.FabricLoader;
+
+/** Server lifecycle foundation. Not registered as a loadable mod until login protection is ready. */
+public final class VoidAuthFabric implements ModInitializer {
+    private static volatile VoidAuthFabric instance;
+    private VoidAuthAccountStore accounts;
+    private volatile VoidAuthAuthService authentication;
+    private volatile VoidAuthRecoveryService recovery;
+    private volatile VoidAuthI18n messages;
+    private VoidAuthAutoLoginService autoLogin;
+    private volatile VoidAuthSessionStore sessions;
+    private volatile VoidAuthApi api;
+    private volatile MinecraftServer server;
+    private VoidAuthIdentityMode identityMode = VoidAuthIdentityMode.ONLINE;
+    private VoidAuthOfflineAdmission offlineAdmission;
+    private VoidAuthProfileVerifier mixedVerifier;
+    private final Set<UUID> verifiedMixed = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> mixedPremiumSessions = ConcurrentHashMap.newKeySet();
+    private VoidAuthRateLimiter limiter;
+    private VoidAuthRuntimeConfig.Holder runtimeConfig;
+    private VoidAuthConnectionLimiter connectionLimiter;
+    private final java.util.Map<UUID, UUID> connectionTokens = new ConcurrentHashMap<>();
+    private final java.util.Map<UUID, ServerGamePacketListenerImpl> connections = new ConcurrentHashMap<>();
+    private final Set<UUID> busy = ConcurrentHashMap.newKeySet();
+    private final VoidAuthEventBus eventBus = new VoidAuthEventBus((type, failure) ->
+            System.getLogger("VoidAuth").log(System.Logger.Level.WARNING,
+                    "VoidAuth event listener failed for " + type.getSimpleName() + "."));
+    private ThreadPoolExecutor passwordWorkers;
+    private int ticks;
+    /** Administrative snapshots only accept plain file names inside the exports directory. */
+    private static final Pattern EXPORT_FILE_NAME = Pattern.compile("[A-Za-z0-9_-]+\\.json");
+    private static final int ACCOUNT_PAGE_SIZE = 100;
+    private record PreJoinTicket(UUID accountUuid, String name, String address, boolean registration,
+            boolean automatic, long expiresAt) { }
+    private final java.util.Map<UUID, PreJoinTicket> preJoinTickets = new ConcurrentHashMap<>();
+    private final Set<UUID> forcedPreJoin = ConcurrentHashMap.newKeySet();
+    private final java.util.Map<UUID, PreJoinAttempt> preJoinAttempts = new ConcurrentHashMap<>();
+    private final class PreJoinAttempt implements ConfigurationTask {
+        private static final ConfigurationTask.Type TYPE = new ConfigurationTask.Type("voidauth:prejoin");
+        final ServerConfigurationPacketListenerImpl handler;
+        final UUID uuid;
+        final String name;
+        final String address;
+        final AtomicBoolean processing = new AtomicBoolean();
+        volatile UUID accountUuid;
+        volatile boolean registered;
+        volatile boolean original;
+        volatile boolean recoveryMode;
+        volatile boolean finished;
+        long deadline;
+
+        PreJoinAttempt(ServerConfigurationPacketListenerImpl handler, UUID uuid, String name, String address) {
+            this.handler = handler;
+            this.uuid = uuid;
+            this.name = name;
+            this.address = address;
+        }
+
+        @Override public ConfigurationTask.Type type() { return TYPE; }
+
+        @Override public void start(java.util.function.Consumer<Packet<?>> sender) {
+            deadline = System.currentTimeMillis() + runtimeConfig.current().loginTimeoutSeconds() * 1000L;
+            startPreJoin(this);
+        }
+
+        @Override public boolean tick() {
+            if (finished) {
+                preJoinAttempts.remove(uuid, this);
+                return true;
+            }
+            if (System.currentTimeMillis() >= deadline) handler.disconnect(Component.literal("VoidAuth: login timed out"));
+            return false;
+        }
+    }
+
+    @Override public void onInitialize() {
+        instance = this;
+        net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback.EVENT.register((dispatcher, registry, environment) -> {
+            // Client command tree entries; packets are intercepted before the dispatcher sees the password.
+            dispatcher.register(net.minecraft.commands.Commands.literal("login")
+                    .then(net.minecraft.commands.Commands.argument("password", StringArgumentType.greedyString())
+                            .executes(context -> 0)));
+            dispatcher.register(net.minecraft.commands.Commands.literal("register")
+                    .then(net.minecraft.commands.Commands.argument("passwords", StringArgumentType.greedyString())
+                            .executes(context -> 0)));
+            dispatcher.register(net.minecraft.commands.Commands.literal("changepassword")
+                    .then(net.minecraft.commands.Commands.argument("passwords", StringArgumentType.greedyString())
+                            .executes(context -> 0)));
+            dispatcher.register(net.minecraft.commands.Commands.literal("unregister")
+                    .then(net.minecraft.commands.Commands.argument("passwords", StringArgumentType.greedyString())
+                            .executes(context -> 0)));
+            dispatcher.register(net.minecraft.commands.Commands.literal("2fa")
+                    .then(net.minecraft.commands.Commands.argument("action", StringArgumentType.greedyString())
+                            .executes(context -> 0)));
+            dispatcher.register(net.minecraft.commands.Commands.literal("recovery")
+                    .then(net.minecraft.commands.Commands.argument("action", StringArgumentType.greedyString())
+                            .executes(context -> 0)));
+            dispatcher.register(net.minecraft.commands.Commands.literal("premium")
+                    .executes(context -> activatePremium(context.getSource()))
+                    .then(net.minecraft.commands.Commands.literal("cancel")
+                            .executes(context -> cancelPremium(context.getSource()))));
+            dispatcher.register(net.minecraft.commands.Commands.literal("forcelogin")
+                    .requires(source -> source.getEntity() == null || source.permissions().hasPermission(
+                            net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN))
+                    .then(net.minecraft.commands.Commands.argument("player", StringArgumentType.word())
+                            .executes(context -> forceLogin(context.getSource(),
+                                    StringArgumentType.getString(context, "player")))));
+            dispatcher.register(net.minecraft.commands.Commands.literal("voidauth")
+                    .requires(source -> source.getEntity() == null)
+                    .then(net.minecraft.commands.Commands.literal("status").executes(context -> {
+                        String status = accounts == null ? "unavailable" : accounts.status().toString();
+                        context.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+                                "VoidAuth Fabric: " + status), false);
+                        return accounts == null ? 0 : 1;
+                    }))
+                    .then(net.minecraft.commands.Commands.literal("export")
+                            .then(net.minecraft.commands.Commands.argument("file", StringArgumentType.word())
+                                    .executes(context -> exportAccounts(context.getSource(),
+                                            StringArgumentType.getString(context, "file")))))
+                    .then(net.minecraft.commands.Commands.literal("import")
+                            .then(net.minecraft.commands.Commands.argument("file", StringArgumentType.word())
+                                    .executes(context -> importAccounts(context.getSource(),
+                                            StringArgumentType.getString(context, "file"))))));
+        });
+        ServerLifecycleEvents.SERVER_STARTING.register(server -> {
+            Path folder = FabricLoader.getInstance().getConfigDir().resolve("voidauth");
+            try {
+                var config = VoidAuthStorageConfig.load(folder);
+                accounts = config.open(folder, System.getenv());
+                identityMode = VoidAuthIdentityMode.load(folder.resolve("config.yml"));
+                if (identityMode == VoidAuthIdentityMode.PROXY) requireFabricProxy();
+                if (server.usesAuthentication() != (identityMode == VoidAuthIdentityMode.ONLINE))
+                    throw new IllegalArgumentException("Minecraft online-mode and VoidAuth identity-mode disagree");
+                if (identityMode != VoidAuthIdentityMode.ONLINE)
+                    offlineAdmission = new VoidAuthOfflineAdmission(accounts,
+                            new VoidAuthMojangDirectVerifier(Clock.systemUTC()));
+                if (identityMode == VoidAuthIdentityMode.MIXED || identityMode == VoidAuthIdentityMode.PROXY)
+                    mixedVerifier = new VoidAuthMojangDirectVerifier(Clock.systemUTC());
+                sessions = new VoidAuthSessionStore(Clock.systemUTC(), Duration.ofMinutes(5));
+                runtimeConfig = new VoidAuthRuntimeConfig.Holder();
+                var runtime = runtimeConfig.reload(folder.resolve("config.yml"));
+                connectionLimiter = runtime.newConnectionLimiter();
+                var policy = VoidAuthPasswordPolicy.load(folder.resolve("config.yml"));
+                var passwords = new VoidAuthPasswordStorage();
+                authentication = new VoidAuthAuthService(accounts, passwords, Clock.systemUTC(), policy);
+                byte[] recoveryKey = VoidAuthRecoveryKey.loadOrCreate(folder, System.getenv());
+                recovery = new VoidAuthRecoveryService(accounts, sessions, passwords, policy,
+                        new VoidAuthRecoveryCrypto(recoveryKey, new java.security.SecureRandom()),
+                        Clock.systemUTC(), new java.security.SecureRandom());
+                autoLogin = new VoidAuthAutoLoginService(accounts, sessions, Clock.systemUTC(), recoveryKey);
+                Arrays.fill(recoveryKey, (byte) 0);
+                messages = VoidAuthI18n.load(folder);
+                api = new VoidAuthApi(accounts, sessions);
+                limiter = runtime.newRateLimiter(Clock.systemUTC());
+                passwordWorkers = new ThreadPoolExecutor(2, 2, 0, TimeUnit.MILLISECONDS,
+                        new LinkedBlockingQueue<>(32), task -> {
+                            Thread thread = new Thread(task, "voidauth-password");
+                            thread.setDaemon(true);
+                            return thread;
+                        }, new ThreadPoolExecutor.AbortPolicy());
+                this.server = server;
+            } catch (Exception ex) {
+                close();
+                throw new IllegalStateException("VoidAuth storage could not start");
+            }
+        });
+        ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            if (server.usesAuthentication() != (identityMode == VoidAuthIdentityMode.ONLINE))
+                throw new IllegalStateException("Minecraft online-mode and VoidAuth identity-mode disagree");
+        });
+        ServerLoginConnectionEvents.QUERY_START.register((handler, currentServer, sender, sync) -> {
+            if (identityMode == VoidAuthIdentityMode.ONLINE || identityMode == VoidAuthIdentityMode.PROXY) return;
+            var profile = ((VoidAuthLoginProfileAccessor) handler).voidauth$getAuthenticatedProfile();
+            if (profile == null || profile.id() == null || profile.name() == null || offlineAdmission == null) {
+                handler.disconnect(Component.literal("VoidAuth: account verification is unavailable"));
+                return;
+            }
+            if (identityMode == VoidAuthIdentityMode.MIXED) {
+                UUID expected = ((VoidAuthMixedLoginState) handler).voidauth$getExpectedPremiumUuid();
+                if (expected != null) {
+                    if (!expected.equals(profile.id()))
+                        handler.disconnect(Component.literal("VoidAuth: original account verification failed"));
+                    else verifiedMixed.add(profile.id());
+                    return;
+                }
+            }
+            try {
+                var check = CompletableFuture.supplyAsync(() -> {
+                    try { return offlineAdmission.check(profile.name(), profile.id()); }
+                    catch (Exception ex) { return VoidAuthOfflineAdmission.Decision.UNAVAILABLE; }
+                }, passwordWorkers).thenAcceptAsync(decision -> {
+                    if (decision != VoidAuthOfflineAdmission.Decision.ALLOW)
+                        handler.disconnect(Component.literal(switch (decision) {
+                            case PREMIUM_NAME -> "VoidAuth: original accounts require online-mode verification";
+                            case NAME_RESERVED -> "VoidAuth: this account name is already reserved";
+                            default -> "VoidAuth: account verification is unavailable";
+                        }));
+                }, currentServer);
+                sync.waitFor(check);
+            } catch (java.util.concurrent.RejectedExecutionException ex) {
+                handler.disconnect(Component.literal("VoidAuth: authentication is busy"));
+            }
+        });
+        ServerLoginConnectionEvents.DISCONNECT.register((handler, currentServer) -> {
+            var profile = ((VoidAuthLoginProfileAccessor) handler).voidauth$getAuthenticatedProfile();
+            if (profile != null && profile.id() != null) verifiedMixed.remove(profile.id());
+        });
+        ServerConfigurationConnectionEvents.CONFIGURE.register((handler, currentServer) -> {
+            if (this.server == null || ServerConfigurationNetworking.isReconfiguring(handler)) return;
+            var profile = ((VoidAuthConfigurationAccessor) handler).voidauth$getGameProfile();
+            if (profile == null || profile.id() == null || profile.name() == null) {
+                handler.disconnect(Component.literal("VoidAuth: account identity is unavailable"));
+                return;
+            }
+            var attempt = new PreJoinAttempt(handler, profile.id(), profile.name(), clientAddress(handler));
+            if (preJoinTickets.containsKey(attempt.uuid)
+                    || preJoinAttempts.putIfAbsent(attempt.uuid, attempt) != null) {
+                handler.disconnect(Component.literal("VoidAuth: another login is already in progress"));
+                return;
+            }
+            ((FabricServerConfigurationPacketListenerImpl) handler).addTask(attempt);
+        });
+        ServerConfigurationConnectionEvents.DISCONNECT.register((handler, currentServer) -> {
+            var profile = ((VoidAuthConfigurationAccessor) handler).voidauth$getGameProfile();
+            if (profile == null || profile.id() == null) return;
+            preJoinTickets.remove(profile.id());
+            preJoinAttempts.remove(profile.id());
+            forcedPreJoin.remove(profile.id());
+            if (sessions != null) sessions.disconnect(profile.id());
+        });
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            if (sessions == null || server.usesAuthentication() != (identityMode == VoidAuthIdentityMode.ONLINE)) {
+                handler.disconnect(net.minecraft.network.chat.Component.literal("Authentication is unavailable"));
+                return;
+            }
+            connections.put(handler.player.getUUID(), handler);
+            UUID uuid = handler.player.getUUID();
+            PreJoinTicket preJoin = preJoinTickets.remove(uuid);
+            boolean mixedPremium = (identityMode == VoidAuthIdentityMode.MIXED
+                    || identityMode == VoidAuthIdentityMode.PROXY) && verifiedMixed.remove(uuid);
+            if (mixedPremium) mixedPremiumSessions.add(uuid);
+            String address = clientAddress(handler);
+            UUID connectionToken = UUID.randomUUID();
+            connectionTokens.put(uuid, connectionToken);
+            if (!connectionLimiter.acquire(connectionToken, address)) {
+                handler.disconnect(Component.literal("VoidAuth: too many simultaneous connections from this address"));
+                return;
+            }
+            try {
+                passwordWorkers.execute(() -> {
+                    UUID accountUuid;
+                    boolean premiumAuto;
+                    boolean registered;
+                    try {
+                        if (identityMode == VoidAuthIdentityMode.ONLINE || mixedPremium) {
+                            var resolvedPremium = new VoidAuthPremiumAccountService(accounts, Clock.systemUTC())
+                                    .resolve(uuid, handler.player.getGameProfile().name());
+                            accountUuid = resolvedPremium.accountUuid();
+                            premiumAuto = resolvedPremium.automatic();
+                        } else {
+                            accountUuid = accounts.resolveIdentity(
+                                    VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, uuid).orElse(uuid);
+                            premiumAuto = false;
+                        }
+                        registered = accounts.find(accountUuid)
+                                .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
+                                .isPresent();
+                    } catch (Exception ex) {
+                        accountUuid = null;
+                        premiumAuto = false;
+                        registered = false;
+                    }
+                    UUID resolved = accountUuid;
+                    boolean automaticPremium = premiumAuto;
+                    boolean hasAccount = registered;
+                    server.execute(() -> {
+                        if (connections.get(uuid) != handler || sessions == null) return;
+                        if (resolved == null) {
+                            handler.disconnect(Component.literal("Account storage is unavailable"));
+                            return;
+                        }
+                        sessions.begin(uuid, resolved, address, identityMode == VoidAuthIdentityMode.ONLINE || mixedPremium
+                                ? VoidAuthSessionStore.Identity.JAVA_PREMIUM
+                                : VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+                        if (preJoin != null) {
+                            boolean forced = forcedPreJoin.remove(uuid);
+                            if (!preJoin.accountUuid().equals(resolved)
+                                    || !preJoin.name().equalsIgnoreCase(handler.player.getGameProfile().name())
+                                    || !preJoin.address().equals(address)
+                                    || preJoin.expiresAt() <= System.currentTimeMillis()) {
+                                handler.disconnect(Component.literal("VoidAuth: pre-join authentication expired"));
+                                return;
+                            }
+                            if (!sessions.authenticate(uuid, address)) {
+                                handler.disconnect(Component.literal("VoidAuth: authentication session expired"));
+                                return;
+                            }
+                            if (forced) {
+                                handler.player.sendSystemMessage(Component.literal(
+                                        "VoidAuth: an administrator authenticated your session"));
+                                return;
+                            }
+                            handler.player.sendSystemMessage(Component.literal(preJoin.automatic()
+                                    ? messages.get("login-automatic-ip") : messages.get("authenticated")));
+                            recordLoginIpAsync(uuid, address);
+                            if (!preJoin.automatic()) {
+                                var proof = autoLogin.capture(uuid, address).orElse(null);
+                                try {
+                                    passwordWorkers.execute(() -> {
+                                        try { autoLogin.remember(proof); }
+                                        catch (Exception ignored) { }
+                                    });
+                                } catch (java.util.concurrent.RejectedExecutionException ignored) { }
+                            }
+                            return;
+                        }
+                        if (automaticPremium) {
+                            if (sessions.authenticate(uuid, address)) {
+                                handler.player.sendSystemMessage(Component.literal(
+                                        "VoidAuth: original account verified and authenticated"));
+                                recordLoginIpAsync(uuid, address);
+                            }
+                            return;
+                        }
+                        handler.player.sendSystemMessage(Component.literal(hasAccount
+                                ? "VoidAuth: use /login <password> to enter."
+                                : "VoidAuth: first time? Use /register <password> <password>."));
+                        try {
+                            passwordWorkers.execute(() -> {
+                                boolean eligible;
+                                try { eligible = autoLogin.eligible(uuid, address); }
+                                catch (Exception ex) { eligible = false; }
+                                if (eligible) server.execute(() -> {
+                                    if (connections.get(uuid) == handler && sessions != null
+                                            && !sessions.isAuthenticated(uuid)
+                                            && sessions.authenticate(uuid, address)) {
+                                        handler.player.sendSystemMessage(Component.literal("Automatic login for this IP"));
+                                        recordLoginIpAsync(uuid, address);
+                                    }
+                                });
+                            });
+                        } catch (java.util.concurrent.RejectedExecutionException ignored) { }
+                    });
+                });
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                handler.disconnect(Component.literal("Authentication is busy"));
+                return;
+            }
+        });
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            UUID token = connectionTokens.remove(handler.player.getUUID());
+            if (token != null && connectionLimiter != null) connectionLimiter.release(token);
+            mixedPremiumSessions.remove(handler.player.getUUID());
+            if (connections.remove(handler.player.getUUID(), handler) && sessions != null)
+                sessions.disconnect(handler.player.getUUID());
+        });
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (sessions == null || ++ticks % 20 != 0) return;
+            limiter.cleanup();
+            for (var player : server.getPlayerList().getPlayers()) {
+                if (sessions.isExpired(player.getUUID())) player.connection.disconnect(
+                        net.minecraft.network.chat.Component.literal("Authentication session expired"));
+            }
+        });
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> close());
+    }
+
+    public VoidAuthApi getApi() {
+        if (api == null) throw new IllegalStateException("VoidAuth server is not running");
+        return api;
+    }
+
+    /** Event bus for integrations that want to observe or cancel pre-login/pre-register attempts. */
+    public VoidAuthEventBus getEventBus() {
+        return eventBus;
+    }
+
+    private void startPreJoin(PreJoinAttempt attempt) {
+        try {
+            passwordWorkers.execute(() -> {
+                UUID resolved;
+                boolean original = identityMode == VoidAuthIdentityMode.ONLINE
+                        || verifiedMixed.contains(attempt.uuid);
+                boolean automaticPremium = false;
+                boolean automaticOffline = false;
+                boolean registered = false;
+                try {
+                    if (original) {
+                        var account = new VoidAuthPremiumAccountService(accounts, Clock.systemUTC())
+                                .resolve(attempt.uuid, attempt.name);
+                        resolved = account.accountUuid();
+                        automaticPremium = account.automatic();
+                    } else {
+                        resolved = accounts.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE,
+                                attempt.uuid).orElse(attempt.uuid);
+                        sessions.begin(attempt.uuid, resolved, attempt.address,
+                                VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+                        automaticOffline = autoLogin.eligible(attempt.uuid, attempt.address);
+                    }
+                    if (!automaticPremium && !automaticOffline)
+                        registered = accounts.find(resolved)
+                                .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
+                                .isPresent();
+                } catch (Exception ex) {
+                    attempt.handler.disconnect(Component.literal("VoidAuth: account storage is unavailable"));
+                    return;
+                }
+                UUID accountUuid = resolved;
+                boolean isOriginal = original;
+                boolean hasAccount = registered;
+                boolean automatic = automaticPremium || automaticOffline;
+                boolean offlineGrant = automaticOffline;
+                server.execute(() -> {
+                    if (preJoinAttempts.get(attempt.uuid) != attempt || !attempt.handler.isAcceptingMessages()) return;
+                    attempt.accountUuid = accountUuid;
+                    attempt.original = isOriginal;
+                    attempt.registered = hasAccount;
+                    if (automatic) {
+                        if (offlineGrant)
+                            preJoinTickets.put(attempt.uuid, new PreJoinTicket(accountUuid, attempt.name,
+                                    attempt.address, false, true, System.currentTimeMillis() + 30000));
+                        attempt.finished = true;
+                    } else attempt.handler.send(VoidAuthFabricPreJoinDialog.packet(
+                            hasAccount, !isOriginal && hasAccount, messages));
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            attempt.handler.disconnect(Component.literal("VoidAuth: authentication is busy"));
+        }
+    }
+
+    public static boolean interceptPreJoinClick(ServerCommonPacketListenerImpl listener,
+            ServerboundCustomClickActionPacket packet) {
+        if (!(listener instanceof ServerConfigurationPacketListenerImpl handler)
+                || (!packet.id().equals(VoidAuthFabricPreJoinDialog.LOGIN)
+                        && !packet.id().equals(VoidAuthFabricPreJoinDialog.REGISTER)
+                        && !packet.id().equals(VoidAuthFabricPreJoinDialog.RECOVERY)
+                        && !packet.id().equals(VoidAuthFabricPreJoinDialog.RECOVERY_SUBMIT)
+                        && !packet.id().equals(VoidAuthFabricPreJoinDialog.BACK)
+                        && !packet.id().equals(VoidAuthFabricPreJoinDialog.DISCONNECT))) return false;
+        VoidAuthFabric current = instance;
+        if (current != null) current.handlePreJoinClick(handler, packet);
+        return true;
+    }
+
+    private void handlePreJoinClick(ServerConfigurationPacketListenerImpl handler,
+            ServerboundCustomClickActionPacket packet) {
+        var profile = ((VoidAuthConfigurationAccessor) handler).voidauth$getGameProfile();
+        if (profile == null || profile.id() == null) return;
+        PreJoinAttempt attempt = preJoinAttempts.get(profile.id());
+        if (attempt == null || attempt.handler != handler || attempt.accountUuid == null || attempt.finished
+                || !handler.isAcceptingMessages()) return;
+        if (packet.id().equals(VoidAuthFabricPreJoinDialog.DISCONNECT)) {
+            handler.disconnect(Component.literal("VoidAuth: disconnected."));
+            return;
+        }
+        if (packet.id().equals(VoidAuthFabricPreJoinDialog.RECOVERY)
+                && attempt.registered && !attempt.original) {
+            attempt.recoveryMode = true;
+            handler.send(VoidAuthFabricPreJoinDialog.recovery(null, messages));
+            return;
+        }
+        if (packet.id().equals(VoidAuthFabricPreJoinDialog.BACK)) {
+            attempt.recoveryMode = false;
+            handler.send(VoidAuthFabricPreJoinDialog.packet(
+                    attempt.registered, !attempt.original && attempt.registered, messages));
+            return;
+        }
+        if (packet.id().equals(VoidAuthFabricPreJoinDialog.RECOVERY_SUBMIT)) {
+            handlePreJoinRecovery(handler, attempt, packet);
+            return;
+        }
+        if (attempt.recoveryMode) return;
+        if (!limiter.retryAfter(attempt.name, attempt.address).isZero()) {
+            handler.disconnect(Component.literal("VoidAuth: too many attempts"));
+            return;
+        }
+        boolean register = packet.id().equals(VoidAuthFabricPreJoinDialog.REGISTER);
+        if (register == attempt.registered || !attempt.processing.compareAndSet(false, true)) return;
+        var cancellation = register ? preRegisterCancellation(attempt.accountUuid, attempt.name)
+                : preLoginCancellation(attempt.accountUuid, attempt.name);
+        if (cancellation.isPresent()) {
+            attempt.processing.set(false);
+            server.execute(() -> {
+                if (preJoinAttempts.get(attempt.uuid) == attempt && handler.isAcceptingMessages())
+                    handler.send(VoidAuthFabricPreJoinDialog.error(attempt.registered,
+                            cancellationMessage(cancellation, register ? "registration" : "login"), messages));
+            });
+            return;
+        }
+        if (packet.payload().orElse(null) instanceof CompoundTag tag) {
+            String rawPassword = tag.getString(VoidAuthFabricPreJoinDialog.PASSWORD).orElse(null);
+            String rawConfirmation = register
+                    ? tag.getString(VoidAuthFabricPreJoinDialog.CONFIRMATION).orElse(null) : null;
+            if (rawPassword != null && rawPassword.length() <= 128
+                    && (!register || rawConfirmation != null && rawConfirmation.length() <= 128)) {
+                if (rawPassword.isBlank() || (register && rawConfirmation.isBlank())) {
+                    attempt.processing.set(false);
+                    server.execute(() -> {
+                        if (preJoinAttempts.get(attempt.uuid) == attempt && handler.isAcceptingMessages())
+                            handler.send(VoidAuthFabricPreJoinDialog.error(attempt.registered,
+                                    messages.get(register ? "dialog-confirmation-required" : "dialog-password-required"),
+                                    messages));
+                    });
+                    return;
+                }
+                char[] password = rawPassword.toCharArray();
+                char[] confirmation = register ? rawConfirmation.toCharArray() : null;
+                try {
+                    passwordWorkers.execute(() -> {
+                        VoidAuthAuthService.Result result;
+                        try {
+                            result = register ? authentication.register(attempt.accountUuid, attempt.name,
+                                    password, confirmation, attempt.original
+                                            ? VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM
+                                            : VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE)
+                                    : authentication.login(attempt.accountUuid, password);
+                        } catch (Exception ex) {
+                            result = null;
+                        } finally {
+                            Arrays.fill(password, '\0');
+                            if (confirmation != null) Arrays.fill(confirmation, '\0');
+                        }
+                        VoidAuthAuthService.Result outcome = result;
+                        server.execute(() -> finishPreJoinClick(attempt, outcome));
+                    });
+                    return;
+                } catch (java.util.concurrent.RejectedExecutionException ex) {
+                    Arrays.fill(password, '\0');
+                    if (confirmation != null) Arrays.fill(confirmation, '\0');
+                    attempt.processing.set(false);
+                    handler.disconnect(Component.literal("VoidAuth: authentication is busy"));
+                    return;
+                }
+            }
+        }
+        limiter.failure(attempt.name, attempt.address);
+        attempt.processing.set(false);
+        server.execute(() -> {
+            if (preJoinAttempts.get(attempt.uuid) != attempt) return;
+            if (!limiter.retryAfter(attempt.name, attempt.address).isZero())
+                handler.disconnect(Component.literal("VoidAuth: too many attempts"));
+            else handler.send(VoidAuthFabricPreJoinDialog.packet(
+                    attempt.registered, !attempt.original && attempt.registered, messages));
+        });
+    }
+
+    private void handlePreJoinRecovery(ServerConfigurationPacketListenerImpl handler, PreJoinAttempt attempt,
+            ServerboundCustomClickActionPacket packet) {
+        if (!attempt.recoveryMode || attempt.original || !attempt.registered
+                || !(packet.payload().orElse(null) instanceof CompoundTag tag)) return;
+        if (!attempt.processing.compareAndSet(false, true)) return;
+        String rawCode = tag.getString(VoidAuthFabricPreJoinDialog.CODE).orElse(null);
+        String rawPassword = tag.getString(VoidAuthFabricPreJoinDialog.NEW_PASSWORD).orElse(null);
+        String rawConfirmation = tag.getString(VoidAuthFabricPreJoinDialog.CONFIRMATION).orElse(null);
+        if (rawCode == null || rawCode.isBlank() || rawPassword == null || rawPassword.isBlank()
+                || rawConfirmation == null || rawConfirmation.isBlank()) {
+            attempt.processing.set(false);
+            handler.send(VoidAuthFabricPreJoinDialog.recovery(messages.get("dialog-recovery-required"), messages));
+            return;
+        }
+        char[] code = rawCode.toCharArray();
+        char[] password = rawPassword.toCharArray();
+        char[] confirmation = rawConfirmation.toCharArray();
+        try {
+            passwordWorkers.execute(() -> {
+                VoidAuthRecoveryService.Result result;
+                try {
+                    result = recovery.recover(attempt.uuid, code, password, confirmation, attempt.address);
+                } catch (Exception ex) {
+                    result = null;
+                } finally {
+                    Arrays.fill(code, '\0');
+                    Arrays.fill(password, '\0');
+                    Arrays.fill(confirmation, '\0');
+                }
+                VoidAuthRecoveryService.Result outcome = result;
+                MinecraftServer currentServer = server;
+                if (currentServer != null) currentServer.execute(() -> {
+                    if (preJoinAttempts.get(attempt.uuid) != attempt || !handler.isAcceptingMessages()) {
+                        attempt.processing.set(false);
+                        return;
+                    }
+                    attempt.recoveryMode = outcome != VoidAuthRecoveryService.Result.SUCCESS;
+                    if (outcome == VoidAuthRecoveryService.Result.SUCCESS)
+                        handler.send(VoidAuthFabricPreJoinDialog.success(
+                                messages.get("dialog-recovery-success"), messages));
+                    else handler.send(VoidAuthFabricPreJoinDialog.recovery(
+                            messages.get("dialog-recovery-failed"), messages));
+                    attempt.processing.set(false);
+                });
+                else attempt.processing.set(false);
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            Arrays.fill(code, '\0');
+            Arrays.fill(password, '\0');
+            Arrays.fill(confirmation, '\0');
+            attempt.processing.set(false);
+            handler.send(VoidAuthFabricPreJoinDialog.recovery(messages.get("dialog-recovery-failed"), messages));
+        }
+    }
+
+    private void finishPreJoinClick(PreJoinAttempt attempt, VoidAuthAuthService.Result result) {
+        try {
+            if (preJoinAttempts.get(attempt.uuid) != attempt || !attempt.handler.isAcceptingMessages()) return;
+            if (result == VoidAuthAuthService.Result.SUCCESS) {
+                limiter.success(attempt.name, attempt.address);
+                preJoinTickets.put(attempt.uuid, new PreJoinTicket(attempt.accountUuid, attempt.name,
+                        attempt.address, !attempt.registered, false, System.currentTimeMillis() + 30000));
+                attempt.handler.send(net.minecraft.network.protocol.common.ClientboundClearDialogPacket.INSTANCE);
+                attempt.finished = true;
+            } else {
+                if (result == VoidAuthAuthService.Result.INVALID_PASSWORD)
+                    limiter.failure(attempt.name, attempt.address);
+                if (result == null || !limiter.retryAfter(attempt.name, attempt.address).isZero())
+                    attempt.handler.disconnect(Component.literal("VoidAuth: authentication is unavailable or limited"));
+                else attempt.handler.send(VoidAuthFabricPreJoinDialog.packet(
+                        attempt.registered, !attempt.original && attempt.registered, messages));
+            }
+        } finally {
+            attempt.processing.set(false);
+        }
+    }
+
+    /**
+     * Fires the pre-login event. An empty result means the login may proceed; a present
+     * value means it was cancelled, possibly without a reason.
+     */
+    private Optional<String> preLoginCancellation(UUID uuid, String name) {
+        var event = new VoidAuthPreLoginEvent(uuid, name);
+        eventBus.dispatch(event);
+        return event.isCancelled() ? Optional.of(event.getCancelReason().orElse("")) : Optional.empty();
+    }
+
+    /** Fires the pre-register event with the same cancellation contract as pre-login. */
+    private Optional<String> preRegisterCancellation(UUID uuid, String name) {
+        var event = new VoidAuthPreRegisterEvent(uuid, name);
+        eventBus.dispatch(event);
+        return event.isCancelled() ? Optional.of(event.getCancelReason().orElse("")) : Optional.empty();
+    }
+
+    private static String cancellationMessage(Optional<String> cancellation, String action) {
+        return cancellation.map(String::trim).filter(reason -> !reason.isEmpty())
+                .map(reason -> "VoidAuth: " + reason)
+                .orElse("VoidAuth: " + action + " cancelled.");
+    }
+
+    private void recordLoginIpAsync(UUID uuid, String address) {
+        if (passwordWorkers == null || autoLogin == null) return;
+        var proof = autoLogin.capture(uuid, address).orElse(null);
+        if (proof == null) return;
+        try {
+            passwordWorkers.execute(() -> {
+                try { autoLogin.recordLoginIp(proof); }
+                catch (Exception ignored) { }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) { }
+    }
+
+    public static boolean mixedLoginEnabled() {
+        VoidAuthFabric current = instance;
+        return current != null && current.identityMode == VoidAuthIdentityMode.MIXED
+                && current.mixedVerifier != null && current.server != null;
+    }
+
+    private static void requireFabricProxy() throws ReflectiveOperationException {
+        if (!FabricLoader.getInstance().isModLoaded("fabricproxy-lite"))
+            throw new IllegalArgumentException("Fabric PROXY mode requires FabricProxy-Lite");
+        Class<?> plugin = Class.forName("one.oktw.FabricProxyLite");
+        Object config = plugin.getField("config").get(null);
+        if (config == null || Boolean.TRUE.equals(config.getClass().getMethod("getHackEarlySend").invoke(config)))
+            throw new IllegalArgumentException("FabricProxy-Lite must disable hackEarlySend");
+        if (((String) config.getClass().getMethod("getSecret").invoke(config)).isBlank())
+            throw new IllegalArgumentException("FabricProxy-Lite forwarding secret is empty");
+    }
+
+    public static boolean proxyLoginEnabled() {
+        VoidAuthFabric current = instance;
+        return current != null && current.identityMode == VoidAuthIdentityMode.PROXY
+                && current.mixedVerifier != null && current.server != null;
+    }
+
+    public static CompletableFuture<Boolean> verifyProxyProfile(String name, UUID uuid) {
+        VoidAuthFabric current = instance;
+        if (!proxyLoginEnabled() || name == null || uuid == null || current.passwordWorkers == null)
+            return CompletableFuture.completedFuture(false);
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    var profile = current.mixedVerifier.lookup(name);
+                    if (profile == null || profile.status() == null) return false;
+                    if (profile.status() == VoidAuthProfileVerifier.Status.PREMIUM) {
+                        if (!uuid.equals(profile.uuid()) || !name.equalsIgnoreCase(profile.name())) return false;
+                        current.verifiedMixed.add(uuid);
+                        return true;
+                    }
+                    if (profile.status() != VoidAuthProfileVerifier.Status.OFFLINE) return false;
+                    UUID offlineUuid = UUID.nameUUIDFromBytes(("OfflinePlayer:" + name)
+                            .getBytes(StandardCharsets.UTF_8));
+                    if (!offlineUuid.equals(uuid)) return false;
+                    var existing = current.accounts.findByName(name);
+                    return existing.isEmpty() || existing.get().name().equals(name)
+                            && existing.get().uuid().equals(uuid);
+                } catch (Exception ex) { return false; }
+            }, current.passwordWorkers);
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            return CompletableFuture.completedFuture(false);
+        }
+    }
+
+    public static void classifyMixedLogin(String name,
+            java.util.function.Consumer<VoidAuthProfileVerifier.Result> result) {
+        VoidAuthFabric current = instance;
+        if (current == null || current.server == null || current.passwordWorkers == null) {
+            result.accept(null);
+            return;
+        }
+        MinecraftServer target = current.server;
+        try {
+            current.passwordWorkers.execute(() -> {
+                VoidAuthProfileVerifier.Result decision;
+                try { decision = current.mixedVerifier.lookup(name); }
+                catch (Exception ex) { decision = null; }
+                VoidAuthProfileVerifier.Result checked = decision;
+                target.execute(() -> result.accept(checked));
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            target.execute(() -> result.accept(null));
+        }
+    }
+
+    private int cancelPremium(net.minecraft.commands.CommandSourceStack source) {
+        var player = source.getPlayer();
+        if (player == null || sessions == null || accounts == null || passwordWorkers == null) {
+            source.sendFailure(Component.literal("VoidAuth: this command requires a player"));
+            return 0;
+        }
+        UUID uuid = player.getUUID();
+        UUID accountUuid = sessions.accountUuid(uuid).orElse(null);
+        if (accountUuid == null || !sessions.isAuthenticated(uuid)) {
+            source.sendFailure(Component.literal("VoidAuth: log in first"));
+            return 0;
+        }
+        if (!busy.add(uuid)) {
+            source.sendFailure(Component.literal("VoidAuth: an account operation is already in progress"));
+            return 0;
+        }
+        var handler = connections.get(uuid);
+        try {
+            passwordWorkers.execute(() -> {
+                boolean cancelled;
+                try { cancelled = accounts.cancelPremiumClaim(accountUuid); }
+                catch (Exception ex) { cancelled = false; }
+                boolean result = cancelled;
+                MinecraftServer currentServer = server;
+                if (currentServer == null) { busy.remove(uuid); return; }
+                currentServer.execute(() -> {
+                    try {
+                        if (connections.get(uuid) != handler) return;
+                        if (result) source.sendSuccess(() -> Component.literal(
+                                "VoidAuth: pending original-account upgrade cancelled"), false);
+                        else source.sendFailure(Component.literal(
+                                "VoidAuth: there is no pending original-account upgrade"));
+                    } finally { busy.remove(uuid); }
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            busy.remove(uuid);
+            source.sendFailure(Component.literal("VoidAuth: authentication is busy"));
+            return 0;
+        }
+        return 1;
+    }
+
+    private int activatePremium(net.minecraft.commands.CommandSourceStack source) {
+        var player = source.getPlayer();
+        if (player == null || sessions == null || accounts == null || passwordWorkers == null) {
+            source.sendFailure(Component.literal("VoidAuth: this command requires a player"));
+            return 0;
+        }
+        UUID uuid = player.getUUID();
+        UUID accountUuid = sessions.accountUuid(uuid).orElse(null);
+        if (accountUuid == null || !sessions.isAuthenticated(uuid)) {
+            source.sendFailure(Component.literal("VoidAuth: log in first"));
+            return 0;
+        }
+        boolean verifiedOriginal = identityMode == VoidAuthIdentityMode.ONLINE
+                || mixedPremiumSessions.contains(uuid);
+        if (!busy.add(uuid)) {
+            source.sendFailure(Component.literal("VoidAuth: an account operation is already in progress"));
+            return 0;
+        }
+        var handler = connections.get(uuid);
+        try {
+            passwordWorkers.execute(() -> {
+                int outcome;
+                try {
+                    if (connections.get(uuid) != handler || !sessions.isAuthenticated(uuid)) {
+                        busy.remove(uuid);
+                        return;
+                    }
+                    if (verifiedOriginal) {
+                        boolean linked = accounts.bindVerifiedIdentity(accountUuid,
+                                VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, uuid);
+                        if (linked) linked = accounts.enablePremiumAuto(accountUuid, uuid);
+                        if (linked) accounts.cancelPremiumClaim(accountUuid);
+                        outcome = linked ? 1 : 0;
+                    } else {
+                        String name = player.getGameProfile().name();
+                        var profile = mixedVerifier.lookup(name);
+                        if (profile.status() == VoidAuthProfileVerifier.Status.OFFLINE) outcome = 3;
+                        else if (profile.status() != VoidAuthProfileVerifier.Status.PREMIUM
+                                || profile.uuid() == null || profile.name() == null
+                                || !profile.name().equalsIgnoreCase(name)) outcome = 0;
+                        else outcome = accounts.stagePremiumClaim(accountUuid, profile.uuid(), name,
+                                System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(10)) ? 2 : 0;
+                    }
+                } catch (Exception ex) { outcome = 0; }
+                int result = outcome;
+                MinecraftServer currentServer = server;
+                if (currentServer == null) { busy.remove(uuid); return; }
+                currentServer.execute(() -> {
+                    try {
+                        if (connections.get(uuid) != handler || !sessions.isAuthenticated(uuid)) return;
+                        if (result == 1) source.sendSuccess(() -> Component.literal(
+                                "VoidAuth: original account linked. Future verified logins are automatic"), false);
+                        else if (result == 2) source.sendSuccess(() -> Component.literal(
+                                "VoidAuth: upgrade requested. Reconnect with your original account within 10 minutes"), false);
+                        else if (result == 3) source.sendFailure(Component.literal(
+                                "VoidAuth: no original account has this name. No change was made"));
+                        else source.sendFailure(Component.literal("VoidAuth: this original account could not be linked"));
+                    } finally { busy.remove(uuid); }
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            busy.remove(uuid);
+            source.sendFailure(Component.literal("VoidAuth: authentication is busy"));
+            return 0;
+        }
+        return 1;
+    }
+
+    private int forceLogin(net.minecraft.commands.CommandSourceStack source, String name) {
+        MinecraftServer currentServer = server;
+        if (currentServer == null || sessions == null || accounts == null || passwordWorkers == null) {
+            source.sendFailure(Component.literal("VoidAuth: authentication is unavailable"));
+            return 0;
+        }
+        var player = currentServer.getPlayerList().getPlayerByName(name);
+        if (player == null) {
+            PreJoinAttempt attempt = null;
+            for (PreJoinAttempt candidate : preJoinAttempts.values()) {
+                if (candidate.name.equalsIgnoreCase(name)) { attempt = candidate; break; }
+            }
+            if (attempt == null) {
+                source.sendFailure(Component.literal("VoidAuth: player is not online"));
+                return 0;
+            }
+            return forceLoginPreJoin(source, attempt);
+        }
+        UUID uuid = player.getUUID();
+        UUID accountUuid = sessions.accountUuid(uuid).orElse(null);
+        var handler = connections.get(uuid);
+        if (accountUuid == null || handler == null || handler != player.connection) {
+            source.sendFailure(Component.literal("VoidAuth: player account is still loading"));
+            return 0;
+        }
+        if (sessions.isAuthenticated(uuid)) {
+            source.sendFailure(Component.literal("VoidAuth: player is already authenticated"));
+            return 0;
+        }
+        try {
+            passwordWorkers.execute(() -> {
+                boolean registered;
+                try { registered = accounts.find(accountUuid)
+                        .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
+                        .isPresent(); }
+                catch (Exception ex) {
+                    currentServer.execute(() -> source.sendFailure(Component.literal(
+                            "VoidAuth: account storage is unavailable")));
+                    return;
+                }
+                currentServer.execute(() -> {
+                    if (server != currentServer || sessions == null) return;
+                    if (source.getEntity() != null && !source.permissions().hasPermission(
+                            net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN)) return;
+                    if (!registered) {
+                        source.sendFailure(Component.literal("VoidAuth: player has no registered account"));
+                        return;
+                    }
+                    if (connections.get(uuid) != handler || currentServer.getPlayerList().getPlayer(uuid) != player) {
+                        source.sendFailure(Component.literal("VoidAuth: player disconnected"));
+                        return;
+                    }
+                    if (sessions.isAuthenticated(uuid)) {
+                        source.sendFailure(Component.literal("VoidAuth: player is already authenticated"));
+                        return;
+                    }
+                    if (!sessions.authenticate(uuid, clientAddress(handler))) {
+                        source.sendFailure(Component.literal("VoidAuth: player session expired"));
+                        return;
+                    }
+                    player.sendSystemMessage(Component.literal("VoidAuth: an administrator authenticated your session"));
+                    source.sendSuccess(() -> Component.literal("VoidAuth: authenticated " + player.getName().getString()
+                            + " for this session"), false);
+                    System.getLogger("VoidAuth").log(System.Logger.Level.WARNING,
+                            "Administrative force login by " + source.getTextName() + " for "
+                                    + player.getName().getString() + " (" + uuid + ").");
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            source.sendFailure(Component.literal("VoidAuth: authentication is busy"));
+            return 0;
+        }
+        return 1;
+    }
+
+    private int forceLoginPreJoin(net.minecraft.commands.CommandSourceStack source, PreJoinAttempt attempt) {
+        if (!attempt.processing.compareAndSet(false, true)) {
+            source.sendFailure(Component.literal("VoidAuth: player authentication is already in progress"));
+            return 0;
+        }
+        MinecraftServer currentServer = server;
+        try {
+            passwordWorkers.execute(() -> {
+                boolean registered;
+                try {
+                    registered = accounts.find(attempt.accountUuid)
+                            .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
+                            .isPresent();
+                } catch (Exception ex) {
+                    currentServer.execute(() -> {
+                        source.sendFailure(Component.literal("VoidAuth: account storage is unavailable"));
+                        attempt.processing.set(false);
+                    });
+                    return;
+                }
+                currentServer.execute(() -> {
+                    if (preJoinAttempts.get(attempt.uuid) != attempt || !attempt.handler.isAcceptingMessages()) {
+                        source.sendFailure(Component.literal("VoidAuth: player disconnected"));
+                        attempt.processing.set(false);
+                        return;
+                    }
+                    if (!registered) {
+                        source.sendFailure(Component.literal("VoidAuth: player has no registered account"));
+                        attempt.processing.set(false);
+                        return;
+                    }
+                    forcedPreJoin.add(attempt.uuid);
+                    preJoinTickets.put(attempt.uuid, new PreJoinTicket(attempt.accountUuid, attempt.name,
+                            attempt.address, false, false, System.currentTimeMillis() + 30000));
+                    attempt.handler.send(net.minecraft.network.protocol.common.ClientboundClearDialogPacket.INSTANCE);
+                    attempt.finished = true;
+                    source.sendSuccess(() -> Component.literal("VoidAuth: authenticated " + attempt.name
+                            + " for this session"), false);
+                    System.getLogger("VoidAuth").log(System.Logger.Level.WARNING,
+                            "Administrative force login by " + source.getTextName() + " for "
+                                    + attempt.name + " (" + attempt.accountUuid + ").");
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            attempt.processing.set(false);
+            source.sendFailure(Component.literal("VoidAuth: authentication is busy"));
+            return 0;
+        }
+        return 1;
+    }
+
+    /** Writes an account snapshot into the administrative exports directory. */
+    private int exportAccounts(net.minecraft.commands.CommandSourceStack source, String fileName) {
+        MinecraftServer currentServer = server;
+        if (currentServer == null || accounts == null || passwordWorkers == null) {
+            source.sendFailure(Component.literal("VoidAuth: authentication is unavailable"));
+            return 0;
+        }
+        if (!EXPORT_FILE_NAME.matcher(fileName).matches()) {
+            source.sendFailure(Component.literal(
+                    "VoidAuth: file name must match [A-Za-z0-9_-]+.json"));
+            return 0;
+        }
+        Path directory = FabricLoader.getInstance().getConfigDir().resolve("voidauth")
+                .resolve("exports").normalize();
+        Path file = directory.resolve(fileName).normalize();
+        if (!directory.equals(file.getParent())) {
+            source.sendFailure(Component.literal(
+                    "VoidAuth: file name must match [A-Za-z0-9_-]+.json"));
+            return 0;
+        }
+        VoidAuthAccountStore store = accounts;
+        try {
+            passwordWorkers.execute(() -> {
+                int exported;
+                try {
+                    Files.createDirectories(directory);
+                    new VoidAuthAccountExporter(Clock.systemUTC()).exportTo(file, store);
+                    exported = countAccounts(store);
+                } catch (Exception ex) {
+                    currentServer.execute(() -> source.sendFailure(Component.literal(
+                            "VoidAuth: export failed")));
+                    return;
+                }
+                int total = exported;
+                currentServer.execute(() -> source.sendSuccess(() -> Component.literal(
+                        "VoidAuth: exported " + total + " account(s) to config/voidauth/exports/"
+                                + fileName), false));
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            source.sendFailure(Component.literal("VoidAuth: authentication is busy"));
+            return 0;
+        }
+        return 1;
+    }
+
+    /** Applies an account snapshot from the administrative exports directory. */
+    private int importAccounts(net.minecraft.commands.CommandSourceStack source, String fileName) {
+        MinecraftServer currentServer = server;
+        if (currentServer == null || accounts == null || passwordWorkers == null) {
+            source.sendFailure(Component.literal("VoidAuth: authentication is unavailable"));
+            return 0;
+        }
+        if (!EXPORT_FILE_NAME.matcher(fileName).matches()) {
+            source.sendFailure(Component.literal(
+                    "VoidAuth: file name must match [A-Za-z0-9_-]+.json"));
+            return 0;
+        }
+        Path directory = FabricLoader.getInstance().getConfigDir().resolve("voidauth")
+                .resolve("exports").normalize();
+        Path file = directory.resolve(fileName).normalize();
+        if (!directory.equals(file.getParent())) {
+            source.sendFailure(Component.literal(
+                    "VoidAuth: file name must match [A-Za-z0-9_-]+.json"));
+            return 0;
+        }
+        VoidAuthAccountStore store = accounts;
+        try {
+            passwordWorkers.execute(() -> {
+                VoidAuthAccountExporter.ImportResult result;
+                try {
+                    Files.createDirectories(directory);
+                    result = new VoidAuthAccountExporter(Clock.systemUTC()).importFrom(file, store);
+                } catch (VoidAuthAccountExporter.ImportConflictException ex) {
+                    currentServer.execute(() -> source.sendFailure(Component.literal(
+                            "VoidAuth: import conflict; no existing account was replaced")));
+                    return;
+                } catch (VoidAuthAccountExporter.InvalidFormatException ex) {
+                    currentServer.execute(() -> source.sendFailure(Component.literal(
+                            "VoidAuth: invalid snapshot format; no existing account was replaced")));
+                    return;
+                } catch (NoSuchFileException ex) {
+                    currentServer.execute(() -> source.sendFailure(Component.literal(
+                            "VoidAuth: snapshot file not found; no existing account was replaced")));
+                    return;
+                } catch (Exception ex) {
+                    currentServer.execute(() -> source.sendFailure(Component.literal(
+                            "VoidAuth: import failed; no existing account was replaced")));
+                    return;
+                }
+                VoidAuthAccountExporter.ImportResult outcome = result;
+                currentServer.execute(() -> source.sendSuccess(() -> Component.literal(
+                        "VoidAuth: imported " + outcome.accountsImported() + " account(s), "
+                                + outcome.identitiesImported() + " identit(ies), "
+                                + outcome.recoveriesImported() + " recovery record(s), "
+                                + outcome.premiumAutoImported() + " premium auto-login(s)"), false));
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            source.sendFailure(Component.literal("VoidAuth: authentication is busy"));
+            return 0;
+        }
+        return 1;
+    }
+
+    /** Counts the stored accounts without exposing any account material. */
+    private static int countAccounts(VoidAuthAccountStore store) throws java.sql.SQLException {
+        int total = 0;
+        int offset = 0;
+        while (true) {
+            var page = store.list(offset, ACCOUNT_PAGE_SIZE);
+            total += page.size();
+            if (page.size() < ACCOUNT_PAGE_SIZE) break;
+            offset += ACCOUNT_PAGE_SIZE;
+        }
+        return total;
+    }
+
+    public static boolean isAuthenticated(java.util.UUID playerId) {
+        VoidAuthFabric current = instance;
+        return current != null && current.api != null && current.api.isAuthenticated(playerId);
+    }
+
+    /** Called before vanilla parses or logs a password-bearing command packet. */
+    public static boolean interceptCommand(ServerGamePacketListenerImpl handler, String raw) {
+        VoidAuthFabric current = instance;
+        if (raw == null || raw.length() > 512) return true;
+        String label = raw.split(" ", 2)[0].toLowerCase(Locale.ROOT);
+        if (label.startsWith("voidauth:")) label = label.substring("voidauth:".length());
+        if (label.equals("recovery")) label = "2fa";
+        if (label.equals("login") || label.equals("register")
+                || label.equals("changepassword") || label.equals("unregister") || label.equals("2fa")) {
+            if (current != null && current.server != null)
+                current.server.execute(() -> {
+                    if (labelName(raw).equals("2fa")) current.processRecovery(handler, raw);
+                    else current.processPassword(handler, raw);
+                });
+            return true;
+        }
+        return current == null || !isAuthenticated(handler.player.getUUID());
+    }
+
+    private static String labelName(String raw) {
+        String label = raw.split(" ", 2)[0].toLowerCase(Locale.ROOT);
+        return label.startsWith("voidauth:") ? label.substring("voidauth:".length()) : label;
+    }
+
+    private void processRecovery(ServerGamePacketListenerImpl handler, String raw) {
+        UUID uuid = handler.player.getUUID();
+        if (connections.get(uuid) != handler || recovery == null || sessions == null) return;
+        if (sessions.accountUuid(uuid).isEmpty()) {
+            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-account-loading")));
+            return;
+        }
+        String[] parts = raw.split(" ", -1);
+        if (parts.length < 2) {
+            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-usage")));
+            return;
+        }
+        String action = parts[1].toLowerCase(Locale.ROOT);
+        int expected = action.equals("setup") ? 2 : action.equals("confirm") ? 3
+                : action.equals("recover") ? 5 : -1;
+        if (parts.length != expected) {
+            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-invalid-arguments")));
+            return;
+        }
+        boolean authenticated = sessions.isAuthenticated(uuid);
+        if ((action.equals("recover") && authenticated) || (!action.equals("recover") && !authenticated)) {
+            handler.player.sendSystemMessage(Component.literal(messages.get(action.equals("recover")
+                    ? "2fa-recovery-logged-out" : "2fa-login-required")));
+            return;
+        }
+        if (action.equals("setup") && !handler.player.getMainHandItem().isEmpty()) {
+            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-map-hand-not-empty")));
+            return;
+        }
+        if (!busy.add(uuid)) {
+            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-operation-busy")));
+            return;
+        }
+        char[][] secrets = new char[Math.max(0, parts.length - 2)][];
+        for (int i = 2; i < parts.length; i++) secrets[i - 2] = parts[i].toCharArray();
+        String address = clientAddress(handler);
+        VoidAuthRecoveryService service = recovery;
+        try {
+            passwordWorkers.execute(() -> {
+                Object outcome = null;
+                try {
+                    outcome = switch (action) {
+                        case "setup" -> service.beginEnrollment(uuid).orElse(null);
+                        case "confirm" -> service.confirmEnrollment(uuid, secrets[0], address);
+                        case "recover" -> service.recover(uuid, secrets[0], secrets[1], secrets[2], address);
+                        default -> null;
+                    };
+                } catch (Exception ignored) {
+                    // Never show a recovery secret or database error to other players.
+                } finally {
+                    for (char[] secret : secrets) Arrays.fill(secret, '\0');
+                }
+                Object result = outcome;
+                MinecraftServer currentServer = server;
+                if (currentServer != null) currentServer.execute(() -> {
+                    try {
+                        if (connections.get(uuid) != handler) return;
+                        if (result instanceof VoidAuthRecoveryService.Enrollment enrollment) {
+                            int mapId = VoidAuthFabricQrMap.give(handler.player, enrollment.uri(), messages);
+                            if (mapId < 0) {
+                                handler.player.sendSystemMessage(Component.literal(messages.get("2fa-map-hand-not-empty")));
+                                return;
+                            }
+                            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-setup-secret")
+                                    .replace("{secret}", enrollment.secret())));
+                            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-setup-uri")
+                                    .replace("{uri}", enrollment.uri())));
+                            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-setup-map")));
+                            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-setup-confirm")));
+                            System.getLogger("VoidAuth").log(System.Logger.Level.INFO,
+                                    "Issued authenticator QR map " + mapId + " to " + handler.player.getGameProfile().name());
+                        } else if (result == VoidAuthRecoveryService.Result.SUCCESS) {
+                            if (action.equals("confirm")) {
+                                int removed = VoidAuthFabricQrMap.remove(handler.player);
+                                System.getLogger("VoidAuth").log(System.Logger.Level.INFO,
+                                        "Removed " + removed + " authenticator QR map(s) for "
+                                                + handler.player.getGameProfile().name() + " after confirmation");
+                            }
+                            handler.player.sendSystemMessage(Component.literal(messages.get(action.equals("recover")
+                                    ? "2fa-password-reset" : "2fa-enabled")));
+                        } else handler.player.sendSystemMessage(Component.literal(messages.get("2fa-failed")));
+                    } finally {
+                        busy.remove(uuid);
+                    }
+                });
+                else busy.remove(uuid);
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            for (char[] secret : secrets) Arrays.fill(secret, '\0');
+            busy.remove(uuid);
+            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-authentication-busy")));
+        }
+    }
+
+    private void processPassword(ServerGamePacketListenerImpl handler, String raw) {
+        UUID uuid = handler.player.getUUID();
+        if (connections.get(uuid) != handler || sessions == null || authentication == null) return;
+        UUID accountUuid = sessions.accountUuid(uuid).orElse(null);
+        if (accountUuid == null) {
+            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-account-loading")));
+            return;
+        }
+        String[] parts = raw.split(" ", -1);
+        String command = parts[0].toLowerCase(Locale.ROOT);
+        if (command.startsWith("voidauth:")) command = command.substring("voidauth:".length());
+        boolean requiresAuth = command.equals("changepassword") || command.equals("unregister");
+        if (requiresAuth != sessions.isAuthenticated(uuid)) {
+            handler.player.sendSystemMessage(Component.literal(requiresAuth
+                    ? "Log in first" : "Already authenticated"));
+            return;
+        }
+        int expected = command.equals("login") ? 2 : command.equals("changepassword") ? 4 : 3;
+        if (parts.length != expected) {
+            handler.player.sendSystemMessage(Component.literal("Invalid command arguments"));
+            return;
+        }
+        String name = handler.player.getGameProfile().name();
+        if (command.equals("login") || command.equals("register")) {
+            boolean login = command.equals("login");
+            var cancellation = login ? preLoginCancellation(accountUuid, name)
+                    : preRegisterCancellation(accountUuid, name);
+            if (cancellation.isPresent()) {
+                handler.player.sendSystemMessage(Component.literal(
+                        cancellationMessage(cancellation, login ? "login" : "registration")));
+                return;
+            }
+        }
+        if (!busy.add(uuid)) {
+            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-operation-busy")));
+            return;
+        }
+        char[][] secrets = new char[parts.length - 1][];
+        for (int i = 1; i < parts.length; i++) secrets[i - 1] = parts[i].toCharArray();
+        String address = clientAddress(handler);
+        boolean verifiesPassword = !command.equals("register");
+        if (verifiesPassword && !limiter.retryAfter(name, address).isZero()) {
+            for (char[] secret : secrets) Arrays.fill(secret, '\0');
+            busy.remove(uuid);
+            handler.player.sendSystemMessage(Component.literal("Too many attempts; try again later"));
+            return;
+        }
+        VoidAuthAuthService service = authentication;
+        String action = command;
+        try {
+            passwordWorkers.execute(() -> {
+                VoidAuthAuthService.Result result = null;
+                try {
+                    result = switch (action) {
+                        case "login" -> service.login(accountUuid, secrets[0]);
+                        case "register" -> service.register(accountUuid, name, secrets[0], secrets[1],
+                                identityMode == VoidAuthIdentityMode.ONLINE || mixedPremiumSessions.contains(uuid)
+                                        ? VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM
+                                        : VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE);
+                        case "changepassword" -> service.changePassword(accountUuid, secrets[0], secrets[1], secrets[2]);
+                        case "unregister" -> service.unregister(accountUuid, secrets[0], secrets[1]);
+                        default -> VoidAuthAuthService.Result.INVALID_PASSWORD;
+                    };
+                } catch (Exception ignored) {
+                    // Never include a password or database exception in player-visible output.
+                } finally {
+                    for (char[] secret : secrets) Arrays.fill(secret, '\0');
+                }
+                VoidAuthAuthService.Result outcome = result;
+                MinecraftServer currentServer = server;
+                if (currentServer != null) currentServer.execute(() -> {
+                    try {
+                        if (connections.get(uuid) != handler || sessions == null) return;
+                        if (verifiesPassword) {
+                            if (outcome == VoidAuthAuthService.Result.INVALID_PASSWORD) limiter.failure(name, address);
+                            if (outcome == VoidAuthAuthService.Result.SUCCESS) limiter.success(name, address);
+                        }
+                        if (outcome == VoidAuthAuthService.Result.SUCCESS) {
+                            if (action.equals("unregister")) {
+                                sessions.disconnect(uuid);
+                                handler.disconnect(Component.literal("Account removed"));
+                            } else if (action.equals("changepassword")) {
+                                handler.player.sendSystemMessage(Component.literal("Password changed"));
+                            } else if (sessions.authenticate(uuid, address)) {
+                                handler.player.sendSystemMessage(Component.literal("Authenticated"));
+                                recordLoginIpAsync(uuid, address);
+                                var proof = autoLogin.capture(uuid, address).orElse(null);
+                                try {
+                                    passwordWorkers.execute(() -> {
+                                        try { autoLogin.remember(proof); }
+                                        catch (Exception ignored) { }
+                                    });
+                                } catch (java.util.concurrent.RejectedExecutionException ignored) { }
+                            }
+                            else handler.disconnect(Component.literal("Authentication session expired"));
+                        } else handler.player.sendSystemMessage(Component.literal(outcome == null
+                                ? "Authentication storage unavailable" : "Authentication failed: "
+                                + outcome.name().toLowerCase(Locale.ROOT).replace('_', ' ')));
+                    } finally {
+                        busy.remove(uuid);
+                    }
+                });
+                else busy.remove(uuid);
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            for (char[] secret : secrets) Arrays.fill(secret, '\0');
+            busy.remove(uuid);
+            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-authentication-busy")));
+        }
+    }
+
+    private static String clientAddress(ServerCommonPacketListenerImpl handler) {
+        var remote = ((VoidAuthCommonConnectionAccessor) handler).voidauth$getConnection().getRemoteAddress();
+        if (remote instanceof InetSocketAddress socket && socket.getAddress() != null)
+            return socket.getAddress().getHostAddress();
+        return remote.toString();
+    }
+
+    private void close() {
+        server = null;
+        eventBus.clear();
+        if (passwordWorkers != null) {
+            passwordWorkers.shutdownNow();
+            passwordWorkers = null;
+        }
+        connections.clear();
+        preJoinAttempts.clear();
+        preJoinTickets.clear();
+        forcedPreJoin.clear();
+        verifiedMixed.clear();
+        mixedPremiumSessions.clear();
+        busy.clear();
+        api = null;
+        authentication = null;
+        recovery = null;
+        autoLogin = null;
+        sessions = null;
+        limiter = null;
+        connectionLimiter = null;
+        connectionTokens.clear();
+        offlineAdmission = null;
+        mixedVerifier = null;
+        ticks = 0;
+        if (accounts != null) {
+            accounts.close();
+            accounts = null;
+        }
+    }
+}

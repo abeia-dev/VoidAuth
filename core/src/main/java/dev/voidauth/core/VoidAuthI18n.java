@@ -1,0 +1,82 @@
+package dev.voidauth.core;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Properties;
+
+/** Shared language selection with optional messages.yml overrides. */
+public final class VoidAuthI18n {
+    public static final List<String> LANGUAGES = List.of(
+            "en", "pt-BR", "es", "fr", "de", "it", "nl", "pl", "ru", "uk",
+            "tr", "ar", "hi", "zh-CN", "zh-TW", "ja", "ko", "vi", "id", "th");
+
+    private final String language;
+    private final Properties defaults;
+    private final Properties english;
+    private final JsonNode overrides;
+
+    private VoidAuthI18n(String language, Properties defaults, Properties english, JsonNode overrides) {
+        this.language = language;
+        this.defaults = defaults;
+        this.english = english;
+        this.overrides = overrides;
+    }
+
+    public static VoidAuthI18n load(Path dataFolder) throws IOException {
+        Files.createDirectories(dataFolder);
+        Path messages = dataFolder.resolve("messages.yml");
+        if (Files.notExists(messages)) copyResource("/messages.yml", messages);
+        JsonNode yaml = new ObjectMapper(new YAMLFactory()).readTree(messages.toFile());
+        JsonNode config = null;
+        Path configFile = dataFolder.resolve("config.yml");
+        if (Files.isRegularFile(configFile))
+            config = new ObjectMapper(new YAMLFactory()).readTree(configFile.toFile());
+        String configured = config == null ? "" : config.path("language").asText("");
+        if (configured.isBlank()) configured = yaml == null ? "en" : yaml.path("language").asText("en");
+        if (!LANGUAGES.contains(configured)) throw new IOException("Unsupported message language: " + configured);
+        Properties selected = properties("/i18n/" + configured + ".properties");
+        Properties english = configured.equals("en") ? selected : properties("/i18n/en.properties");
+        return new VoidAuthI18n(configured, selected, english, yaml);
+    }
+
+    public String language() { return language; }
+
+    public String get(String key) {
+        JsonNode translated = overrides == null ? null : overrides.at("/translations/" + language + "/" + key);
+        if (translated != null && translated.isTextual()) return translated.asText();
+        JsonNode legacy = overrides == null ? null : overrides.get(key);
+        if (legacy != null && legacy.isTextual()) return legacy.asText();
+        String value = defaults.getProperty(key);
+        if (value == null) value = english.getProperty(key);
+        if (value == null) throw new IllegalArgumentException("Unknown message key: " + key);
+        return value;
+    }
+
+    public String get(String key, String playerName) {
+        return get(key).replace("{player}", java.util.Objects.requireNonNull(playerName));
+    }
+
+    private static Properties properties(String resource) throws IOException {
+        Properties result = new Properties();
+        try (InputStream input = VoidAuthI18n.class.getResourceAsStream(resource)) {
+            if (input == null) throw new IOException("Bundled language is missing: " + resource);
+            result.load(new InputStreamReader(input, StandardCharsets.UTF_8));
+        }
+        return result;
+    }
+
+    private static void copyResource(String resource, Path target) throws IOException {
+        try (InputStream input = VoidAuthI18n.class.getResourceAsStream(resource)) {
+            if (input == null) throw new IOException("Bundled resource is missing: " + resource);
+            Files.copy(input, target);
+        }
+    }
+}

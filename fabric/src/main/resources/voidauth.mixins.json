@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "package": "dev.voidauth.fabric.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": ["VoidAuthPlayGuardMixin", "VoidAuthLoginProfileAccessor", "VoidAuthMixedLoginMixin", "VoidAuthProxyLoginMixin", "VoidAuthConfigurationAccessor", "VoidAuthCommonConnectionAccessor", "VoidAuthConfigurationClickMixin"],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,1923 @@
+package dev.voidauth.bukkit;
+
+import com.github.retrooper.packetevents.PacketEvents;
+import com.github.retrooper.packetevents.event.PacketListenerAbstract;
+import com.github.retrooper.packetevents.event.PacketListenerPriority;
+import com.github.retrooper.packetevents.event.PacketReceiveEvent;
+import com.github.retrooper.packetevents.protocol.packettype.PacketType;
+import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientChatCommand;
+import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientChatCommandUnsigned;
+import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientChatMessage;
+import dev.voidauth.core.VoidAuthAccountStore;
+import dev.voidauth.core.VoidAuthAccountExporter;
+import dev.voidauth.core.VoidAuthAuthService;
+import dev.voidauth.core.VoidAuthPasswordStorage;
+import dev.voidauth.core.VoidAuthRateLimiter;
+import dev.voidauth.core.VoidAuthRecoveryCrypto;
+import dev.voidauth.core.VoidAuthRecoveryKey;
+import dev.voidauth.core.VoidAuthRecoveryService;
+import dev.voidauth.core.VoidAuthRuntimeConfig;
+import dev.voidauth.core.VoidAuthAutoLoginService;
+import dev.voidauth.core.VoidAuthMojangDirectVerifier;
+import dev.voidauth.core.VoidAuthOfflineAdmission;
+import dev.voidauth.core.VoidAuthNameAdmission;
+import dev.voidauth.core.VoidAuthPremiumAccountService;
+import dev.voidauth.core.VoidAuthIdentityMode;
+import dev.voidauth.core.VoidAuthImpersonationTicket;
+import dev.voidauth.core.VoidAuthSessionStore;
+import dev.voidauth.core.VoidAuthStorageConfig;
+import dev.voidauth.api.VoidAuthApi;
+import dev.voidauth.api.VoidAuthEventBus;
+import dev.voidauth.api.VoidAuthPreLoginEvent;
+import dev.voidauth.api.VoidAuthPreRegisterEvent;
+import io.github.retrooper.packetevents.factory.spigot.SpigotPacketEventsBuilder;
+import java.time.Clock;
+import java.time.Duration;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import net.kyori.adventure.text.Component;
+import io.papermc.paper.connection.PlayerConfigurationConnection;
+import io.papermc.paper.event.connection.configuration.AsyncPlayerConnectionConfigureEvent;
+import io.papermc.paper.event.player.PlayerCustomClickEvent;
+import com.destroystokyo.paper.event.player.PlayerConnectionCloseEvent;
+import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.plugin.java.JavaPlugin;
+
+/** Bukkit adapter with explicit vanilla-online and verified offline-only modes. */
+public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
+    private VoidAuthIdentityMode identityMode = VoidAuthIdentityMode.ONLINE;
+    private VoidAuthOfflineAdmission offlineAdmission;
+    private dev.voidauth.core.VoidAuthProfileVerifier proxyVerifier;
+    private VoidAuthAccountStore accounts;
+    private volatile VoidAuthAuthService auth;
+    private volatile VoidAuthRecoveryService recovery;
+    private VoidAuthAutoLoginService autoLogin;
+    private VoidAuthSessionStore sessions;
+    private VoidAuthRateLimiter limiter;
+    private String storageMode = "unavailable";
+    private int loginTimeoutSeconds = 45;
+    private org.bukkit.Sound successSound;
+    private volatile VoidAuthMessages messages;
+    private final VoidAuthEventBus eventBus = new VoidAuthEventBus((type, failure) ->
+            getLogger().warning("VoidAuth event listener failed for " + type.getSimpleName() + "."));
+    private VoidAuthRuntimeConfig.Holder runtimeConfig;
+    private final java.util.Set<UUID> activeOperations = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.concurrent.Semaphore passwordWorkers = new java.util.concurrent.Semaphore(2);
+    private final java.util.Map<UUID, UUID> connectionTokens = new java.util.concurrent.ConcurrentHashMap<>();
+    private record PremiumTicket(UUID uuid, String name, String address, long expiresAt) { }
+    private final java.util.Map<UUID, PremiumTicket> admittedPremium = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<UUID, UUID> premiumSessions = new java.util.concurrent.ConcurrentHashMap<>();
+    private final VoidAuthPremiumLoginListener premiumLogin = new VoidAuthPremiumLoginListener();
+    private java.util.concurrent.ThreadPoolExecutor premiumWorkers;
+    private dev.voidauth.core.VoidAuthConnectionLimiter connectionLimiter;
+    private record PreJoinTicket(UUID accountUuid, String name, String address, boolean registration,
+            long expiresAt) { }
+    private static final class PreJoinAttempt {
+        final PlayerConfigurationConnection connection;
+        final UUID accountUuid;
+        final String name;
+        final String address;
+        final boolean registered;
+        final boolean original;
+        volatile boolean recoveryMode;
+        final ArrayBlockingQueue<VoidAuthAuthService.Result> results = new ArrayBlockingQueue<>(1);
+        final AtomicBoolean processing = new AtomicBoolean();
+
+        PreJoinAttempt(PlayerConfigurationConnection connection, UUID accountUuid, String name,
+                String address, boolean registered, boolean original) {
+            this.connection = connection;
+            this.accountUuid = accountUuid;
+            this.name = name;
+            this.address = address;
+            this.registered = registered;
+            this.original = original;
+        }
+    }
+    private final java.util.Map<UUID, PreJoinAttempt> preJoinAttempts = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<UUID, PreJoinTicket> preJoinTickets = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<UUID> forcedPreJoin = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final Duration IMPERSONATION_TICKET_TTL = Duration.ofSeconds(60);
+    private static final String IMPERSONATION_SENSITIVE_BLOCKED =
+            "VoidAuth: this action is disabled during an administrative impersonation session.";
+    private VoidAuthImpersonationTicket impersonationTickets;
+    private record ImpersonationAdmission(UUID playerUuid, UUID accountUuid, String name, String address,
+            boolean original, String issuerName, long expiresAt) {
+        boolean matches(UUID uuid, String actualName, String actualAddress, long now) {
+            return playerUuid.equals(uuid) && name.equalsIgnoreCase(actualName)
+                    && address.equals(actualAddress) && expiresAt > now;
+        }
+    }
+    private final java.util.Map<UUID, ImpersonationAdmission> impersonationAdmissions =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<UUID> impersonating = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    @Override public void onLoad() {
+        VoidAuthLog4jFilter.install();
+        PacketEvents.setAPI(SpigotPacketEventsBuilder.build(this));
+        PacketEvents.getAPI().getSettings().checkForUpdates(false).debug(false);
+        PacketEvents.getAPI().load();
+        PacketEvents.getAPI().getEventManager().registerListener(premiumLogin);
+        PacketEvents.getAPI().getEventManager().registerListener(new VoidAuthPasswordPacketListener());
+    }
+
+    @Override public void onEnable() {
+        if (getServer().getPluginManager().getPlugin("floodgate") != null) {
+            getLogger().severe("This development build cannot accept Floodgate connections. Stopping the server to protect accounts.");
+            getServer().shutdown();
+            return;
+        }
+        try {
+            var storage = VoidAuthStorageConfig.load(getDataFolder().toPath());
+            accounts = storage.open(getDataFolder().toPath(), System.getenv());
+            runtimeConfig = new VoidAuthRuntimeConfig.Holder();
+            var runtime = runtimeConfig.reload(getDataFolder().toPath().resolve("config.yml"));
+            identityMode = VoidAuthIdentityMode.load(getDataFolder().toPath().resolve("config.yml"));
+            if (getServer().getOnlineMode() != (identityMode == VoidAuthIdentityMode.ONLINE))
+                throw new IllegalArgumentException("Minecraft online-mode and VoidAuth identity-mode disagree");
+            if (identityMode == VoidAuthIdentityMode.PROXY) requireVelocityForwarding();
+            if (identityMode == VoidAuthIdentityMode.PROXY || identityMode == VoidAuthIdentityMode.MIXED) {
+                proxyVerifier = new VoidAuthMojangDirectVerifier(Clock.systemUTC());
+            }
+            if (identityMode != VoidAuthIdentityMode.ONLINE)
+                offlineAdmission = new VoidAuthOfflineAdmission(accounts,
+                        new VoidAuthMojangDirectVerifier(Clock.systemUTC()));
+            if (identityMode == VoidAuthIdentityMode.MIXED) {
+                premiumWorkers = new java.util.concurrent.ThreadPoolExecutor(2, 2, 0,
+                        java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>(32),
+                        task -> {
+                            Thread thread = new Thread(task, "voidauth-premium");
+                            thread.setDaemon(true);
+                            return thread;
+                        }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+                premiumLogin.start(new VoidAuthMojangDirectVerifier(Clock.systemUTC()), premiumWorkers,
+                        (name, address) -> impersonationTickets != null
+                                && impersonationTickets.authorized(name, address));
+            }
+            connectionLimiter = runtime.newConnectionLimiter();
+            loginTimeoutSeconds = runtime.loginTimeoutSeconds();
+            successSound = resolveSound(runtime.successSound());
+            storageMode = storage.mode().name();
+            impersonationTickets = new VoidAuthImpersonationTicket(Clock.systemUTC(), IMPERSONATION_TICKET_TTL);
+            var policy = dev.voidauth.core.VoidAuthPasswordPolicy.load(getDataFolder().toPath().resolve("config.yml"));
+            var passwordStorage = new VoidAuthPasswordStorage();
+            auth = new VoidAuthAuthService(accounts, passwordStorage, Clock.systemUTC(), policy);
+            sessions = new VoidAuthSessionStore(Clock.systemUTC(), Duration.ofMinutes(5));
+            byte[] recoveryKey = VoidAuthRecoveryKey.loadOrCreate(getDataFolder().toPath(), System.getenv());
+            recovery = new VoidAuthRecoveryService(accounts, sessions, passwordStorage, policy,
+                    new VoidAuthRecoveryCrypto(recoveryKey, new java.security.SecureRandom()),
+                    Clock.systemUTC(), new java.security.SecureRandom());
+            autoLogin = new VoidAuthAutoLoginService(accounts, sessions, Clock.systemUTC(), recoveryKey);
+            Arrays.fill(recoveryKey, (byte) 0);
+            messages = VoidAuthMessages.load(this);
+            limiter = runtime.newRateLimiter(Clock.systemUTC());
+            PacketEvents.getAPI().init();
+            Bukkit.getPluginManager().registerEvents(new VoidAuthPendingGuardListener(this::pending), this);
+            Bukkit.getPluginManager().registerEvents(this, this);
+            Bukkit.getServicesManager().register(VoidAuthApi.class, new VoidAuthApi(accounts, sessions),
+                    this, org.bukkit.plugin.ServicePriority.Normal);
+            Bukkit.getServicesManager().register(VoidAuthEventBus.class, eventBus,
+                    this, org.bukkit.plugin.ServicePriority.Normal);
+            Bukkit.getScheduler().runTaskTimer(this, () -> {
+                limiter.cleanup();
+                if (impersonationTickets != null) impersonationTickets.purgeExpired();
+                long now = System.currentTimeMillis();
+                impersonationAdmissions.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= now);
+                for (Player player : Bukkit.getOnlinePlayers()) {
+                    if (sessions.isExpired(player.getUniqueId()))
+                        player.kickPlayer(messages.get("session-expired", player.getName()));
+                }
+            }, 20L, 20L);
+        } catch (Exception ex) {
+            getLogger().severe("Authentication storage failed to start; stopping the server to protect accounts.");
+            getServer().shutdown();
+        }
+    }
+
+    @Override public void onDisable() {
+        VoidAuthLog4jFilter.uninstall();
+        premiumLogin.stop();
+        proxyVerifier = null;
+        if (premiumWorkers != null) premiumWorkers.shutdownNow();
+        admittedPremium.clear();
+        premiumSessions.clear();
+        preJoinAttempts.clear();
+        preJoinTickets.clear();
+        forcedPreJoin.clear();
+        impersonationAdmissions.clear();
+        impersonating.clear();
+        if (impersonationTickets != null) impersonationTickets.clear();
+        eventBus.clear();
+        Bukkit.getServicesManager().unregisterAll(this);
+        if (accounts != null) accounts.close();
+        if (PacketEvents.getAPI() != null) PacketEvents.getAPI().terminate();
+    }
+
+    @Override public java.util.List<String> onTabComplete(org.bukkit.command.CommandSender sender,
+            org.bukkit.command.Command command, String alias, String[] args) {
+        if (command.getName().equalsIgnoreCase("premium") && args.length == 1) {
+            return args[0].toLowerCase(Locale.ROOT).startsWith("c")
+                    ? java.util.List.of("cancel") : java.util.List.of();
+        }
+        if (command.getName().equalsIgnoreCase("2fa") && args.length == 1) {
+            String prefix = args[0].toLowerCase(Locale.ROOT);
+            return java.util.List.of("setup", "confirm", "recover").stream()
+                    .filter(option -> option.startsWith(prefix)).toList();
+        }
+        if (!command.getName().equalsIgnoreCase("voidauth") || !sender.hasPermission("voidauth.admin"))
+            return java.util.List.of();
+        java.util.List<String> options = args.length == 1 ? java.util.List.of("status", "reload", "debug", "admin",
+                        "verify", "forcelogin", "delete", "unregister", "dupeip", "register", "changepass",
+                        "export", "import")
+                : args.length == 2 && args[0].equalsIgnoreCase("admin") ? java.util.List.of("info", "list")
+                : java.util.List.of();
+        String prefix = args.length == 0 ? "" : args[args.length - 1].toLowerCase(Locale.ROOT);
+        return options.stream().filter(option -> option.startsWith(prefix)).toList();
+    }
+
+    private static org.bukkit.Sound resolveSound(String name) throws ReflectiveOperationException {
+        if ("NONE".equalsIgnoreCase(name)) return null;
+        if (name == null || name.isBlank()) throw new IllegalArgumentException("Sound name is empty");
+        org.bukkit.NamespacedKey key = org.bukkit.NamespacedKey.fromString(name.toLowerCase(Locale.ROOT));
+        org.bukkit.Sound sound = key == null ? null : org.bukkit.Registry.SOUND_EVENT.get(key);
+        if (sound != null) return sound;
+        try {
+            return (org.bukkit.Sound) org.bukkit.Sound.class.getField(name.toUpperCase(Locale.ROOT)).get(null);
+        } catch (NoSuchFieldException ex) {
+            throw new IllegalArgumentException("Unknown authentication sound");
+        }
+    }
+
+    /**
+     * Fires the pre-login event. An empty result means the login may proceed; a present
+     * value means it was cancelled, possibly without a reason.
+     */
+    private Optional<String> preLoginCancellation(UUID uuid, String name) {
+        var event = new VoidAuthPreLoginEvent(uuid, name);
+        eventBus.dispatch(event);
+        return event.isCancelled() ? Optional.of(event.getCancelReason().orElse("")) : Optional.empty();
+    }
+
+    /** Fires the pre-register event with the same cancellation contract as pre-login. */
+    private Optional<String> preRegisterCancellation(UUID uuid, String name) {
+        var event = new VoidAuthPreRegisterEvent(uuid, name);
+        eventBus.dispatch(event);
+        return event.isCancelled() ? Optional.of(event.getCancelReason().orElse("")) : Optional.empty();
+    }
+
+    private static String cancellationMessage(Optional<String> cancellation, String action) {
+        return cancellation.map(String::trim).filter(reason -> !reason.isEmpty())
+                .map(reason -> "VoidAuth: " + reason)
+                .orElse("VoidAuth: " + action + " cancelled.");
+    }
+
+    private boolean pending(Player player) {
+        return sessions == null || !sessions.isAuthenticated(player.getUniqueId());
+    }
+
+    @Override public boolean onCommand(org.bukkit.command.CommandSender sender,
+            org.bukkit.command.Command command, String label, String[] args) {
+        if (command.getName().equalsIgnoreCase("forcelogin")) {
+            forceOrImpersonate(sender, args);
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("premium")) {
+            if (sender instanceof Player player) {
+                if (impersonationBlocks(player)) {
+                    player.sendMessage(IMPERSONATION_SENSITIVE_BLOCKED);
+                    return true;
+                }
+                activatePremium(player, args);
+            } else sender.sendMessage("VoidAuth: this command requires a player.");
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("logout")) {
+            if (!(sender instanceof Player player)) sender.sendMessage("VoidAuth: this command requires a player.");
+            else if (args.length != 0) player.sendMessage("Usage: /logout");
+            else if (pending(player)) player.sendMessage("VoidAuth: log in first.");
+            else if (impersonationBlocks(player)) player.sendMessage(IMPERSONATION_SENSITIVE_BLOCKED);
+            else {
+                UUID uuid = player.getUniqueId();
+                UUID accountUuid = sessions.accountUuid(uuid).orElse(null);
+                UUID token = connectionTokens.get(uuid);
+                Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                    boolean revoked = false;
+                    try { if (accountUuid != null) accounts.revokeTrust(accountUuid); }
+                    catch (Exception ex) { getLogger().warning("Could not revoke trusted login on logout."); }
+                    if (accountUuid != null) {
+                        try { revoked = accounts.trust(accountUuid).isEmpty(); }
+                        catch (Exception ex) { revoked = false; }
+                    }
+                    boolean success = revoked;
+                    Bukkit.getScheduler().runTask(this, () -> {
+                        if (token == null || !token.equals(connectionTokens.get(uuid)) || !player.isOnline()) return;
+                        if (success) player.kickPlayer("VoidAuth: session ended. Reconnect to enter again.");
+                        else player.sendMessage("VoidAuth: logout could not be completed. Try again.");
+                    });
+                });
+            }
+            return true;
+        }
+        if (!command.getName().equalsIgnoreCase("voidauth")) {
+            sender.sendMessage("VoidAuth: password commands must be sent directly by a player.");
+            return true;
+        }
+        if (args.length > 0 && java.util.Set.of("verify", "forcelogin", "delete", "unregister",
+                "dupeip", "register", "changepass", "export", "import").contains(args[0].toLowerCase(Locale.ROOT))) {
+            handleAdminCommands(sender, args);
+            return true;
+        }
+        if (!sender.hasPermission("voidauth.admin")) {
+            sender.sendMessage("VoidAuth: permission denied.");
+            return true;
+        }
+        if ((args.length == 2 || args.length == 3) && args[0].equalsIgnoreCase("admin")
+                && args[1].equalsIgnoreCase("list")) {
+            int page;
+            try {
+                page = args.length == 3 ? Integer.parseInt(args[2]) : 1;
+                if (page < 1 || page > 1000000) throw new IllegalArgumentException();
+            } catch (IllegalArgumentException ex) {
+                sender.sendMessage("VoidAuth: enter a page between 1 and 1000000.");
+                return true;
+            }
+            var api = Bukkit.getServicesManager().load(VoidAuthApi.class);
+            if (api == null) { sender.sendMessage("VoidAuth: authentication is unavailable."); return true; }
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                java.util.List<String> output = new java.util.ArrayList<>();
+                try {
+                    var entries = api.listAccounts((page - 1) * 10, 11);
+                    output.add("VoidAuth accounts: page " + page);
+                    entries.stream().limit(10).forEach(entry -> output.add(entry.name() + " (" + entry.uuid() + ")"));
+                    if (entries.isEmpty()) output.add("No accounts on this page.");
+                    if (entries.size() > 10) output.add("Next: /voidauth admin list " + (page + 1));
+                } catch (Exception ex) {
+                    output.clear();
+                    output.add("VoidAuth: storage is unavailable.");
+                }
+                if (isEnabled()) Bukkit.getScheduler().runTask(this, () -> {
+                    if (sender.hasPermission("voidauth.admin")) output.forEach(sender::sendMessage);
+                });
+            });
+            return true;
+        }
+        if (args.length == 3 && args[0].equalsIgnoreCase("admin") && args[1].equalsIgnoreCase("info")) {
+            UUID accountId;
+            try {
+                accountId = UUID.fromString(args[2]);
+                if (!accountId.toString().equalsIgnoreCase(args[2])) throw new IllegalArgumentException();
+            } catch (IllegalArgumentException ex) {
+                sender.sendMessage("VoidAuth: enter a valid account UUID.");
+                return true;
+            }
+            var api = Bukkit.getServicesManager().load(VoidAuthApi.class);
+            if (api == null) { sender.sendMessage("VoidAuth: authentication is unavailable."); return true; }
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                String response;
+                try {
+                    var account = api.getAccount(accountId);
+                    response = account.map(info -> "VoidAuth account: " + info.name() + " (" + info.uuid()
+                            + "), created: " + java.time.Instant.ofEpochMilli(info.createdAt()))
+                            .orElse("VoidAuth: account not found.");
+                } catch (Exception ex) {
+                    response = "VoidAuth: storage is unavailable.";
+                }
+                String message = response;
+                if (isEnabled()) Bukkit.getScheduler().runTask(this, () -> {
+                    if (sender.hasPermission("voidauth.admin")) sender.sendMessage(message);
+                });
+            });
+            return true;
+        }
+        if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
+            try {
+                var runtime = VoidAuthRuntimeConfig.load(getDataFolder().toPath().resolve("config.yml"));
+                var policy = dev.voidauth.core.VoidAuthPasswordPolicy.load(
+                        getDataFolder().toPath().resolve("config.yml"));
+                var newMessages = VoidAuthMessages.load(this);
+                var passwordStorage = new VoidAuthPasswordStorage();
+                byte[] recoveryKey = VoidAuthRecoveryKey.loadOrCreate(getDataFolder().toPath(), System.getenv());
+                var newRecovery = new VoidAuthRecoveryService(accounts, sessions, passwordStorage, policy,
+                        new VoidAuthRecoveryCrypto(recoveryKey, new java.security.SecureRandom()),
+                        Clock.systemUTC(), new java.security.SecureRandom());
+                Arrays.fill(recoveryKey, (byte) 0);
+                auth = new VoidAuthAuthService(accounts, passwordStorage, Clock.systemUTC(), policy);
+                recovery = newRecovery;
+                messages = newMessages;
+                runtimeConfig.update(runtime);
+                loginTimeoutSeconds = runtime.loginTimeoutSeconds();
+                successSound = resolveSound(runtime.successSound());
+                limiter = runtime.newRateLimiter(Clock.systemUTC());
+                sender.sendMessage("VoidAuth: runtime, password policy and messages reloaded. Storage and connection limits require a restart.");
+            } catch (Exception ex) {
+                sender.sendMessage("VoidAuth: invalid configuration; previous password policy retained.");
+            }
+            return true;
+        }
+        if (args.length == 1 && args[0].equalsIgnoreCase("debug")) {
+            sender.sendMessage("VoidAuth pool: " + (accounts == null ? "unavailable" : accounts.status()));
+            sender.sendMessage("VoidAuth rate limit: " + (limiter == null ? "unavailable" : limiter.status()));
+            sender.sendMessage("VoidAuth identity: " + identityMode + "; password operations: " + activeOperations.size());
+            return true;
+        }
+        if (args.length != 1 || !args[0].equalsIgnoreCase("status")) {
+            sender.sendMessage("Usage: /voidauth <status|reload|debug> | admin info <uuid> | admin list [page]");
+            return true;
+        }
+        long authenticated = Bukkit.getOnlinePlayers().stream()
+                .filter(player -> !pending(player)).count();
+        sender.sendMessage("VoidAuth " + getDescription().getVersion() + ": "
+                + (accounts != null && sessions != null ? "running" : "unavailable"));
+        sender.sendMessage("Storage: " + storageMode + "; authenticated players: " + authenticated
+                + "/" + Bukkit.getOnlinePlayers().size());
+        return true;
+    }
+
+    private void handleAdminCommands(org.bukkit.command.CommandSender sender, String[] args) {
+        if (!sender.hasPermission("voidauth.admin")) {
+            sender.sendMessage("VoidAuth: permission denied.");
+            return;
+        }
+        if (args.length == 2 && (args[0].equalsIgnoreCase("export") || args[0].equalsIgnoreCase("import"))) {
+            exportOrImportAccounts(sender, args[0].equalsIgnoreCase("export"), args[1]);
+            return;
+        }
+        if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
+            onCommand(sender, getCommand("voidauth"), "voidauth", new String[] {"reload"});
+            return;
+        }
+        if (args.length == 2 && args[0].equalsIgnoreCase("forcelogin")) {
+            forceOrImpersonate(sender, new String[] {args[1]});
+            return;
+        }
+        if (args.length == 2 && args[0].equalsIgnoreCase("verify")) {
+            if (accounts == null) { sender.sendMessage("VoidAuth: storage is unavailable."); return; }
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                String response;
+                try {
+                    var account = accounts.findByName(args[1]);
+                    response = account.map(value -> "VoidAuth account: " + value.name() + " ("
+                            + value.uuid() + "), created: " + java.time.Instant.ofEpochMilli(value.createdAt()))
+                            .orElse("VoidAuth: account not found.");
+                } catch (Exception ex) { response = "VoidAuth: storage is unavailable."; }
+                String result = response;
+                if (isEnabled()) Bukkit.getScheduler().runTask(this, () -> {
+                    if (sender.hasPermission("voidauth.admin")) sender.sendMessage(result);
+                });
+            });
+            return;
+        }
+        if (args.length == 2 && args[0].equalsIgnoreCase("delete")) {
+            if (sender instanceof Player) {
+                sender.sendMessage("VoidAuth: delete is available only from the server console.");
+                return;
+            }
+            if (!sender.hasPermission("voidauth.command.delete")) {
+                sender.sendMessage("VoidAuth: permission denied.");
+                return;
+            }
+            if (accounts == null) { sender.sendMessage("VoidAuth: storage is unavailable."); return; }
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                UUID deletedId = null;
+                String message;
+                try {
+                    var account = accounts.findByName(args[1]);
+                    if (account.isEmpty()) message = "VoidAuth: account not found.";
+                    else if (accounts.delete(account.get().uuid(), account.get().passwordHash())) {
+                        deletedId = account.get().uuid();
+                        message = "VoidAuth: account deleted: " + account.get().name() + ".";
+                    } else message = "VoidAuth: account changed; retry the command.";
+                } catch (Exception ex) { message = "VoidAuth: storage is unavailable."; }
+                UUID removed = deletedId;
+                String result = message;
+                if (isEnabled()) Bukkit.getScheduler().runTask(this, () -> {
+                    if (removed != null) for (Player online : Bukkit.getOnlinePlayers()) {
+                        if (sessions != null && sessions.accountUuid(online.getUniqueId())
+                                .filter(removed::equals).isPresent())
+                            online.kickPlayer("VoidAuth: your account was deleted by an administrator.");
+                    }
+                    sender.sendMessage(result);
+                    if (removed != null) getLogger().warning("Administrative account deletion by "
+                            + sender.getName() + " for " + args[1] + " (" + removed + ").");
+                });
+            });
+            return;
+        }
+        if (args.length == 2 && args[0].equalsIgnoreCase("unregister")) {
+            if (sender instanceof Player) {
+                sender.sendMessage("VoidAuth: unregister is available only from the server console.");
+                return;
+            }
+            if (!sender.hasPermission("voidauth.command.unregister")) {
+                sender.sendMessage("VoidAuth: permission denied.");
+                return;
+            }
+            if (accounts == null) { sender.sendMessage("VoidAuth: storage is unavailable."); return; }
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                UUID resetId = null;
+                String message;
+                try {
+                    var account = accounts.findByName(args[1]);
+                    if (account.isEmpty()) message = "VoidAuth: account not found.";
+                    else if (accounts.resetRegistration(account.get().uuid())) {
+                        resetId = account.get().uuid();
+                        message = "VoidAuth: registration reset for " + account.get().name() + ".";
+                    } else message = "VoidAuth: account changed; retry the command.";
+                } catch (Exception ex) { message = "VoidAuth: storage is unavailable."; }
+                UUID reset = resetId;
+                String result = message;
+                if (isEnabled()) Bukkit.getScheduler().runTask(this, () -> {
+                    if (reset != null) for (Player online : Bukkit.getOnlinePlayers()) {
+                        if (sessions != null && sessions.accountUuid(online.getUniqueId())
+                                .filter(reset::equals).isPresent())
+                            online.kickPlayer("VoidAuth: your registration was reset by an administrator.");
+                    }
+                    sender.sendMessage(result);
+                    if (reset != null) getLogger().warning("Administrative registration reset by "
+                            + sender.getName() + " for " + args[1] + " (" + reset + ").");
+                });
+            });
+            return;
+        }
+        if (args.length == 2 && args[0].equalsIgnoreCase("dupeip")) {
+            if (!sender.hasPermission("voidauth.command.dupeip")) {
+                sender.sendMessage("VoidAuth: permission denied.");
+                return;
+            }
+            if (autoLogin == null) { sender.sendMessage("VoidAuth: storage is unavailable."); return; }
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                String message;
+                try {
+                    var names = autoLogin.namesByIp(args[1]);
+                    message = names.isEmpty() ? "VoidAuth: no accounts found for this IP."
+                            : "VoidAuth accounts for this IP: " + String.join(", ", names);
+                } catch (IllegalArgumentException ex) { message = "VoidAuth: enter a valid IP address."; }
+                catch (Exception ex) { message = "VoidAuth: storage is unavailable."; }
+                String result = message;
+                if (isEnabled()) Bukkit.getScheduler().runTask(this, () -> {
+                    if (sender.hasPermission("voidauth.admin")
+                            && sender.hasPermission("voidauth.command.dupeip")) sender.sendMessage(result);
+                });
+            });
+            return;
+        }
+        if (args.length == 3 && args[0].equalsIgnoreCase("register")) {
+            if (sender instanceof Player) {
+                sender.sendMessage("VoidAuth: register is available only from the server console.");
+                return;
+            }
+            if (!sender.hasPermission("voidauth.command.register")) {
+                sender.sendMessage("VoidAuth: permission denied.");
+                return;
+            }
+            if (accounts == null || auth == null) { sender.sendMessage("VoidAuth: storage is unavailable."); return; }
+            String accountName = args[1];
+            if (!accountName.matches("[A-Za-z0-9_]{3,16}")) {
+                sender.sendMessage("VoidAuth: enter a valid account name (3-16 letters, numbers or underscores).");
+                return;
+            }
+            UUID offlineUuid = UUID.nameUUIDFromBytes(("OfflinePlayer:" + accountName)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            var cancellation = preRegisterCancellation(offlineUuid, accountName);
+            if (cancellation.isPresent()) {
+                sender.sendMessage(cancellationMessage(cancellation, "registration"));
+                return;
+            }
+            char[] password = args[2].toCharArray();
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                String message;
+                boolean created = false;
+                try {
+                    VoidAuthAuthService.Result outcome = auth.register(offlineUuid, accountName, password,
+                            password, VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE);
+                    created = outcome == VoidAuthAuthService.Result.SUCCESS;
+                    message = switch (outcome) {
+                        case SUCCESS -> "VoidAuth: account registered: " + accountName + ".";
+                        case ALREADY_REGISTERED -> "VoidAuth: account already registered.";
+                        case INVALID_NAME -> "VoidAuth: enter a valid account name (3-16 letters, numbers or underscores).";
+                        default -> "VoidAuth: password rejected by the password policy.";
+                    };
+                } catch (Exception ex) { message = "VoidAuth: storage is unavailable."; }
+                finally { Arrays.fill(password, '\0'); }
+                boolean registered = created;
+                String result = message;
+                if (isEnabled()) Bukkit.getScheduler().runTask(this, () -> {
+                    sender.sendMessage(result);
+                    if (registered) getLogger().warning("Administrative account registration by "
+                            + sender.getName() + " for " + accountName + " (" + offlineUuid + ").");
+                });
+            });
+            return;
+        }
+        if (args.length == 3 && args[0].equalsIgnoreCase("changepass")) {
+            if (!sender.hasPermission("voidauth.command.changepass")) {
+                sender.sendMessage("VoidAuth: permission denied.");
+                return;
+            }
+            if (accounts == null || auth == null) { sender.sendMessage("VoidAuth: storage is unavailable."); return; }
+            String accountName = args[1];
+            char[] password = args[2].toCharArray();
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                String message;
+                UUID changedId = null;
+                String changedName = null;
+                try {
+                    var account = accounts.findByName(accountName);
+                    if (account.isEmpty()) message = "VoidAuth: account not found.";
+                    else {
+                        var outcome = auth.adminSetPassword(account.get().uuid(), password);
+                        changedName = account.get().name();
+                        message = switch (outcome) {
+                            case SUCCESS -> {
+                                changedId = account.get().uuid();
+                                yield "VoidAuth: password set for " + account.get().name() + ".";
+                            }
+                            case CONFLICT -> "VoidAuth: account changed; retry the command.";
+                            case NOT_REGISTERED -> "VoidAuth: account not found.";
+                            default -> "VoidAuth: password rejected by the password policy.";
+                        };
+                    }
+                } catch (Exception ex) { message = "VoidAuth: storage is unavailable."; }
+                finally { Arrays.fill(password, '\0'); }
+                UUID changed = changedId;
+                String target = changedName;
+                String result = message;
+                if (isEnabled()) Bukkit.getScheduler().runTask(this, () -> {
+                    sender.sendMessage(result);
+                    if (changed != null) getLogger().warning("Administrative password change by "
+                            + sender.getName() + " for " + target + " (" + changed + ").");
+                });
+            });
+            return;
+        }
+        sender.sendMessage("Usage: /voidauth <reload|verify <player>|forcelogin <nick>"
+                + "|delete <player>|unregister <player>|dupeip <ip>|register <player> <password>"
+                + "|changepass <player> <password>>");
+    }
+
+    private void exportOrImportAccounts(org.bukkit.command.CommandSender sender, boolean export, String fileName) {
+        if (!fileName.matches("[A-Za-z0-9_-]+\\.json")) {
+            sender.sendMessage("VoidAuth: use a JSON file name with letters, numbers, underscores or dashes.");
+            return;
+        }
+        Path target = getDataFolder().toPath().resolve("exports").resolve(fileName).normalize();
+        if (!target.getParent().equals(getDataFolder().toPath().resolve("exports").normalize())) {
+            sender.sendMessage("VoidAuth: invalid export path.");
+            return;
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            try {
+                java.nio.file.Files.createDirectories(target.getParent());
+                if (export) {
+                    new VoidAuthAccountExporter(Clock.systemUTC()).exportTo(target, accounts);
+                    String message = "VoidAuth: accounts exported to exports/" + fileName + ".";
+                    if (isEnabled()) Bukkit.getScheduler().runTask(this, () -> sender.sendMessage(message));
+                } else {
+                    var result = new VoidAuthAccountExporter(Clock.systemUTC()).importFrom(target, accounts);
+                    String message = "VoidAuth: imported " + result.accountsImported() + " accounts, "
+                            + result.identitiesImported() + " identities and " + result.recoveriesImported()
+                            + " recovery records.";
+                    if (isEnabled()) Bukkit.getScheduler().runTask(this, () -> sender.sendMessage(message));
+                }
+            } catch (VoidAuthAccountExporter.ImportConflictException ex) {
+                if (isEnabled()) Bukkit.getScheduler().runTask(this,
+                        () -> sender.sendMessage("VoidAuth: import conflict; no existing account was replaced."));
+            } catch (VoidAuthAccountExporter.InvalidFormatException ex) {
+                if (isEnabled()) Bukkit.getScheduler().runTask(this,
+                        () -> sender.sendMessage("VoidAuth: invalid snapshot format; no existing account was replaced."));
+            } catch (Exception ex) {
+                if (isEnabled()) Bukkit.getScheduler().runTask(this,
+                        () -> sender.sendMessage("VoidAuth: account snapshot operation failed."));
+            }
+        });
+    }
+
+    private void forceLogin(org.bukkit.command.CommandSender sender, String[] args) {
+        if (!sender.hasPermission("voidauth.forcelogin")) {
+            sender.sendMessage("VoidAuth: permission denied.");
+            return;
+        }
+        if (args.length != 1) {
+            sender.sendMessage("Usage: /forcelogin <online-player>");
+            return;
+        }
+        Player player = Bukkit.getPlayerExact(args[0]);
+        if (player == null || !player.isOnline()) {
+            PreJoinAttempt attempt = null;
+            for (PreJoinAttempt candidate : preJoinAttempts.values()) {
+                if (candidate.name.equalsIgnoreCase(args[0])) { attempt = candidate; break; }
+            }
+            if (attempt == null) {
+                sender.sendMessage("VoidAuth: player is not online.");
+                return;
+            }
+            forceLoginPreJoin(sender, attempt);
+            return;
+        }
+        UUID uuid = player.getUniqueId();
+        String name = player.getName();
+        UUID token = connectionTokens.get(uuid);
+        UUID accountUuid = sessions == null ? null : sessions.accountUuid(uuid).orElse(null);
+        if (token == null || accountUuid == null) {
+            sender.sendMessage("VoidAuth: player account is still loading.");
+            return;
+        }
+        if (sessions.isAuthenticated(uuid)) {
+            sender.sendMessage("VoidAuth: player is already authenticated.");
+            return;
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            boolean registered;
+            try { registered = accounts.find(accountUuid)
+                    .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
+                    .isPresent(); }
+            catch (Exception ex) {
+                if (isEnabled()) Bukkit.getScheduler().runTask(this,
+                        () -> sender.sendMessage("VoidAuth: account storage is unavailable."));
+                return;
+            }
+            if (!isEnabled()) return;
+            Bukkit.getScheduler().runTask(this, () -> {
+                if (!sender.hasPermission("voidauth.forcelogin")) return;
+                if (!registered) {
+                    sender.sendMessage("VoidAuth: player has no registered account.");
+                    return;
+                }
+                if (!token.equals(connectionTokens.get(uuid)) || !player.isOnline()
+                        || !uuid.equals(player.getUniqueId())) {
+                    sender.sendMessage("VoidAuth: player disconnected.");
+                    return;
+                }
+                if (sessions.isAuthenticated(uuid)) {
+                    sender.sendMessage("VoidAuth: player is already authenticated.");
+                    return;
+                }
+                String address = player.getAddress() == null ? "" : player.getAddress().getAddress().getHostAddress();
+                if (!sessions.authenticate(uuid, address)) {
+                    sender.sendMessage("VoidAuth: player session expired.");
+                    return;
+                }
+                for (Player other : Bukkit.getOnlinePlayers()) {
+                    other.showPlayer(this, player);
+                    if (!pending(other)) player.showPlayer(this, other);
+                }
+                Bukkit.getPluginManager().callEvent(new dev.voidauth.bukkit.api.VoidAuthLoginEvent(player));
+                player.sendMessage("VoidAuth: an administrator authenticated your session.");
+                player.resetTitle();
+                if (successSound != null) player.playSound(player.getLocation(), successSound, 0.5f, 1.0f);
+                sender.sendMessage("VoidAuth: authenticated " + player.getName() + " for this session.");
+                getLogger().warning("Administrative force login by " + sender.getName() + " for "
+                        + player.getName() + " (" + uuid + ").");
+            });
+        });
+    }
+
+    private void forceLoginPreJoin(org.bukkit.command.CommandSender sender, PreJoinAttempt attempt) {
+        if (!attempt.processing.compareAndSet(false, true)) {
+            sender.sendMessage("VoidAuth: player authentication is already in progress.");
+            return;
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            boolean registered;
+            try {
+                registered = accounts.find(attempt.accountUuid)
+                        .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
+                        .isPresent();
+            } catch (Exception ex) {
+                if (isEnabled()) Bukkit.getScheduler().runTask(this, () -> {
+                    sender.sendMessage("VoidAuth: account storage is unavailable.");
+                    attempt.processing.set(false);
+                });
+                return;
+            }
+            if (!isEnabled()) { attempt.processing.set(false); return; }
+            Bukkit.getScheduler().runTask(this, () -> {
+                if (preJoinAttempts.get(attempt.connection.getProfile().getId()) != attempt
+                        || !attempt.connection.isConnected()) {
+                    sender.sendMessage("VoidAuth: player disconnected.");
+                    attempt.processing.set(false);
+                    return;
+                }
+                if (!registered) {
+                    sender.sendMessage("VoidAuth: player has no registered account.");
+                    attempt.processing.set(false);
+                    return;
+                }
+                forcedPreJoin.add(attempt.connection.getProfile().getId());
+                attempt.results.offer(VoidAuthAuthService.Result.SUCCESS);
+                sender.sendMessage("VoidAuth: authenticated " + attempt.name + " for this session.");
+                getLogger().warning("Administrative force login by " + sender.getName() + " for "
+                        + attempt.name + " (" + attempt.accountUuid + ").");
+            });
+        });
+    }
+
+    private void forceOrImpersonate(org.bukkit.command.CommandSender sender, String[] args) {
+        if (args.length == 1) {
+            Player online = Bukkit.getPlayerExact(args[0]);
+            boolean pendingConfiguration = preJoinAttempts.values().stream()
+                    .anyMatch(attempt -> attempt.name.equalsIgnoreCase(args[0]));
+            if (online != null || pendingConfiguration) {
+                forceLogin(sender, args);
+                return;
+            }
+        }
+        startImpersonation(sender, args);
+    }
+
+    private record ImpersonationTarget(UUID accountUuid, UUID playerUuid, String name, boolean original) { }
+
+    private void startImpersonation(org.bukkit.command.CommandSender sender, String[] args) {
+        if (!sender.hasPermission("voidauth.impersonate")) {
+            sender.sendMessage("VoidAuth: permission denied.");
+            return;
+        }
+        if (args.length != 1 || !VoidAuthNameAdmission.isValidNickname(args[0])) {
+            sender.sendMessage("Usage: /forcelogin <nick>");
+            return;
+        }
+        if (identityMode == VoidAuthIdentityMode.ONLINE) {
+            sender.sendMessage("VoidAuth: impersonation requires an offline or mixed identity mode.");
+            return;
+        }
+        if (sender instanceof Player player && impersonationBlocks(player)) {
+            sender.sendMessage(IMPERSONATION_SENSITIVE_BLOCKED);
+            return;
+        }
+        if (accounts == null || impersonationTickets == null) {
+            sender.sendMessage("VoidAuth: storage is unavailable.");
+            return;
+        }
+        String requested = args[0];
+        if (targetOnline(requested, null)) {
+            sender.sendMessage("VoidAuth: target is already online.");
+            return;
+        }
+        String issuerAddress = sender instanceof Player player && player.getAddress() != null
+                ? player.getAddress().getAddress().getHostAddress() : null;
+        UUID issuerUuid = sender instanceof Player player ? player.getUniqueId() : null;
+        String issuerName = sender.getName();
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            ImpersonationTarget target;
+            String failure;
+            try {
+                var found = accounts.findByName(requested);
+                if (found.isEmpty()) {
+                    target = null;
+                    failure = "VoidAuth: account not found.";
+                } else {
+                    var account = found.get();
+                    UUID offlineUuid = offlineUuid(account.name());
+                    var premiumIdentity = accounts.findIdentity(
+                            VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, account.uuid());
+                    UUID playerUuid;
+                    boolean original;
+                    if (premiumIdentity.isPresent() && !premiumIdentity.get().equals(offlineUuid)) {
+                        original = true;
+                        playerUuid = premiumIdentity.get();
+                    } else if (premiumIdentity.isPresent() && !account.uuid().equals(offlineUuid)) {
+                        original = true;
+                        playerUuid = account.uuid();
+                    } else {
+                        original = false;
+                        playerUuid = account.uuid();
+                    }
+                    boolean registered = !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH);
+                    if (!registered && !original) {
+                        target = null;
+                        failure = "VoidAuth: target account has no registered password.";
+                    } else {
+                        target = new ImpersonationTarget(account.uuid(), playerUuid, account.name(), original);
+                        failure = null;
+                    }
+                }
+            } catch (Exception ex) {
+                target = null;
+                failure = "VoidAuth: account storage is unavailable.";
+            }
+            if (!isEnabled()) return;
+            ImpersonationTarget resolved = target;
+            String message = failure;
+            Bukkit.getScheduler().runTask(this, () -> {
+                if (!sender.hasPermission("voidauth.impersonate")) return;
+                if (resolved == null) {
+                    sender.sendMessage(message);
+                    return;
+                }
+                if (targetOnline(resolved.name(), resolved.playerUuid())) {
+                    sender.sendMessage("VoidAuth: target is already online.");
+                    return;
+                }
+                var ticket = impersonationTickets.issue(resolved.accountUuid(), resolved.playerUuid(),
+                        resolved.name(), resolved.original(), issuerName, issuerUuid, issuerAddress);
+                sender.sendMessage("VoidAuth: impersonation ticket issued for " + resolved.name() + " ("
+                        + (resolved.original() ? "original" : "offline")
+                        + "). Reconnect with that nickname within " + IMPERSONATION_TICKET_TTL.toSeconds()
+                        + " seconds.");
+                getLogger().warning("Administrative impersonation ticket issued by " + issuerName + " for "
+                        + resolved.name() + " (" + resolved.accountUuid() + ", "
+                        + (resolved.original() ? "original" : "offline") + "), expires at "
+                        + ticket.expiresAt() + ".");
+            });
+        });
+    }
+
+    private boolean targetOnline(String name, UUID playerUuid) {
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            if (online.getName().equalsIgnoreCase(name)
+                    || (playerUuid != null && online.getUniqueId().equals(playerUuid))) return true;
+        }
+        if (playerUuid != null && Bukkit.getPlayer(playerUuid) != null) return true;
+        for (PreJoinAttempt attempt : preJoinAttempts.values()) {
+            if (attempt.name.equalsIgnoreCase(name)
+                    || (playerUuid != null && attempt.connection.getProfile().getId().equals(playerUuid)))
+                return true;
+        }
+        return false;
+    }
+
+    private static UUID offlineUuid(String name) {
+        return UUID.nameUUIDFromBytes(("OfflinePlayer:" + name)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private boolean impersonationBlocks(Player player) {
+        return player != null && impersonating.contains(player.getUniqueId());
+    }
+
+    private void activatePremium(Player player, String[] args) {
+        if (args.length == 1 && args[0].equalsIgnoreCase("cancel")) {
+            cancelPremium(player);
+            return;
+        }
+        if (args.length != 0) { player.sendMessage("Usage: /premium [cancel]"); return; }
+        UUID uuid = player.getUniqueId();
+        UUID token = connectionTokens.get(uuid);
+        UUID premiumUuid = identityMode == VoidAuthIdentityMode.ONLINE ? uuid : premiumSessions.get(uuid);
+        UUID accountUuid = sessions == null ? null : sessions.accountUuid(uuid).orElse(null);
+        if (token == null || accountUuid == null || !sessions.isAuthenticated(uuid)) {
+            player.sendMessage("VoidAuth: log in first.");
+            return;
+        }
+        if (!activeOperations.add(uuid)) {
+            player.sendMessage(messages.get("2fa-operation-busy"));
+            return;
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            int outcome;
+            try {
+                if (!token.equals(connectionTokens.get(uuid)) || !sessions.isAuthenticated(uuid)) {
+                    activeOperations.remove(uuid);
+                    return;
+                }
+                if (premiumUuid != null) {
+                    boolean linked = accounts.bindVerifiedIdentity(accountUuid,
+                            VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premiumUuid);
+                    if (linked) linked = accounts.enablePremiumAuto(accountUuid, premiumUuid);
+                    if (linked) accounts.cancelPremiumClaim(accountUuid);
+                    outcome = linked ? 1 : 0;
+                } else {
+                    String name = player.getName();
+                    var profile = proxyVerifier.lookup(name);
+                    if (profile.status() == dev.voidauth.core.VoidAuthProfileVerifier.Status.OFFLINE) outcome = 3;
+                    else if (profile.status() != dev.voidauth.core.VoidAuthProfileVerifier.Status.PREMIUM
+                            || profile.uuid() == null || profile.name() == null
+                            || !profile.name().equalsIgnoreCase(name)) outcome = 0;
+                    else outcome = accounts.stagePremiumClaim(accountUuid, profile.uuid(), name,
+                            System.currentTimeMillis() + java.util.concurrent.TimeUnit.MINUTES.toMillis(10)) ? 2 : 0;
+                }
+            } catch (Exception ex) { outcome = 0; }
+            int result = outcome;
+            if (!isEnabled()) { activeOperations.remove(uuid); return; }
+            Bukkit.getScheduler().runTask(this, () -> {
+                try {
+                    if (!token.equals(connectionTokens.get(uuid)) || !player.isOnline()) return;
+                    player.sendMessage(switch (result) {
+                        case 1 -> "VoidAuth: original account linked. Future verified logins are automatic.";
+                        case 2 -> "VoidAuth: upgrade requested. Reconnect with your original account within 10 minutes.";
+                        case 3 -> "VoidAuth: no original account has this name. No change was made.";
+                        default -> "VoidAuth: this original account could not be linked.";
+                    });
+                } finally { activeOperations.remove(uuid); }
+            });
+        });
+    }
+
+    private void cancelPremium(Player player) {
+        UUID uuid = player.getUniqueId();
+        UUID token = connectionTokens.get(uuid);
+        UUID accountUuid = sessions == null ? null : sessions.accountUuid(uuid).orElse(null);
+        if (token == null || accountUuid == null || !sessions.isAuthenticated(uuid)) {
+            player.sendMessage("VoidAuth: log in first.");
+            return;
+        }
+        if (!activeOperations.add(uuid)) {
+            player.sendMessage(messages.get("2fa-operation-busy"));
+            return;
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            boolean cancelled;
+            try { cancelled = accounts.cancelPremiumClaim(accountUuid); }
+            catch (Exception ex) { cancelled = false; }
+            boolean result = cancelled;
+            if (!isEnabled()) { activeOperations.remove(uuid); return; }
+            Bukkit.getScheduler().runTask(this, () -> {
+                try {
+                    if (!token.equals(connectionTokens.get(uuid)) || !player.isOnline()) return;
+                    player.sendMessage(result ? "VoidAuth: pending original-account upgrade cancelled."
+                            : "VoidAuth: there is no pending original-account upgrade.");
+                } finally { activeOperations.remove(uuid); }
+            });
+        });
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST) public void onPreLogin(AsyncPlayerPreLoginEvent event) {
+        if (identityMode == VoidAuthIdentityMode.ONLINE || event.getLoginResult() != AsyncPlayerPreLoginEvent.Result.ALLOWED)
+            return;
+        try {
+            if (!VoidAuthNameAdmission.isValidNickname(event.getName())) {
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
+                        "VoidAuth: enter a valid account name (3-16 letters, numbers or underscores).");
+                return;
+            }
+            var onlineNames = new java.util.ArrayList<String>(Bukkit.getOnlinePlayers().stream()
+                    .map(Player::getName).toList());
+            preJoinAttempts.values().forEach(attempt -> onlineNames.add(attempt.name));
+            var duplicate = VoidAuthNameAdmission.findOnlineDuplicate(event.getName(), onlineNames);
+            if (duplicate.isPresent()) {
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
+                        "VoidAuth: " + duplicate.get() + " is already online.");
+                return;
+            }
+            if (impersonationTickets != null) {
+                String connectionAddress = event.getAddress().getHostAddress();
+                var redeemed = impersonationTickets.redeem(event.getName(), connectionAddress);
+                if (redeemed.isPresent()) {
+                    var ticket = redeemed.get();
+                    var profile = event.getPlayerProfile().clone();
+                    profile.setId(ticket.playerUuid());
+                    event.setPlayerProfile(profile);
+                    long admissionTtl = Math.max(60_000L,
+                            TimeUnit.SECONDS.toMillis(loginTimeoutSeconds) + 30_000L);
+                    impersonationAdmissions.put(ticket.playerUuid(), new ImpersonationAdmission(
+                            ticket.playerUuid(), ticket.accountUuid(), ticket.name(), connectionAddress,
+                            ticket.original(), ticket.issuerName(),
+                            System.currentTimeMillis() + admissionTtl));
+                    getLogger().warning("Administrative impersonation entry for " + ticket.name()
+                            + " (" + ticket.accountUuid() + ") authorized by " + ticket.issuerName()
+                            + " from " + connectionAddress + "; original=" + ticket.original() + ".");
+                    return;
+                }
+            }
+            var mismatch = VoidAuthNameAdmission.resolveCaseMismatch(event.getName(), key -> {
+                try { return accounts.findByName(key).map(dev.voidauth.core.VoidAuthAccount::name); }
+                catch (Exception ex) { return java.util.Optional.empty(); }
+            });
+            if (mismatch.isPresent()) {
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
+                        "VoidAuth: this account is already registered as " + mismatch.get() + ".");
+                return;
+            }
+            if (identityMode == VoidAuthIdentityMode.PROXY) {
+                var profile = proxyVerifier.lookup(event.getName());
+                if (profile == null || profile.status() == null) {
+                    event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
+                            "VoidAuth: account verification is unavailable.");
+                    return;
+                }
+                if (profile.status() == dev.voidauth.core.VoidAuthProfileVerifier.Status.PREMIUM) {
+                    if (profile.uuid() == null || profile.name() == null
+                            || !profile.name().equalsIgnoreCase(event.getName())
+                            || !profile.uuid().equals(event.getUniqueId()))
+                        event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
+                                "VoidAuth: forwarded original account identity is invalid.");
+                    else admittedPremium.put(event.getUniqueId(), new PremiumTicket(profile.uuid(), event.getName(),
+                            event.getAddress().getHostAddress(), System.currentTimeMillis() + 30000));
+                    return;
+                }
+                if (profile.status() != dev.voidauth.core.VoidAuthProfileVerifier.Status.OFFLINE
+                        || !event.getUniqueId().equals(UUID.nameUUIDFromBytes(
+                                ("OfflinePlayer:" + event.getName()).getBytes(java.nio.charset.StandardCharsets.UTF_8)))) {
+                    event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
+                            "VoidAuth: forwarded offline account identity is invalid.");
+                    return;
+                }
+            }
+            if (identityMode == VoidAuthIdentityMode.MIXED) {
+                String address = event.getAddress().getHostAddress();
+                var verified = premiumLogin.takeVerified(event.getName(), address);
+                if (verified.isPresent()) {
+                    var profile = event.getPlayerProfile().clone();
+                    profile.setId(verified.get());
+                    event.setPlayerProfile(profile);
+                    admittedPremium.put(verified.get(), new PremiumTicket(verified.get(), event.getName(),
+                            address, System.currentTimeMillis() + 30000));
+                    return;
+                }
+            }
+            var decision = offlineAdmission.check(event.getName(), event.getUniqueId());
+            if (decision != VoidAuthOfflineAdmission.Decision.ALLOW)
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, switch (decision) {
+                    case PREMIUM_NAME -> "VoidAuth: this original account requires online-mode verification.";
+                    case NAME_RESERVED -> "VoidAuth: this account name is already reserved.";
+                    default -> "VoidAuth: account name verification is unavailable. Try again later.";
+                });
+        } catch (Exception ex) {
+            event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
+                    "VoidAuth: account verification is unavailable. Try again later.");
+        }
+    }
+
+    private static void requireVelocityForwarding() throws ReflectiveOperationException {
+        Class<?> globalClass = Class.forName("io.papermc.paper.configuration.GlobalConfiguration");
+        Object global = globalClass.getMethod("get").invoke(null);
+        Object proxies = globalClass.getField("proxies").get(global);
+        Object velocity = proxies.getClass().getField("velocity").get(proxies);
+        if (!velocity.getClass().getField("enabled").getBoolean(velocity)
+                || ((String) velocity.getClass().getField("secret").get(velocity)).isBlank())
+            throw new IllegalStateException("Paper Velocity modern forwarding must be enabled with a secret");
+    }
+
+    @EventHandler public void onConfigure(AsyncPlayerConnectionConfigureEvent event) {
+        PlayerConfigurationConnection connection = event.getConnection();
+        UUID uuid = connection.getProfile().getId();
+        String name = connection.getProfile().getName();
+        if (uuid == null || name == null || !connection.isConnected() || !isEnabled()) return;
+        String address = connection.getClientAddress().getAddress().getHostAddress();
+        PreJoinAttempt attempt = null;
+        try {
+            ImpersonationAdmission impersonation = impersonationAdmissions.get(uuid);
+            if (impersonation != null
+                    && !impersonation.matches(uuid, name, address, System.currentTimeMillis())) {
+                impersonationAdmissions.remove(uuid, impersonation);
+                connection.disconnect(Component.text("VoidAuth: impersonation ticket expired."));
+                return;
+            }
+            PremiumTicket premium = impersonation == null ? admittedPremium.get(uuid) : null;
+            boolean original;
+            UUID accountUuid;
+            boolean premiumAuto = false;
+            boolean registered;
+            if (impersonation != null) {
+                original = impersonation.original();
+                accountUuid = impersonation.accountUuid();
+                var account = accounts.find(accountUuid).orElse(null);
+                registered = account != null
+                        && !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH);
+                if (!registered && !original) {
+                    impersonationAdmissions.remove(uuid, impersonation);
+                    connection.disconnect(Component.text("VoidAuth: target account has no registered password."));
+                    return;
+                }
+                if (original) {
+                    // The join hook authenticates this admission automatically without premium proof.
+                    return;
+                }
+                sessions.begin(uuid, accountUuid, address, VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+            } else {
+                original = identityMode == VoidAuthIdentityMode.ONLINE || premium != null;
+                if (original) {
+                    var resolved = new VoidAuthPremiumAccountService(accounts, Clock.systemUTC())
+                            .resolve(premium == null ? uuid : premium.uuid(), name);
+                    accountUuid = resolved.accountUuid();
+                    premiumAuto = resolved.automatic();
+                } else {
+                    accountUuid = accounts.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, uuid)
+                            .orElse(uuid);
+                }
+                if (premiumAuto) return;
+                if (!original) {
+                    sessions.begin(uuid, accountUuid, address, VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+                    if (autoLogin.eligible(uuid, address)) return;
+                }
+                registered = accounts.find(accountUuid)
+                        .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
+                        .isPresent();
+            }
+            attempt = new PreJoinAttempt(connection, accountUuid, name, address, registered, original);
+            if (preJoinTickets.containsKey(uuid) || preJoinAttempts.putIfAbsent(uuid, attempt) != null) {
+                connection.disconnect(Component.text("VoidAuth: another login is already in progress."));
+                return;
+            }
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(loginTimeoutSeconds);
+            while (connection.isConnected() && isEnabled() && System.nanoTime() < deadline) {
+                Duration cooldown = limiter.retryAfter(name, address);
+                if (!cooldown.isZero()) {
+                    connection.disconnect(Component.text("VoidAuth: too many attempts. Try again later."));
+                    return;
+                }
+                connection.getAudience().showDialog(VoidAuthPreJoinDialog.create(
+                        registered, !original && registered, messages));
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) break;
+                VoidAuthAuthService.Result result = attempt.results.poll(remaining, TimeUnit.NANOSECONDS);
+                if (result == null) break;
+                if (result == VoidAuthAuthService.Result.UNAVAILABLE) {
+                    connection.disconnect(Component.text("VoidAuth: authentication is unavailable."));
+                    return;
+                }
+                if (result == VoidAuthAuthService.Result.SUCCESS) {
+                    limiter.success(name, address);
+                    preJoinTickets.put(uuid, new PreJoinTicket(accountUuid, name, address, !registered,
+                            System.currentTimeMillis() + 30000));
+                    connection.getAudience().closeDialog();
+                    return;
+                }
+                connection.getAudience().sendMessage(Component.text("VoidAuth: "
+                        + result.name().toLowerCase(Locale.ROOT).replace('_', ' ') + "."));
+            }
+            if (connection.isConnected())
+                connection.disconnect(Component.text("VoidAuth: login timed out."));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            if (connection.isConnected()) connection.disconnect(Component.text("VoidAuth: login interrupted."));
+        } catch (Exception ex) {
+            if (connection.isConnected()) connection.disconnect(Component.text("VoidAuth: authentication is unavailable."));
+        } finally {
+            if (attempt != null) preJoinAttempts.remove(uuid, attempt);
+        }
+    }
+
+    @EventHandler public void onPreJoinClick(PlayerCustomClickEvent event) {
+        if (!(event.getCommonConnection() instanceof PlayerConfigurationConnection connection)) return;
+        UUID uuid = connection.getProfile().getId();
+        PreJoinAttempt attempt = preJoinAttempts.get(uuid);
+        if (attempt == null || attempt.connection != connection || !connection.isConnected() || !isEnabled()) return;
+        if (event.getIdentifier().equals(VoidAuthPreJoinDialog.DISCONNECT)) {
+            connection.disconnect(Component.text("VoidAuth: disconnected."));
+            return;
+        }
+        if (event.getIdentifier().equals(VoidAuthPreJoinDialog.RECOVERY)
+                && attempt.registered && !attempt.original) {
+            attempt.recoveryMode = true;
+            connection.getAudience().showDialog(VoidAuthPreJoinDialog.recovery(null, messages));
+            return;
+        }
+        if (event.getIdentifier().equals(VoidAuthPreJoinDialog.BACK)) {
+            attempt.recoveryMode = false;
+            connection.getAudience().showDialog(VoidAuthPreJoinDialog.create(
+                    attempt.registered, !attempt.original && attempt.registered, messages));
+            return;
+        }
+        if (event.getIdentifier().equals(VoidAuthPreJoinDialog.RECOVERY_SUBMIT)) {
+            handlePreJoinRecovery(connection, attempt, event);
+            return;
+        }
+        if (event.getDialogResponseView() == null || attempt.recoveryMode) return;
+        boolean login = event.getIdentifier().equals(VoidAuthPreJoinDialog.SUBMIT_LOGIN);
+        boolean register = event.getIdentifier().equals(VoidAuthPreJoinDialog.SUBMIT_REGISTER);
+        if (!(login && attempt.registered) && !(register && !attempt.registered)) return;
+        if (!attempt.processing.compareAndSet(false, true)) return;
+        var cancellation = register ? preRegisterCancellation(attempt.accountUuid, attempt.name)
+                : preLoginCancellation(attempt.accountUuid, attempt.name);
+        if (cancellation.isPresent()) {
+            attempt.processing.set(false);
+            connection.getAudience().showDialog(VoidAuthPreJoinDialog.error(attempt.registered,
+                    cancellationMessage(cancellation, register ? "registration" : "login"), messages));
+            return;
+        }
+        String rawPassword = event.getDialogResponseView().getText(VoidAuthPreJoinDialog.PASSWORD);
+        String rawConfirmation = register
+                ? event.getDialogResponseView().getText(VoidAuthPreJoinDialog.CONFIRMATION) : null;
+        if (rawPassword == null || rawPassword.isBlank()
+                || (register && (rawConfirmation == null || rawConfirmation.isBlank()))) {
+            attempt.processing.set(false);
+            connection.getAudience().showDialog(VoidAuthPreJoinDialog.error(attempt.registered,
+                    messages.get(register ? "dialog-confirmation-required" : "dialog-password-required"), messages));
+            return;
+        }
+        if (rawPassword.length() > 128 || (register && rawConfirmation.length() > 128)) {
+            limiter.failure(attempt.name, attempt.address);
+            attempt.results.offer(VoidAuthAuthService.Result.UNAVAILABLE);
+            attempt.processing.set(false);
+            return;
+        }
+        char[] password = rawPassword.toCharArray();
+        char[] confirmation = register ? rawConfirmation.toCharArray() : null;
+        if (!passwordWorkers.tryAcquire()) {
+            Arrays.fill(password, '\0');
+            if (confirmation != null) Arrays.fill(confirmation, '\0');
+            attempt.results.offer(VoidAuthAuthService.Result.UNAVAILABLE);
+            attempt.processing.set(false);
+            return;
+        }
+        try {
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            VoidAuthAuthService.Result result;
+            try {
+                result = register
+                        ? auth.register(attempt.accountUuid, attempt.name, password, confirmation,
+                                attempt.original ? VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM
+                                        : VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE)
+                        : auth.login(attempt.accountUuid, password);
+            } catch (Exception ex) {
+                result = VoidAuthAuthService.Result.UNAVAILABLE;
+            } finally {
+                Arrays.fill(password, '\0');
+                if (confirmation != null) Arrays.fill(confirmation, '\0');
+                passwordWorkers.release();
+            }
+            if (result == VoidAuthAuthService.Result.INVALID_PASSWORD)
+                limiter.failure(attempt.name, attempt.address);
+            attempt.results.offer(result);
+            attempt.processing.set(false);
+            });
+        } catch (IllegalStateException ex) {
+            Arrays.fill(password, '\0');
+            if (confirmation != null) Arrays.fill(confirmation, '\0');
+            passwordWorkers.release();
+            attempt.processing.set(false);
+        }
+    }
+
+    private void handlePreJoinRecovery(PlayerConfigurationConnection connection, PreJoinAttempt attempt,
+            PlayerCustomClickEvent event) {
+        if (!attempt.recoveryMode || attempt.original || !attempt.registered
+                || event.getDialogResponseView() == null || !attempt.processing.compareAndSet(false, true)) return;
+        String rawCode = event.getDialogResponseView().getText(VoidAuthPreJoinDialog.CODE);
+        String rawPassword = event.getDialogResponseView().getText(VoidAuthPreJoinDialog.NEW_PASSWORD);
+        String rawConfirmation = event.getDialogResponseView().getText(VoidAuthPreJoinDialog.CONFIRMATION);
+        if (rawCode == null || rawCode.isBlank() || rawPassword == null || rawPassword.isBlank()
+                || rawConfirmation == null || rawConfirmation.isBlank()) {
+            attempt.processing.set(false);
+            connection.getAudience().showDialog(VoidAuthPreJoinDialog.recovery(
+                    messages.get("dialog-recovery-required"), messages));
+            return;
+        }
+        char[] code = rawCode.toCharArray();
+        char[] password = rawPassword.toCharArray();
+        char[] confirmation = rawConfirmation.toCharArray();
+        if (!passwordWorkers.tryAcquire()) {
+            Arrays.fill(code, '\0');
+            Arrays.fill(password, '\0');
+            Arrays.fill(confirmation, '\0');
+            attempt.processing.set(false);
+            connection.getAudience().showDialog(VoidAuthPreJoinDialog.recovery(
+                    messages.get("dialog-recovery-failed"), messages));
+            return;
+        }
+        try {
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                VoidAuthRecoveryService.Result result;
+                try {
+                    result = recovery.recover(connection.getProfile().getId(), code, password, confirmation,
+                            attempt.address);
+                } catch (Exception ex) {
+                    result = null;
+                } finally {
+                    Arrays.fill(code, '\0');
+                    Arrays.fill(password, '\0');
+                    Arrays.fill(confirmation, '\0');
+                    passwordWorkers.release();
+                }
+                VoidAuthRecoveryService.Result outcome = result;
+                if (!isEnabled()) { attempt.processing.set(false); return; }
+                Bukkit.getScheduler().runTask(this, () -> {
+                    if (!connection.isConnected()) { attempt.processing.set(false); return; }
+                    attempt.recoveryMode = outcome != VoidAuthRecoveryService.Result.SUCCESS;
+                    if (outcome == VoidAuthRecoveryService.Result.SUCCESS)
+                        connection.getAudience().showDialog(VoidAuthPreJoinDialog.success(
+                                messages.get("dialog-recovery-success"), messages));
+                    else connection.getAudience().showDialog(VoidAuthPreJoinDialog.recovery(
+                            messages.get("dialog-recovery-failed"), messages));
+                    attempt.processing.set(false);
+                });
+            });
+        } catch (IllegalStateException ex) {
+            Arrays.fill(code, '\0');
+            Arrays.fill(password, '\0');
+            Arrays.fill(confirmation, '\0');
+            passwordWorkers.release();
+            attempt.processing.set(false);
+        }
+    }
+
+    @EventHandler public void onConnectionClose(PlayerConnectionCloseEvent event) {
+        UUID uuid = event.getPlayerUniqueId();
+        preJoinTickets.remove(uuid);
+        forcedPreJoin.remove(uuid);
+        impersonationAdmissions.remove(uuid);
+        impersonating.remove(uuid);
+        PreJoinAttempt attempt = preJoinAttempts.remove(uuid);
+        if (attempt != null) attempt.results.offer(VoidAuthAuthService.Result.UNAVAILABLE);
+        if (Bukkit.getPlayer(uuid) == null && sessions != null) sessions.disconnect(uuid);
+    }
+
+    @EventHandler public void onJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        UUID uuid = player.getUniqueId();
+        PreJoinTicket preJoin = preJoinTickets.remove(uuid);
+        PremiumTicket premium = admittedPremium.remove(uuid);
+        ImpersonationAdmission impersonation = impersonationAdmissions.remove(uuid);
+        UUID connectionToken = UUID.randomUUID();
+        connectionTokens.put(uuid, connectionToken);
+        if (sessions == null) { player.kickPlayer("VoidAuth: authentication is unavailable."); return; }
+        String address = player.getAddress() == null ? "" : player.getAddress().getAddress().getHostAddress();
+        if (impersonation != null) {
+            if (!impersonation.matches(uuid, player.getName(), address, System.currentTimeMillis())) {
+                player.kickPlayer("VoidAuth: impersonation ticket expired.");
+                return;
+            }
+            if (premium != null) {
+                player.kickPlayer("VoidAuth: conflicting authentication state.");
+                return;
+            }
+        }
+        if (premium != null && (premium.expiresAt() <= System.currentTimeMillis()
+                || !premium.name().equalsIgnoreCase(player.getName()) || !premium.address().equals(address))) {
+            player.kickPlayer("VoidAuth: premium verification expired.");
+            return;
+        }
+        if (premium != null) premiumSessions.put(uuid, premium.uuid());
+        if (!connectionLimiter.acquire(connectionTokens.get(uuid), address)) {
+            player.kickPlayer("VoidAuth: too many simultaneous connections from this address.");
+            return;
+        }
+        for (Player other : Bukkit.getOnlinePlayers()) {
+            if (!other.equals(player)) {
+                other.hidePlayer(this, player);
+                if (pending(other)) player.hidePlayer(this, other);
+            }
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            UUID accountUuid;
+            boolean premiumAuto;
+            boolean registered;
+            try {
+                if (impersonation != null) {
+                    accountUuid = impersonation.accountUuid();
+                    premiumAuto = false;
+                    registered = accounts.find(accountUuid)
+                            .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
+                            .isPresent();
+                } else if (identityMode == VoidAuthIdentityMode.ONLINE || premium != null) {
+                    var resolvedPremium = new VoidAuthPremiumAccountService(accounts, Clock.systemUTC())
+                            .resolve(premium == null ? uuid : premium.uuid(), player.getName());
+                    accountUuid = resolvedPremium.accountUuid();
+                    premiumAuto = resolvedPremium.automatic();
+                    registered = accounts.find(accountUuid)
+                            .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
+                            .isPresent();
+                } else {
+                    accountUuid = accounts.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, uuid)
+                            .orElse(uuid);
+                    premiumAuto = false;
+                    registered = accounts.find(accountUuid)
+                            .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
+                            .isPresent();
+                }
+            } catch (Exception ex) {
+                accountUuid = null;
+                premiumAuto = false;
+                registered = false;
+            }
+            UUID resolved = accountUuid;
+            boolean automaticPremium = premiumAuto;
+            boolean hasAccount = registered;
+            if (!isEnabled()) return;
+            Bukkit.getScheduler().runTask(this, () -> {
+                if (!connectionToken.equals(connectionTokens.get(uuid)) || !player.isOnline()) return;
+                if (resolved == null) {
+                    player.kickPlayer("VoidAuth: account storage is unavailable.");
+                    return;
+                }
+                sessions.begin(uuid, resolved, address, impersonation != null
+                        ? (impersonation.original()
+                                ? VoidAuthSessionStore.Identity.JAVA_PREMIUM
+                                : VoidAuthSessionStore.Identity.JAVA_OFFLINE)
+                        : (identityMode == VoidAuthIdentityMode.ONLINE || premium != null
+                                ? VoidAuthSessionStore.Identity.JAVA_PREMIUM
+                                : VoidAuthSessionStore.Identity.JAVA_OFFLINE));
+                if (impersonation != null) {
+                    if (!impersonation.original() && !hasAccount) {
+                        player.kickPlayer("VoidAuth: target account has no registered password.");
+                        return;
+                    }
+                    if (impersonation.original()) {
+                        if (preJoin != null) {
+                            player.kickPlayer("VoidAuth: conflicting authentication state.");
+                            return;
+                        }
+                        impersonating.add(uuid);
+                        if (!sessions.authenticate(uuid, address)) {
+                            impersonating.remove(uuid);
+                            player.kickPlayer("VoidAuth: authentication session expired.");
+                            return;
+                        }
+                        for (Player other : Bukkit.getOnlinePlayers()) {
+                            other.showPlayer(this, player);
+                            if (!pending(other)) player.showPlayer(this, other);
+                        }
+                        Bukkit.getPluginManager().callEvent(new dev.voidauth.bukkit.api.VoidAuthLoginEvent(player));
+                        player.sendMessage("VoidAuth: administrative impersonation session started.");
+                        player.resetTitle();
+                        if (successSound != null) player.playSound(player.getLocation(), successSound, 0.5f, 1.0f);
+                        getLogger().warning("Administrative impersonation entry by "
+                                + impersonation.issuerName() + " as " + player.getName() + " (" + uuid
+                                + ") for account " + resolved + ".");
+                        return;
+                    }
+                    if (preJoin == null) {
+                        player.kickPlayer("VoidAuth: impersonation login was not completed.");
+                        return;
+                    }
+                }
+                if (preJoin != null) {
+                    boolean forced = forcedPreJoin.remove(uuid);
+                    if (!preJoin.accountUuid().equals(resolved)
+                            || !preJoin.name().equalsIgnoreCase(player.getName())
+                            || !preJoin.address().equals(address)
+                            || preJoin.expiresAt() <= System.currentTimeMillis()) {
+                        player.kickPlayer("VoidAuth: pre-join authentication expired.");
+                        return;
+                    }
+                    if (impersonation != null) impersonating.add(uuid);
+                    if (forced) {
+                        if (!sessions.authenticate(uuid, address)) {
+                            player.kickPlayer("VoidAuth: authentication session expired.");
+                            return;
+                        }
+                        for (Player other : Bukkit.getOnlinePlayers()) {
+                            other.showPlayer(this, player);
+                            if (!pending(other)) player.showPlayer(this, other);
+                        }
+                        Bukkit.getPluginManager().callEvent(new dev.voidauth.bukkit.api.VoidAuthLoginEvent(player));
+                        player.sendMessage("VoidAuth: an administrator authenticated your session.");
+                        player.resetTitle();
+                        return;
+                    }
+                    complete(player, uuid, connectionToken, player.getName(), address,
+                            preJoin.registration() ? "register" : "login", VoidAuthAuthService.Result.SUCCESS);
+                    return;
+                }
+                if (automaticPremium) {
+                    complete(player, uuid, connectionToken, player.getName(), address, "premium-auto",
+                            VoidAuthAuthService.Result.SUCCESS);
+                    return;
+                }
+                String command = hasAccount ? "login" : "register";
+                player.sendMessage(messages.get("account-" + command + "-prompt", player.getName()));
+                player.sendTitle(messages.get("login-title", player.getName()),
+                        messages.get("account-" + command + "-subtitle", player.getName()),
+                        10, loginTimeoutSeconds * 20, 10);
+                Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                    boolean eligible;
+                    try { eligible = autoLogin.eligible(uuid, address); }
+                    catch (Exception ex) { eligible = false; }
+                    if (eligible && isEnabled()) Bukkit.getScheduler().runTask(this, () -> {
+                        if (connectionToken.equals(connectionTokens.get(uuid)) && player.isOnline() && pending(player))
+                            complete(player, uuid, connectionToken, player.getName(), address, "auto",
+                                    VoidAuthAuthService.Result.SUCCESS);
+                    });
+                });
+            });
+        });
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            if (connectionToken.equals(connectionTokens.get(player.getUniqueId()))
+                    && player.isOnline() && pending(player))
+                player.kickPlayer(messages.get("login-timeout", player.getName()));
+        }, 20L * loginTimeoutSeconds);
+    }
+
+    @EventHandler public void onQuit(PlayerQuitEvent event) {
+        premiumSessions.remove(event.getPlayer().getUniqueId());
+        admittedPremium.remove(event.getPlayer().getUniqueId());
+        impersonationAdmissions.remove(event.getPlayer().getUniqueId());
+        impersonating.remove(event.getPlayer().getUniqueId());
+        UUID token = connectionTokens.remove(event.getPlayer().getUniqueId());
+        if (token != null && connectionLimiter != null) connectionLimiter.release(token);
+        if (sessions != null) sessions.disconnect(event.getPlayer().getUniqueId());
+    }
+
+    @EventHandler(ignoreCancelled = true) public void onMove(PlayerMoveEvent event) {
+        if (pending(event.getPlayer()) && event.getTo() != null
+                && (event.getFrom().getX() != event.getTo().getX()
+                    || event.getFrom().getY() != event.getTo().getY()
+                    || event.getFrom().getZ() != event.getTo().getZ())) event.setCancelled(true);
+    }
+    @EventHandler(ignoreCancelled = true) public void onBreak(BlockBreakEvent event) { if (pending(event.getPlayer())) event.setCancelled(true); }
+    @EventHandler(ignoreCancelled = true) public void onPlace(BlockPlaceEvent event) { if (pending(event.getPlayer())) event.setCancelled(true); }
+    @EventHandler(ignoreCancelled = true) public void onInteract(PlayerInteractEvent event) { if (pending(event.getPlayer())) event.setCancelled(true); }
+    @EventHandler(ignoreCancelled = true) public void onInventory(InventoryClickEvent event) {
+        if (event.getWhoClicked() instanceof Player player && pending(player)) event.setCancelled(true);
+    }
+    @EventHandler(ignoreCancelled = true) public void onDrop(PlayerDropItemEvent event) { if (pending(event.getPlayer())) event.setCancelled(true); }
+    @EventHandler(ignoreCancelled = true) public void onInventoryDrag(org.bukkit.event.inventory.InventoryDragEvent event) {
+        if (event.getWhoClicked() instanceof Player player && pending(player)) event.setCancelled(true);
+    }
+    @EventHandler(ignoreCancelled = true) public void onEntityInteract(org.bukkit.event.player.PlayerInteractEntityEvent event) {
+        if (pending(event.getPlayer())) event.setCancelled(true);
+    }
+    @EventHandler(ignoreCancelled = true) public void onBucketFill(org.bukkit.event.player.PlayerBucketFillEvent event) {
+        if (pending(event.getPlayer())) event.setCancelled(true);
+    }
+    @EventHandler(ignoreCancelled = true) public void onBucketEmpty(org.bukkit.event.player.PlayerBucketEmptyEvent event) {
+        if (pending(event.getPlayer())) event.setCancelled(true);
+    }
+    @EventHandler(ignoreCancelled = true) public void onPickup(EntityPickupItemEvent event) {
+        if (event.getEntity() instanceof Player player && pending(player)) event.setCancelled(true);
+    }
+    @EventHandler(ignoreCancelled = true) public void onDamage(EntityDamageEvent event) {
+        if (event.getEntity() instanceof Player player && pending(player)) event.setCancelled(true);
+    }
+    @EventHandler(ignoreCancelled = true) public void onAttack(EntityDamageByEntityEvent event) {
+        if (event.getDamager() instanceof Player player && pending(player)) event.setCancelled(true);
+        if (event.getDamager() instanceof org.bukkit.entity.Projectile projectile
+                && projectile.getShooter() instanceof Player shooter && pending(shooter)) event.setCancelled(true);
+    }
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true) public void onChat(AsyncPlayerChatEvent event) {
+        if (pending(event.getPlayer())) event.setCancelled(true);
+    }
+
+    private final class VoidAuthPasswordPacketListener extends PacketListenerAbstract {
+        private VoidAuthPasswordPacketListener() { super(PacketListenerPriority.LOWEST); }
+        @Override public void onPacketReceive(PacketReceiveEvent event) {
+            String raw;
+            if (event.getPacketType() == PacketType.Play.Client.CHAT_COMMAND) {
+                raw = new WrapperPlayClientChatCommand(event).getCommand();
+            } else if (event.getPacketType() == PacketType.Play.Client.CHAT_COMMAND_UNSIGNED) {
+                raw = new WrapperPlayClientChatCommandUnsigned(event).getCommand();
+            } else if (event.getPacketType() == PacketType.Play.Client.CHAT_MESSAGE) {
+                String message = new WrapperPlayClientChatMessage(event).getMessage();
+                if (!message.startsWith("/")) {
+                    if (!(event.getPlayer() instanceof Player player) || pending(player)) event.setCancelled(true);
+                    return;
+                }
+                raw = message.substring(1);
+            } else return;
+            if (raw == null || raw.length() > 512) { event.setCancelled(true); return; }
+            String command = passwordCommandName(raw.split(" ", 2)[0]);
+            if (command.equals("register") || command.equals("login") || command.equals("changepassword")
+                    || command.equals("unregister") || command.equals("2fa")) {
+                event.setCancelled(true);
+                if (event.getPlayer() instanceof Player player)
+                    Bukkit.getScheduler().runTask(VoidAuthBukkitPlugin.this, () -> {
+                        if (command.equals("2fa")) processRecovery(player, raw);
+                        else process(player, raw);
+                    });
+            } else if (!(event.getPlayer() instanceof Player player) || pending(player)) event.setCancelled(true);
+        }
+    }
+
+    private void processRecovery(Player player, String raw) {
+        if (!player.isOnline() || recovery == null) return;
+        if (impersonationBlocks(player)) {
+            player.sendMessage(IMPERSONATION_SENSITIVE_BLOCKED);
+            return;
+        }
+        String[] parts = raw.split(" ", -1);
+        if (parts.length < 2) {
+            player.sendMessage(messages.get("2fa-usage"));
+            return;
+        }
+        String action = parts[1].toLowerCase(Locale.ROOT);
+        int expected = action.equals("setup") ? 2 : action.equals("confirm") ? 3
+                : action.equals("recover") ? 5 : -1;
+        if (parts.length != expected) {
+            player.sendMessage(messages.get("2fa-invalid-arguments"));
+            return;
+        }
+        if ((action.equals("recover") && !pending(player))
+                || (!action.equals("recover") && pending(player))) {
+            player.sendMessage(messages.get(action.equals("recover")
+                    ? "2fa-recovery-logged-out" : "2fa-login-required"));
+            return;
+        }
+        if (action.equals("setup") && !player.getInventory().getItemInMainHand().getType().isAir()) {
+            player.sendMessage(messages.get("2fa-map-hand-not-empty"));
+            return;
+        }
+        UUID uuid = player.getUniqueId();
+        UUID token = connectionTokens.get(uuid);
+        if (sessions.accountUuid(uuid).isEmpty()) {
+            player.sendMessage(messages.get("2fa-account-loading"));
+            return;
+        }
+        if (token == null || !activeOperations.add(uuid)) {
+            player.sendMessage(messages.get("2fa-operation-busy"));
+            return;
+        }
+        if (!passwordWorkers.tryAcquire()) {
+            activeOperations.remove(uuid);
+            player.sendMessage(messages.get("2fa-authentication-busy"));
+            return;
+        }
+        char[][] secrets = new char[Math.max(0, parts.length - 2)][];
+        for (int i = 2; i < parts.length; i++) secrets[i - 2] = parts[i].toCharArray();
+        String address = player.getAddress() == null ? "" : player.getAddress().getAddress().getHostAddress();
+        VoidAuthRecoveryService service = recovery;
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            Object outcome = null;
+            try {
+                outcome = switch (action) {
+                    case "setup" -> service.beginEnrollment(uuid).orElse(null);
+                    case "confirm" -> service.confirmEnrollment(uuid, secrets[0], address);
+                    case "recover" -> service.recover(uuid, secrets[0], secrets[1], secrets[2], address);
+                    default -> null;
+                };
+            } catch (Exception ignored) {
+                // Do not expose recovery secrets or database errors in chat or logs.
+            } finally {
+                for (char[] secret : secrets) Arrays.fill(secret, '\0');
+                passwordWorkers.release();
+            }
+            Object result = outcome;
+            if (!isEnabled()) { activeOperations.remove(uuid); return; }
+            Bukkit.getScheduler().runTask(this, () -> {
+                try {
+                    if (!token.equals(connectionTokens.get(uuid)) || !player.isOnline()) return;
+                    if (result instanceof VoidAuthRecoveryService.Enrollment enrollment) {
+                        int mapId = VoidAuthQrMap.give(this, player, enrollment.uri(), messages);
+                        if (mapId < 0) {
+                            player.sendMessage(messages.get("2fa-map-hand-not-empty"));
+                            return;
+                        }
+                        player.sendMessage(messages.get("2fa-setup-secret").replace("{secret}", enrollment.secret()));
+                        player.sendMessage(messages.get("2fa-setup-uri").replace("{uri}", enrollment.uri()));
+                        player.sendMessage(messages.get("2fa-setup-map"));
+                        player.sendMessage(messages.get("2fa-setup-confirm"));
+                        getLogger().info("Issued authenticator QR map " + mapId + " to " + player.getName() + ".");
+                    } else if (result == VoidAuthRecoveryService.Result.SUCCESS) {
+                        if (action.equals("confirm")) {
+                            int removed = VoidAuthQrMap.remove(this, player);
+                            getLogger().info("Removed " + removed + " authenticator QR map(s) for "
+                                    + player.getName() + " after confirmation.");
+                        }
+                        player.sendMessage(messages.get(action.equals("recover")
+                                ? "2fa-password-reset" : "2fa-enabled"));
+                    } else {
+                        player.sendMessage(messages.get("2fa-failed"));
+                    }
+                } finally {
+                    activeOperations.remove(uuid);
+                }
+            });
+        });
+    }
+
+    private void process(Player player, String raw) {
+        if (!player.isOnline()) return;
+        String[] parts = raw.split(" ");
+        String command = passwordCommandName(parts[0]);
+        if ((command.equals("changepassword") || command.equals("unregister"))
+                && impersonationBlocks(player)) {
+            player.sendMessage(IMPERSONATION_SENSITIVE_BLOCKED);
+            return;
+        }
+        boolean requiresAuth = command.equals("changepassword") || command.equals("unregister");
+        if (requiresAuth && pending(player)) { player.sendMessage("VoidAuth: log in first."); return; }
+        if (!requiresAuth && !pending(player)) { player.sendMessage("VoidAuth: already authenticated."); return; }
+        int expected = command.equals("login") ? 2 : command.equals("changepassword") ? 4 : 3;
+        if (parts.length != expected) { player.sendMessage("VoidAuth: invalid command arguments."); return; }
+        UUID uuid = player.getUniqueId();
+        UUID connectionToken = connectionTokens.get(uuid);
+        if (connectionToken == null) return;
+        UUID accountUuid = sessions.accountUuid(uuid).orElse(null);
+        if (accountUuid == null) {
+            player.sendMessage(messages.get("2fa-account-loading"));
+            return;
+        }
+        String name = player.getName();
+        String address = player.getAddress() == null ? "" : player.getAddress().getAddress().getHostAddress();
+        boolean verifiesPassword = command.equals("login") || requiresAuth;
+        Duration retryAfter = limiter.retryAfter(name, address);
+        if (verifiesPassword && !retryAfter.isZero()) {
+            player.sendMessage("VoidAuth: try again in " + Math.max(1, (retryAfter.toMillis() + 999) / 1000) + " seconds.");
+            return;
+        }
+        if (command.equals("login") || command.equals("register")) {
+            boolean login = command.equals("login");
+            var cancellation = login ? preLoginCancellation(accountUuid, name)
+                    : preRegisterCancellation(accountUuid, name);
+            if (cancellation.isPresent()) {
+                player.sendMessage(cancellationMessage(cancellation, login ? "login" : "registration"));
+                return;
+            }
+        }
+        if (!activeOperations.add(uuid)) {
+            player.sendMessage("VoidAuth: a password operation is already in progress.");
+            return;
+        }
+        if (!passwordWorkers.tryAcquire()) {
+            activeOperations.remove(uuid);
+            player.sendMessage(messages.get("2fa-authentication-busy"));
+            return;
+        }
+        char[][] secrets = new char[parts.length - 1][];
+        for (int i = 1; i < parts.length; i++) secrets[i - 1] = parts[i].toCharArray();
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            VoidAuthAuthService.Result result;
+            try {
+                result = switch (command) {
+                    case "register" -> auth.register(accountUuid, name, secrets[0], secrets[1],
+                            identityMode == VoidAuthIdentityMode.ONLINE || premiumSessions.containsKey(uuid)
+                                    ? VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM
+                                    : VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE);
+                    case "login" -> auth.login(accountUuid, secrets[0]);
+                    case "changepassword" -> auth.changePassword(accountUuid, secrets[0], secrets[1], secrets[2]);
+                    case "unregister" -> auth.unregister(accountUuid, secrets[0], secrets[1]);
+                    default -> VoidAuthAuthService.Result.INVALID_PASSWORD;
+                };
+            } catch (Exception ex) {
+                result = null;
+            } finally {
+                for (char[] secret : secrets) Arrays.fill(secret, '\0');
+                passwordWorkers.release();
+            }
+            VoidAuthAuthService.Result outcome = result;
+            if (!isEnabled()) { activeOperations.remove(uuid); return; }
+            Bukkit.getScheduler().runTask(this, () -> {
+                try {
+                    complete(player, uuid, connectionToken, name, address, command, outcome);
+                } finally {
+                    activeOperations.remove(uuid);
+                }
+            });
+        });
+    }
+
+    private void complete(Player player, UUID uuid, UUID connectionToken, String name, String address, String command,
+            VoidAuthAuthService.Result result) {
+        boolean impersonationSession = impersonating.contains(uuid);
+        boolean verifiesPassword = command.equals("login") || command.equals("changepassword") || command.equals("unregister");
+        if (verifiesPassword && result == VoidAuthAuthService.Result.INVALID_PASSWORD) limiter.failure(name, address);
+        if (verifiesPassword && result == VoidAuthAuthService.Result.SUCCESS) limiter.success(name, address);
+        if (command.equals("unregister") && result == VoidAuthAuthService.Result.SUCCESS) {
+            sessions.disconnect(uuid);
+            limiter.success(name, address);
+        }
+        if (!connectionToken.equals(connectionTokens.get(uuid)) || !player.isOnline()
+                || !player.getUniqueId().equals(uuid)) return;
+        if (result == null) { player.sendMessage("VoidAuth: storage is unavailable."); return; }
+        if (result == VoidAuthAuthService.Result.SUCCESS) {
+            if (command.equals("unregister")) {
+                player.kickPlayer(messages.get("account-removed", player.getName()));
+            } else if (command.equals("register") || command.equals("login") || command.equals("auto")
+                    || command.equals("premium-auto")) {
+                if (!sessions.authenticate(uuid, address)) { player.kickPlayer("VoidAuth: session expired."); return; }
+                var loginProof = impersonationSession ? null : autoLogin.capture(uuid, address).orElse(null);
+                limiter.success(name, address);
+                for (Player other : Bukkit.getOnlinePlayers()) {
+                    other.showPlayer(this, player);
+                    if (!pending(other)) player.showPlayer(this, other);
+                }
+                if (command.equals("register")) {
+                    Bukkit.getPluginManager().callEvent(new dev.voidauth.bukkit.api.VoidAuthRegisterEvent(player));
+                }
+                Bukkit.getPluginManager().callEvent(new dev.voidauth.bukkit.api.VoidAuthLoginEvent(player));
+                player.sendMessage(impersonationSession
+                        ? "VoidAuth: administrative impersonation session authenticated."
+                        : command.equals("auto") ? "VoidAuth: automatic login for this IP."
+                        : command.equals("premium-auto") ? "VoidAuth: original account verified and authenticated."
+                        : messages.get("authenticated", player.getName()));
+                player.resetTitle();
+                if (successSound != null) player.playSound(player.getLocation(), successSound, 0.5f, 1.0f);
+                if (loginProof != null) Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                    try {
+                        autoLogin.recordLoginIp(loginProof);
+                        if (!command.equals("auto") && !command.equals("premium-auto"))
+                            autoLogin.remember(loginProof);
+                    } catch (Exception ex) {
+                        getLogger().warning("Could not save login metadata.");
+                    }
+                });
+            } else player.sendMessage(messages.get("password-changed", player.getName()));
+        } else {
+            player.sendMessage("VoidAuth: " + result.name().toLowerCase(Locale.ROOT).replace('_', ' ') + ".");
+        }
+    }
+
+    private static String passwordCommandName(String label) {
+        String normalized = label.toLowerCase(Locale.ROOT);
+        normalized = normalized.startsWith("voidauth:") ? normalized.substring("voidauth:".length()) : normalized;
+        return switch (normalized) {
+            case "recovery" -> "2fa";
+            case "log", "entrar" -> "login";
+            case "reg", "registrar" -> "register";
+            case "changepass", "mudarsenha" -> "changepassword";
+            default -> normalized;
+        };
+    }
+}

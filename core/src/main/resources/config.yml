@@ -1,0 +1,36 @@
+# Language for login forms and authenticator messages. Reload on Paper or restart Fabric.
+# Supported: en, pt-BR, es, fr, de, it, nl, pl, ru, uk, tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+language: pt-BR
+# VoidAuth storage settings. LOCAL stores accounts in this server's plugin data folder.
+authentication:
+  # AUTO accepts verified original and password-protected offline accounts on one port.
+  # Set server.properties online-mode=false and restart. Velocity is optional.
+  identity-mode: AUTO
+  # Sound resource key; legacy Bukkit names are accepted. NONE disables. Requires restart.
+  success-sound: minecraft:entity.player.levelup
+  # Rate limit changes require restart. Cooldown increases after repeated failures.
+  rate-limit:
+    maximum-failures: 3
+    window-seconds: 300
+    cooldown-seconds: 30
+  # Time allowed to register or log in after joining. Requires restart.
+  login-timeout-seconds: 45
+connections:
+  # Restart the server after changing this limit.
+  maximum-per-ip: 5
+passwords:
+  minimum-length: 8
+  maximum-length: 128
+  blocked: [password, '12345678', qwerty123]
+storage:
+  mode: LOCAL
+  local:
+    file: accounts.db
+  mysql:
+    host: localhost
+    port: 3306
+    database: voidauth
+    username: voidauth
+    # Name of an environment variable containing the database password.
+    password-env: VOIDAUTH_DB_PASSWORD
+    pool-size: 5

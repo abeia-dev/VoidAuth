@@ -1,0 +1,45 @@
+# Select the language in config.yml. Twenty languages are bundled under i18n/.
+# Optional translations here override the selected bundled language. Apply with /voidauth reload on Paper.
+# Legacy colors are supported, for example '&aAuthenticated' or '&cLogin timed out'.
+# Use {player} to insert the player's name.
+language: pt-BR
+translations:
+  en:
+    account-register-prompt: 'VoidAuth: first time? Use /register <password> <password>.'
+    account-register-subtitle: '&fUse /register <password> <password>'
+    account-login-prompt: 'VoidAuth: use /login <password> to enter.'
+    account-login-subtitle: '&fUse /login <password>'
+    login-title: '&6VoidAuth'
+    login-subtitle: '&fUse /register or /login'
+    login-prompt: 'VoidAuth: use /register or /login to authenticate.'
+    authenticated: 'VoidAuth: authenticated.'
+    login-timeout: 'VoidAuth: login timed out.'
+    session-expired: 'VoidAuth: session expired. Reconnect to log in again.'
+    password-changed: 'VoidAuth: password changed.'
+    account-removed: 'VoidAuth: account removed.'
+  pt-BR:
+    account-register-prompt: 'VoidAuth: primeira vez aqui? Use /register <senha> <senha>.'
+    account-register-subtitle: '&fUse /register <senha> <senha>'
+    account-login-prompt: 'VoidAuth: use /login <senha> para entrar.'
+    account-login-subtitle: '&fUse /login <senha>'
+    login-title: '&6VoidAuth'
+    login-subtitle: '&fUse /register ou /login'
+    login-prompt: 'VoidAuth: use /register ou /login para se autenticar.'
+    authenticated: 'VoidAuth: autenticação concluída.'
+    login-timeout: 'VoidAuth: tempo de autenticação esgotado.'
+    session-expired: 'VoidAuth: sessão expirada. Reconecte para entrar novamente.'
+    password-changed: 'VoidAuth: senha alterada.'
+    account-removed: 'VoidAuth: conta removida.'
+  es:
+    account-register-prompt: 'VoidAuth: primera vez? Usa /register <clave> <clave>.'
+    account-register-subtitle: '&fUsa /register <clave> <clave>'
+    account-login-prompt: 'VoidAuth: usa /login <clave> para entrar.'
+    account-login-subtitle: '&fUsa /login <clave>'
+    login-title: '&6VoidAuth'
+    login-subtitle: '&fUsa /register o /login'
+    login-prompt: 'VoidAuth: usa /register o /login para autenticarte.'
+    authenticated: 'VoidAuth: autenticación completada.'
+    login-timeout: 'VoidAuth: tiempo de autenticación agotado.'
+    session-expired: 'VoidAuth: sesión caducada. Vuelve a conectarte.'
+    password-changed: 'VoidAuth: contraseña cambiada.'
+    account-removed: 'VoidAuth: cuenta eliminada.'
