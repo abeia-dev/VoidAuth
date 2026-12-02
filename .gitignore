@@ -7,3 +7,4 @@ build/
 *.log
 *.class
 *.md
+!README.md
