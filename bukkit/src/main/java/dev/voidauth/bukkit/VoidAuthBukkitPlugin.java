@@ -39,6 +39,7 @@ import dev.voidauth.api.VoidAuthPreRegisterEvent;
 import io.github.retrooper.packetevents.factory.spigot.SpigotPacketEventsBuilder;
 import java.time.Clock;
 import java.time.Duration;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Locale;
@@ -55,6 +56,8 @@ import io.papermc.paper.event.connection.configuration.AsyncPlayerConnectionConf
 import io.papermc.paper.event.player.PlayerCustomClickEvent;
 import com.destroystokyo.paper.event.player.PlayerConnectionCloseEvent;
 import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -90,6 +93,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private int loginTimeoutSeconds = 45;
     private org.bukkit.Sound successSound;
     private volatile VoidAuthMessages messages;
+    /** Configurable title screens loaded from the {@code titles} section of config.yml. */
+    private volatile TitleSettings titleSettings = TitleSettings.defaults();
+    /** Server display name used by the built-in title fallbacks ({@code %server_name%}). */
+    private volatile String serverName = "VoidAuth";
     private final VoidAuthEventBus eventBus = new VoidAuthEventBus((type, failure) ->
             getLogger().warning("VoidAuth event listener failed for " + type.getSimpleName() + "."));
     private VoidAuthRuntimeConfig.Holder runtimeConfig;
@@ -99,6 +106,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private record PremiumTicket(UUID uuid, String name, String address, long expiresAt) { }
     private final java.util.Map<UUID, PremiumTicket> admittedPremium = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<UUID, UUID> premiumSessions = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Account family of every live session, used by the welcome subtitle. */
+    private final java.util.Map<UUID, AccountKind> accountKinds = new java.util.concurrent.ConcurrentHashMap<>();
     private final VoidAuthPremiumLoginListener premiumLogin = new VoidAuthPremiumLoginListener();
     private java.util.concurrent.ThreadPoolExecutor premiumWorkers;
     private dev.voidauth.core.VoidAuthConnectionLimiter connectionLimiter;
@@ -163,6 +172,23 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     /** Impersonation sessions that entered an original account; they cannot use offline commands. */
     private final java.util.Set<UUID> originalImpersonating = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+    /** Title timings in ticks; a negative stay follows the configured login timeout. */
+    private record TitleTimings(int fadeIn, int stay, int fadeOut) {
+        int stayTicks(int timeoutSeconds) {
+            return stay < 0 ? Math.max(1, timeoutSeconds * 20) : stay;
+        }
+    }
+
+    /** Title screens shown before authentication and after a successful login or registration. */
+    private record TitleSettings(boolean enabled, TitleTimings beforeAuth, TitleTimings afterAuth) {
+        static TitleSettings defaults() {
+            return new TitleSettings(true, new TitleTimings(10, -1, 10), new TitleTimings(10, 80, 10));
+        }
+    }
+
+    /** Account families that receive their own subtitle on the welcome screen. */
+    private enum AccountKind { ORIGINAL, PIRATE, BEDROCK }
+
     @Override public void onLoad() {
         VoidAuthLog4jFilter.install();
         PacketEvents.setAPI(SpigotPacketEventsBuilder.build(this));
@@ -224,6 +250,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             autoLogin = new VoidAuthAutoLoginService(accounts, sessions, Clock.systemUTC(), recoveryKey);
             Arrays.fill(recoveryKey, (byte) 0);
             messages = VoidAuthMessages.load(this);
+            titleSettings = loadTitleSettings();
+            serverName = loadServerName();
             limiter = runtime.newRateLimiter(Clock.systemUTC());
             PacketEvents.getAPI().init();
             Bukkit.getPluginManager().registerEvents(new VoidAuthPendingGuardListener(this::pending), this);
@@ -255,6 +283,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (premiumWorkers != null) premiumWorkers.shutdownNow();
         admittedPremium.clear();
         premiumSessions.clear();
+        accountKinds.clear();
         preJoinAttempts.clear();
         preJoinTickets.clear();
         forcedPreJoin.clear();
@@ -543,7 +572,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 loginTimeoutSeconds = runtime.loginTimeoutSeconds();
                 successSound = resolveSound(runtime.successSound());
                 limiter = runtime.newRateLimiter(Clock.systemUTC());
-                sender.sendMessage("VoidAuth: runtime, password policy and messages reloaded. Storage and connection limits require a restart.");
+                titleSettings = loadTitleSettings();
+                serverName = loadServerName();
+                sender.sendMessage("VoidAuth: runtime, password policy, messages and titles reloaded. Storage and connection limits require a restart.");
             } catch (Exception ex) {
                 sender.sendMessage("VoidAuth: invalid configuration; previous password policy retained.");
             }
@@ -898,7 +929,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 }
                 Bukkit.getPluginManager().callEvent(new dev.voidauth.bukkit.api.VoidAuthLoginEvent(player));
                 player.sendMessage("VoidAuth: an administrator authenticated your session.");
-                player.resetTitle();
+                showAfterAuthTitle(player, uuid);
                 if (successSound != null) player.playSound(player.getLocation(), successSound, 0.5f, 1.0f);
                 sender.sendMessage("VoidAuth: authenticated " + player.getName() + " for this session.");
                 getLogger().warning("Administrative force login by " + sender.getName() + " for "
@@ -1534,6 +1565,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         UUID uuid = event.getPlayerUniqueId();
         preJoinTickets.remove(uuid);
         forcedPreJoin.remove(uuid);
+        accountKinds.remove(uuid);
         impersonationAdmissions.remove(uuid);
         impersonating.remove(uuid);
         PreJoinAttempt attempt = preJoinAttempts.remove(uuid);
@@ -1619,13 +1651,15 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     player.kickPlayer("VoidAuth: account storage is unavailable.");
                     return;
                 }
-                sessions.begin(uuid, resolved, address, impersonation != null
+                VoidAuthSessionStore.Identity identity = impersonation != null
                         ? (impersonation.original()
                                 ? VoidAuthSessionStore.Identity.JAVA_PREMIUM
                                 : VoidAuthSessionStore.Identity.JAVA_OFFLINE)
                         : (identityMode == VoidAuthIdentityMode.ONLINE || premium != null
                                 ? VoidAuthSessionStore.Identity.JAVA_PREMIUM
-                                : VoidAuthSessionStore.Identity.JAVA_OFFLINE));
+                                : VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+                sessions.begin(uuid, resolved, address, identity);
+                accountKinds.put(uuid, accountKind(identity));
                 if (impersonation != null) {
                     if (!impersonation.original() && !hasAccount) {
                         player.kickPlayer("VoidAuth: target account has no registered password.");
@@ -1650,7 +1684,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                         }
                         Bukkit.getPluginManager().callEvent(new dev.voidauth.bukkit.api.VoidAuthLoginEvent(player));
                         player.sendMessage("VoidAuth: administrative impersonation session started.");
-                        player.resetTitle();
+                        showAfterAuthTitle(player, uuid);
                         if (successSound != null) player.playSound(player.getLocation(), successSound, 0.5f, 1.0f);
                         getLogger().warning("Administrative impersonation entry by "
                                 + impersonation.issuerName() + " as " + player.getName() + " (" + uuid
@@ -1683,7 +1717,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                         }
                         Bukkit.getPluginManager().callEvent(new dev.voidauth.bukkit.api.VoidAuthLoginEvent(player));
                         player.sendMessage("VoidAuth: an administrator authenticated your session.");
-                        player.resetTitle();
+                        showAfterAuthTitle(player, uuid);
                         return;
                     }
                     complete(player, uuid, connectionToken, player.getName(), address,
@@ -1697,9 +1731,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 }
                 String command = hasAccount ? "login" : "register";
                 player.sendMessage(messages.get("account-" + command + "-prompt", player.getName()));
-                player.sendTitle(messages.get("login-title", player.getName()),
-                        messages.get("account-" + command + "-subtitle", player.getName()),
-                        10, loginTimeoutSeconds * 20, 10);
+                showBeforeAuthTitle(player, command);
                 Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
                     boolean eligible;
                     try { eligible = autoLogin.eligible(uuid, address); }
@@ -1721,6 +1753,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
 
     @EventHandler public void onQuit(PlayerQuitEvent event) {
         premiumSessions.remove(event.getPlayer().getUniqueId());
+        accountKinds.remove(event.getPlayer().getUniqueId());
         admittedPremium.remove(event.getPlayer().getUniqueId());
         impersonationAdmissions.remove(event.getPlayer().getUniqueId());
         impersonating.remove(event.getPlayer().getUniqueId());
@@ -2045,7 +2078,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                         : command.equals("auto") ? "VoidAuth: automatic login for this IP."
                         : command.equals("premium-auto") ? "VoidAuth: original account verified and authenticated."
                         : messages.get("authenticated", player.getName()));
-                player.resetTitle();
+                showAfterAuthTitle(player, uuid);
                 if (successSound != null) player.playSound(player.getLocation(), successSound, 0.5f, 1.0f);
                 if (loginProof != null) Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
                     try {
@@ -2059,6 +2092,123 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             } else player.sendMessage(messages.get("password-changed", player.getName()));
         } else {
             player.sendMessage("VoidAuth: " + result.name().toLowerCase(Locale.ROOT).replace('_', ' ') + ".");
+        }
+    }
+
+    /** Title shown while the player still has to log in or to register an account. */
+    private void showBeforeAuthTitle(Player player, String command) {
+        TitleSettings settings = titleSettings;
+        if (!settings.enabled()) return;
+        boolean registering = command.equals("register");
+        String title = translateOrNull(registering ? "title-before-register" : "title-before-login", player.getName());
+        if (title == null) title = localDefault("title-welcome");
+        String subtitle = translateOrNull(registering ? "subtitle-before-register" : "subtitle-before-login",
+                player.getName());
+        if (subtitle == null) subtitle = translateOrNull("account-" + command + "-subtitle", player.getName());
+        if (subtitle == null) subtitle = localDefault(registering ? "subtitle-before-register" : "subtitle-before-login");
+        TitleTimings timings = settings.beforeAuth();
+        player.sendTitle(title, subtitle, timings.fadeIn(), timings.stayTicks(loginTimeoutSeconds), timings.fadeOut());
+    }
+
+    /** Welcome title shown after a successful login, registration or administrative session. */
+    private void showAfterAuthTitle(Player player, UUID uuid) {
+        TitleSettings settings = titleSettings;
+        if (!settings.enabled()) return;
+        String title = translateOrNull("title-after-auth", player.getName());
+        if (title == null) title = localDefault("title-welcome");
+        String subtitleKey = switch (accountKind(uuid)) {
+            case ORIGINAL -> "account-original-subtitle";
+            case PIRATE -> "account-pirate-subtitle";
+            case BEDROCK -> "account-bedrock-subtitle";
+        };
+        String subtitle = translateOrNull(subtitleKey, player.getName());
+        if (subtitle == null) subtitle = localDefault(subtitleKey);
+        TitleTimings timings = settings.afterAuth();
+        player.sendTitle(title, subtitle, timings.fadeIn(), timings.stayTicks(loginTimeoutSeconds), timings.fadeOut());
+    }
+
+    /** Account family of the live session; falls back to the identity mode when it is unknown. */
+    private AccountKind accountKind(UUID uuid) {
+        AccountKind kind = accountKinds.get(uuid);
+        if (kind != null) return kind;
+        if (premiumSessions.containsKey(uuid)) return AccountKind.ORIGINAL;
+        return identityMode == VoidAuthIdentityMode.ONLINE ? AccountKind.ORIGINAL : AccountKind.PIRATE;
+    }
+
+    private static AccountKind accountKind(VoidAuthSessionStore.Identity identity) {
+        return switch (identity) {
+            case JAVA_PREMIUM -> AccountKind.ORIGINAL;
+            case JAVA_OFFLINE -> AccountKind.PIRATE;
+            case BEDROCK -> AccountKind.BEDROCK;
+        };
+    }
+
+    /** Returns the translated text of a key, or null while the language bundle does not define it. */
+    private String translateOrNull(String key, String playerName) {
+        VoidAuthMessages snapshot = messages;
+        if (snapshot == null) return null;
+        try {
+            return snapshot.get(key, playerName);
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /** Built-in fallback used until the new translation keys ship with the language bundles. */
+    private String localDefault(String key) {
+        boolean portuguese = portugueseLanguage();
+        String text = switch (key) {
+            case "title-welcome" -> portuguese ? "&6Bem-vindo ao %server_name%" : "&6Welcome to %server_name%";
+            case "account-original-subtitle" -> portuguese ? "&aConta original detectada" : "&aOriginal account detected";
+            case "account-pirate-subtitle" -> portuguese ? "&6Conta pirata autenticada" : "&6Pirate account authenticated";
+            case "account-bedrock-subtitle" -> portuguese ? "&bConta bedrock detectada" : "&bBedrock account detected";
+            case "subtitle-before-login" -> portuguese ? "&fUse /login <senha>" : "&fUse /login <password>";
+            case "subtitle-before-register" -> portuguese ? "&fUse /register <senha> <senha>"
+                    : "&fUse /register <password> <password>";
+            default -> "";
+        };
+        return ChatColor.translateAlternateColorCodes('&', text.replace("%server_name%", serverName));
+    }
+
+    private boolean portugueseLanguage() {
+        VoidAuthMessages snapshot = messages;
+        return snapshot != null && "pt-BR".equalsIgnoreCase(snapshot.language());
+    }
+
+    /** Loads the optional {@code titles} section of config.yml; missing values keep the defaults. */
+    private TitleSettings loadTitleSettings() {
+        TitleSettings defaults = TitleSettings.defaults();
+        YamlConfiguration yaml = loadYamlConfiguration();
+        if (yaml == null) return defaults;
+        boolean enabled = yaml.getBoolean("titles.enabled", defaults.enabled());
+        return new TitleSettings(enabled,
+                readTimings(yaml, "titles.before-auth", defaults.beforeAuth()),
+                readTimings(yaml, "titles.after-auth", defaults.afterAuth()));
+    }
+
+    private TitleTimings readTimings(YamlConfiguration yaml, String path, TitleTimings fallback) {
+        if (!yaml.isConfigurationSection(path)) return fallback;
+        int fadeIn = Math.max(0, yaml.getInt(path + ".fade-in", fallback.fadeIn()));
+        int stay = yaml.isSet(path + ".stay") ? yaml.getInt(path + ".stay", fallback.stay()) : fallback.stay();
+        int fadeOut = Math.max(0, yaml.getInt(path + ".fade-out", fallback.fadeOut()));
+        return new TitleTimings(fadeIn, stay, fadeOut);
+    }
+
+    /** Reads {@code server-name} so the built-in title fallbacks can resolve {@code %server_name%}. */
+    private String loadServerName() {
+        YamlConfiguration yaml = loadYamlConfiguration();
+        String configured = yaml == null ? null : yaml.getString("server-name", null);
+        return configured == null || configured.isBlank() ? "VoidAuth" : configured.trim();
+    }
+
+    private YamlConfiguration loadYamlConfiguration() {
+        Path config = getDataFolder().toPath().resolve("config.yml");
+        if (!Files.isRegularFile(config)) return null;
+        try {
+            return YamlConfiguration.loadConfiguration(config.toFile());
+        } catch (RuntimeException ex) {
+            getLogger().warning("Could not read config.yml for the title settings: " + ex.getMessage());
+            return null;
         }
     }
 
