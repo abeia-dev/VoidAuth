@@ -19,12 +19,15 @@ public final class VoidAuthI18n {
             "tr", "ar", "hi", "zh-CN", "zh-TW", "ja", "ko", "vi", "id", "th");
 
     private final String language;
+    private final String serverName;
     private final Properties defaults;
     private final Properties english;
     private final JsonNode overrides;
 
-    private VoidAuthI18n(String language, Properties defaults, Properties english, JsonNode overrides) {
+    private VoidAuthI18n(String language, String serverName, Properties defaults, Properties english,
+            JsonNode overrides) {
         this.language = language;
+        this.serverName = serverName;
         this.defaults = defaults;
         this.english = english;
         this.overrides = overrides;
@@ -42,22 +45,27 @@ public final class VoidAuthI18n {
         String configured = config == null ? "" : config.path("language").asText("");
         if (configured.isBlank()) configured = yaml == null ? "en" : yaml.path("language").asText("en");
         if (!LANGUAGES.contains(configured)) throw new IOException("Unsupported message language: " + configured);
+        String serverName = config == null ? "" : config.path("server-name").asText("");
+        if (serverName.isBlank()) serverName = "VoidAuth";
         Properties selected = properties("/i18n/" + configured + ".properties");
         Properties english = configured.equals("en") ? selected : properties("/i18n/en.properties");
-        return new VoidAuthI18n(configured, selected, english, yaml);
+        return new VoidAuthI18n(configured, serverName, selected, english, yaml);
     }
 
     public String language() { return language; }
 
+    /** Server display name configured in config.yml ({@code server-name}). */
+    public String serverName() { return serverName; }
+
     public String get(String key) {
         JsonNode translated = overrides == null ? null : overrides.at("/translations/" + language + "/" + key);
-        if (translated != null && translated.isTextual()) return translated.asText();
+        if (translated != null && translated.isTextual()) return translated.asText().replace("%server_name%", serverName);
         JsonNode legacy = overrides == null ? null : overrides.get(key);
-        if (legacy != null && legacy.isTextual()) return legacy.asText();
+        if (legacy != null && legacy.isTextual()) return legacy.asText().replace("%server_name%", serverName);
         String value = defaults.getProperty(key);
         if (value == null) value = english.getProperty(key);
         if (value == null) throw new IllegalArgumentException("Unknown message key: " + key);
-        return value;
+        return value.replace("%server_name%", serverName);
     }
 
     public String get(String key, String playerName) {

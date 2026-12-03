@@ -1,36 +1,113 @@
-# Language for login forms and authenticator messages. Reload on Paper or restart Fabric.
-# Supported: en, pt-BR, es, fr, de, it, nl, pl, ru, uk, tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+# ============================================================
+# VoidAuth - arquivo de configuração
+# ============================================================
+# Cada opção abaixo tem um comentário explicando o que ela faz.
+# No Paper, use /voidauth reload para aplicar as opções que não
+# pedem reinício. No Fabric, reinicie o servidor para aplicar
+# qualquer mudança. As opções marcadas com "Precisa reiniciar"
+# só passam a valer depois de fechar e abrir o servidor.
+# ============================================================
+
+# Idioma das telas de registro/login e das mensagens.
+# Exemplos: pt-BR (português do Brasil), en (inglês), es (espanhol).
+# Idiomas disponíveis: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
 language: pt-BR
-# VoidAuth storage settings. LOCAL stores accounts in this server's plugin data folder.
+
+# Nome do seu servidor nas mensagens e telas do plugin.
+# Em vez de "Entre no VoidAuth", o jogador verá
+# "Entre no <este nome>". Não muda os nomes dos comandos.
+# Exemplos: VoidCraft, MinhaSurvival.
+server-name: VoidAuth
+
 authentication:
-  # AUTO accepts verified original and password-protected offline accounts on one port.
-  # Set server.properties online-mode=false and restart. Velocity is optional.
+  # Como o VoidAuth identifica cada jogador.
+  # AUTO (recomendado): conta original entra já verificada; quem não
+  #   tem conta original registra uma senha. É o mesmo que MIXED.
+  # OFFLINE_ONLY: todos precisam registrar e digitar senha.
+  # ONLINE: aceita somente conta original. Use online-mode=true.
+  # PROXY: a verificação fica no proxy; o backend usa forwarding
+  #   moderno e online-mode=true.
+  # MIXED: igual a AUTO.
+  # Exemplo: identity-mode: OFFLINE_ONLY
+  # Precisa reiniciar. O valor precisa combinar com online-mode em
+  # server.properties, senão o servidor não inicia.
   identity-mode: AUTO
-  # Sound resource key; legacy Bukkit names are accepted. NONE disables. Requires restart.
+
+  # Som tocado quando o jogador entra com sucesso.
+  # Use o nome do som no formato minecraft:... ou um nome antigo
+  # aceito pelo Bukkit. NONE desliga o som.
+  # Exemplos: minecraft:entity.player.levelup
+  #           minecraft:block.note_block.pling
+  #           NONE
   success-sound: minecraft:entity.player.levelup
-  # Rate limit changes require restart. Cooldown increases after repeated failures.
+
+  # Limite de tentativas erradas de senha.
+  # O VoidAuth conta as falhas por nome de jogador e por IP.
+  # maximum-failures: quantas falhas dentro da janela ativam a espera.
+  # window-seconds: duração da janela de contagem, em segundos.
+  # cooldown-seconds: espera inicial depois de atingir o limite, em segundos.
+  # Cada falha extra dobra a espera, até 16 vezes o cooldown.
+  # Exemplo: com maximum-failures: 3, a terceira falha em 300 segundos
+  # (5 minutos) gera 1 segundo de espera.
+  # No Paper, /voidauth reload aplica; no Fabric, reinicie.
   rate-limit:
     maximum-failures: 1
     window-seconds: 300
     cooldown-seconds: 1
-  # Time allowed to register or log in after joining. Requires restart.
+
+  # Tempo máximo, em segundos, para o jogador registrar ou entrar
+  # depois de conectar. Aceita de 5 a 3600.
+  # Exemplo: 90 = um minuto e meio.
+  # No Paper, /voidauth reload aplica; no Fabric, reinicie.
   login-timeout-seconds: 45
+
 connections:
-  # Restart the server after changing this limit.
+  # Quantas conexões simultâneas o mesmo IP pode manter.
+  # Aceita de 1 a 1000.
+  # Exemplo: 2 = no máximo dois jogadores por IP.
+  # Precisa reiniciar.
   maximum-per-ip: 5
+
 passwords:
+  # Tamanho mínimo e máximo da senha, em caracteres.
+  # A senha também não pode conter espaços em branco.
+  # Exemplo: minimum-length: 8 e maximum-length: 128.
   minimum-length: 8
   maximum-length: 128
+  # Senhas proibidas. A comparação ignora maiúsculas e minúsculas.
+  # Exemplo: blocked: [senha123, 12345678]
   blocked: [password, '12345678', qwerty123]
+
 storage:
+  # Onde as contas são guardadas.
+  # LOCAL: arquivo SQLite na pasta de dados do plugin (recomendado).
+  # MYSQL: banco MySQL externo.
+  # Exemplo: mode: MYSQL
+  # Precisa reiniciar.
   mode: LOCAL
+
   local:
+    # Nome do arquivo usado no modo LOCAL. Ele fica na pasta de
+    # dados do VoidAuth e precisa terminar em .db.
+    # Exemplo: contas.db
     file: accounts.db
+
   mysql:
+    # Dados usados somente quando mode: MYSQL.
+    # Endereço do servidor do banco.
     host: localhost
+    # Porta do MySQL (o padrão é 3306).
     port: 3306
+    # Nome do banco que já deve existir.
     database: voidauth
+    # Usuário do banco com permissão para usar esse banco.
     username: voidauth
-    # Name of an environment variable containing the database password.
+    # Nome da variável de ambiente que guarda a senha do banco.
+    # Não escreva a senha neste arquivo.
+    # Exemplo: com password-env: MINHA_SENHA, defina a variável de
+    # ambiente MINHA_SENHA antes de iniciar o servidor.
     password-env: VOIDAUTH_DB_PASSWORD
+    # Quantas conexões o VoidAuth pode manter abertas no MySQL.
+    # Aceita de 1 a 32.
     pool-size: 5

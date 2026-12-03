@@ -37,6 +37,20 @@ final class VoidAuthI18nTest {
         assertThrows(Exception.class, () -> VoidAuthI18n.load(directory));
     }
 
+    @Test void serverNameReplacesPlaceholderInEveryMessage() throws Exception {
+        Files.writeString(directory.resolve("config.yml"), "language: en\nserver-name: VoidCraft\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(directory.resolve("messages.yml"),
+                "language: en\ntranslations:\n  en:\n    login-title: '&6Bem-vindo ao %server_name%'\n",
+                StandardCharsets.UTF_8);
+        var messages = VoidAuthI18n.load(directory);
+        assertEquals("VoidCraft", messages.serverName());
+        assertEquals("&6Bem-vindo ao VoidCraft", messages.get("login-title"));
+        Files.writeString(directory.resolve("config.yml"), "language: en\n", StandardCharsets.UTF_8);
+        Files.writeString(directory.resolve("messages.yml"), "language: en\n", StandardCharsets.UTF_8);
+        assertEquals("VoidAuth", VoidAuthI18n.load(directory).serverName());
+    }
+
     private static Properties resource(String language) throws Exception {
         Properties properties = new Properties();
         try (var input = VoidAuthI18n.class.getResourceAsStream("/i18n/" + language + ".properties")) {
