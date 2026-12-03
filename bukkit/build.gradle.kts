@@ -1,3 +1,9 @@
+/*
+ * VoidAuth — autenticação de jogadores Java offline e verificados
+ * Copyright (C) 2026 abeia-dev
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+
 plugins {
     `java-library`
     id("com.gradleup.shadow") version "9.6.1"
@@ -19,6 +25,9 @@ tasks.withType<JavaCompile>().configureEach { options.release = 25 }
 tasks.processResources { filesMatching("plugin.yml") { expand("version" to project.version) } }
 tasks.shadowJar {
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    filesMatching(listOf("META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/licenses/**")) {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
     filesMatching(listOf("plugin.yml", "paper-plugin.yml")) {
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     }

@@ -1,3 +1,9 @@
+/*
+ * VoidAuth — autenticação de jogadores Java offline e verificados
+ * Copyright (C) 2026 abeia-dev
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+
 plugins {
     id("net.fabricmc.fabric-loom") version "1.19.6"
 }

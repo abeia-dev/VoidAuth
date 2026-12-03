@@ -1,3 +1,10 @@
+/*
+ * VoidAuth — autenticação de jogadores Java offline e verificados
+ * Copyright (C) 2026 abeia-dev
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Porção derivada do OpeNLogin (MIT), veja licenses/openlogin-MIT.txt
+ */
+
 package dev.voidauth.bukkit;
 
 import dev.voidauth.core.VoidAuthSensitiveLogSanitizer;

@@ -1,3 +1,9 @@
+/*
+ * VoidAuth — autenticação de jogadores Java offline e verificados
+ * Copyright (C) 2026 abeia-dev
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+
 plugins {
     `java-library`
     id("com.gradleup.shadow") version "9.6.1"
@@ -16,6 +22,9 @@ dependencies {
 tasks.withType<JavaCompile>().configureEach { options.release = 25 }
 tasks.shadowJar {
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    filesMatching(listOf("META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/licenses/**")) {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
     archiveFileName = "VoidAuthVelocity-${project.version}.jar"
     mergeServiceFiles()
     exclude("META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA")
