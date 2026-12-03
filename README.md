@@ -1,83 +1,98 @@
 # VoidAuth
 
-Autentica├º├úo de senha para jogadores Java, offline e verificados, no mesmo servidor, em Paper, Fabric e Velocity.
+Autenticação por senha para jogadores Java, offline e verificados, no mesmo servidor, com suporte a Paper, Fabric e Velocity.
 
-O VoidAuth existe para resolver um problema espec├¡fico: servidores que aceitam conta original e conta pirata sem precisar de proxy, sem `online-mode=true` e sem montar dois servidores. Ele verifica a identidade Mojang no pr├│prio handshake de login, ent├úo quem tem conta original entra direto e quem n├úo tem registra uma senha.
+O VoidAuth existe para resolver um problema específico: servidores que aceitam contas originais e não originais sem precisar de proxy, sem `online-mode=true` e sem montar dois servidores. Ele verifica a identidade Mojang no próprio handshake de login, permitindo que quem tem uma conta original entre diretamente e que os demais jogadores registrem uma senha.
 
-> **Status:** projeto em desenvolvimento inicial. Ainda n├úo h├í release publicada. Use em servidor de testes antes de levar para produ├º├úo.
+> **Status:** projeto em desenvolvimento inicial. Ainda não há release publicada. Use em um servidor de testes antes de levar para produção.
 
-**Use vers├úo recente de tudo: plugin, servidor e cliente. Isso n├úo ├® prefer├¬ncia, ├® requisito de funcionamento e de seguran├ºa.**
+**Use versões recentes de tudo: plugin, servidor e cliente. Isso não é preferência, é requisito de funcionamento e segurança.**
 
-O fluxo principal de autentica├º├úo ├® um di├ílogo pr├®-join, que s├│ existe em clientes modernos. Cliente antigo sem suporte a di├ílogo cai no fluxo de chat, que funciona, mas ├® mais lento, mais feio e mais sujeito a erro de digita├º├úo. O plugin usa a API de Dialog e de conex├úo de configura├º├úo do Paper, e servidor desatualizado simplesmente n├úo tem esses m├®todos, ent├úo ele n├úo sobe. A verifica├º├úo premium depende de detalhes do protocolo de login, criptografia e `hasJoined`, pacotes que o Minecraft muda com frequ├¬ncia, e por isso o VoidAuth ├® compilado contra uma vers├úo espec├¡fica e precisa ser atualizado junto. Corre├º├Áes de seguran├ºa saem na vers├úo mais nova, e senha de jogador em plugin desatualizado ├® senha de jogador em risco. O plugin ├® compilado contra `paper-api 26.3`, com `api-version: 26.3`, e rodar em Paper mais antigo que isso n├úo ├® suportado. Se voc├¬ precisa atender cliente antigo, instale ViaVersion e ViaBackwards no proxy ou no servidor: o VoidAuth detecta a vers├úo do cliente e escolhe sozinho entre di├ílogo e chat, mas a experi├¬ncia continua sendo melhor no cliente atualizado.
+O fluxo principal de autenticação é um diálogo pré-join, disponível apenas em clientes modernos. Clientes antigos sem suporte a diálogos utilizam o fluxo de chat, que funciona, mas é mais lento, menos intuitivo e mais sujeito a erros de digitação.
+
+O plugin utiliza a API de Dialog e de conexão de configuração do Paper. Servidores desatualizados que não possuem esses métodos não são compatíveis. A verificação premium depende de detalhes do protocolo de login, criptografia e `hasJoined`, que podem mudar entre versões do Minecraft. Por isso, o VoidAuth é compilado contra uma versão específica e precisa ser atualizado junto com o servidor.
+
+Correções de segurança são disponibilizadas nas versões mais recentes, e utilizar um plugin de autenticação desatualizado pode colocar as senhas dos jogadores em risco.
+
+O plugin é compilado contra `paper-api 26.3`, com `api-version: 26.3`. Executá-lo em versões anteriores do Paper não é suportado. Se você precisa atender clientes antigos, instale ViaVersion e ViaBackwards no proxy ou no servidor. O VoidAuth detecta a versão do cliente e escolhe automaticamente entre diálogo e chat, mas a experiência continua sendo melhor em clientes atualizados.
 
 ## Recursos
 
-- `/register`, `/login`, `/logout`, `/changepassword` e `/unregister` com aliases em portugu├¬s (`registrar`, `entrar`, `sair`, `mudarsenha`)
-- Di├ílogo pr├®-join com bot├Áes de entrar, registrar, recuperar e usar chat
-- Verifica├º├úo de identidade Mojang no handshake com `online-mode=false`
-- `/premium` para vincular a conta original e auto-login premium por conta
-- 2FA TOTP via `/2fa` com c├│digos de recupera├º├úo cifrados em AES-GCM
-- Hash de senha em Argon2id com pol├¡tica de senha configur├ível e lista de senhas bloqueadas
-- T├¡tulos de tela configur├íveis ao logar e ao registrar
-- Rate limit com cooldown progressivo, limite de conex├Áes por IP e checagem de IP duplicado
-- Sess├úo persistente com auto-login e pol├¡tica de v├¡nculo por IP
-- QR code em mapa para login
-- SQLite local, H2 ou MySQL com HikariCP
-- Export/import de contas em JSON e importadores de outros plugins
-- 20 idiomas, incluindo pt-BR
-- Filtro de log para n├úo vazar senha no console
+- `/register`, `/login`, `/logout`, `/changepassword` e `/unregister`, com aliases em português (`registrar`, `entrar`, `sair`, `mudarsenha`).
+- Diálogo pré-join com botões para entrar, registrar, recuperar e usar o chat.
+- Verificação de identidade Mojang no handshake com `online-mode=false`.
+- `/premium` para vincular a conta original e habilitar o auto-login premium por conta.
+- Autenticação de dois fatores (2FA) via TOTP com `/2fa` e códigos de recuperação cifrados em AES-GCM.
+- Hash de senha em Argon2id, com política de senha configurável e lista de senhas bloqueadas.
+- Títulos de tela configuráveis ao entrar e ao registrar.
+- Rate limit com cooldown progressivo, limite de conexões por IP e checagem de IP duplicado.
+- Sessão persistente com auto-login e política de vínculo por IP.
+- QR code em mapa para login.
+- SQLite local, H2 ou MySQL com HikariCP.
+- Exportação e importação de contas em JSON, além de importadores de outros plugins.
+- Suporte a 20 idiomas, incluindo `pt-BR`.
+- Filtro de log para evitar o vazamento de senhas no console.
 
 ## Requisitos
 
-- Java 21 ou superior em runtime
-- Java 25 para compilar (o m├│dulo `bukkit` usa `options.release = 25`, e JDK mais antigo quebra o build)
-- Paper correspondente a `api-version 26.3`
-- Gradle pelo wrapper do reposit├│rio
+- Java 21 ou superior em runtime.
+- Java 25 para compilar (o módulo `bukkit` usa `options.release = 25`, e um JDK mais antigo não é compatível com o build).
+- Paper correspondente a `api-version: 26.3`.
+- Gradle pelo wrapper do repositório.
 
-O PacketEvents j├í vem embutido no jar, n├úo instale separado.
+O PacketEvents já vem embutido no JAR. Não é necessário instalá-lo separadamente.
 
-## Clonando e compilando
+## Compilando
+
+Com o repositório já clonado, abra a pasta do projeto e execute:
 
 ```bash
-git clone https://github.com/abeia-dev/VoidAuth.git
 cd VoidAuth
 ./gradlew build
 ```
 
-Os jars ficam em `bukkit/build/libs/VoidAuth-<vers├úo>.jar`, `velocity/build/libs/` e `fabric/build/libs/`.
+Os arquivos JAR ficam em:
 
-Para gerar s├│ o jar do Paper, com as libs embutidas e relocadas, rode `./gradlew :bukkit:shadowJar`.
+- `bukkit/build/libs/VoidAuth-<versão>.jar`
+- `velocity/build/libs/`
+- `fabric/build/libs/`
+
+Para gerar somente o JAR do Paper, com as bibliotecas embutidas e relocadas, execute:
+
+```bash
+./gradlew :bukkit:shadowJar
+```
 
 ## Paper
 
 1. Pare o servidor.
 2. Defina `online-mode=false` no `server.properties`.
-3. Coloque o jar em `plugins/`.
-4. Suba o servidor e pare de novo para gerar o `plugins/VoidAuth/config.yml`.
+3. Coloque o JAR em `plugins/`.
+4. Inicie o servidor e pare-o novamente para gerar o arquivo `plugins/VoidAuth/config.yml`.
 5. Ajuste `authentication.identity-mode` conforme a tabela de modos abaixo.
-6. Suba o servidor.
+6. Inicie o servidor.
 
-Com `identity-mode: AUTO` o plugin verifica cada conex├úo na Mojang: conta original entra verificada e conta sem original recebe o formul├írio de registro.
+Com `identity-mode: AUTO`, o plugin verifica cada conexão na Mojang: uma conta original entra verificada, enquanto uma conta não original recebe o formulário de registro.
 
-N├úo ligue `online-mode=true` junto com o modo `AUTO`, porque a├¡ todo jogador chega autenticado e o plugin vira s├│ um gerenciador de 2FA.
+Não utilize `online-mode=true` junto com o modo `AUTO`, pois, nesse caso, todos os jogadores chegam autenticados e o plugin atua apenas como gerenciador de 2FA.
 
 ## Velocity
 
-O modo `PROXY` serve para topologia com proxy: o proxy valida o forwarding moderno e o backend roda em `online-mode=true`.
+O modo `PROXY` serve para topologias com proxy: o proxy valida o forwarding moderno e o backend roda em `online-mode=true`.
 
 1. Configure `player-info-forwarding-mode: modern` e um `forwarding-secret` no `velocity.toml`.
-2. Coloque o jar do m├│dulo `velocity` no proxy e o do `bukkit` nos backends.
-3. No backend, use `authentication.identity-mode: PROXY`.
+2. Coloque o JAR do módulo `velocity` no proxy e o do módulo `bukkit` nos backends.
+3. No backend, utilize `authentication.identity-mode: PROXY`.
 
-O plugin confere o forwarding via reflex├úo no `GlobalConfiguration` do Paper e se recusa a subir se estiver desligado.
+O plugin confere o forwarding via reflexão no `GlobalConfiguration` do Paper e se recusa a iniciar se ele estiver desativado.
 
 ## Fabric
 
-O m├│dulo `fabric` ├® um mod de servidor e tamb├®m de cliente, para o estado de login misto. Coloque o jar em `mods/` junto do Fabric API. O di├ílogo e o guard de movimento usam mixins, ent├úo n├úo combine com outro plugin de auth no mesmo servidor.
+O módulo `fabric` é um mod de servidor e também de cliente, para o estado de login misto. Coloque o JAR em `mods/` junto com o Fabric API. O diálogo e a proteção de movimento utilizam mixins, portanto não combine com outro plugin de autenticação no mesmo servidor.
 
-## Configura├º├úo
+## Configuração
 
-O arquivo ├® `plugins/VoidAuth/config.yml` e vem comentado chave por chave. Recarregue com `/voidauth reload` quando a chave permitir; as marcadas como *restart* exigem rein├¡cio.
+O arquivo `plugins/VoidAuth/config.yml` contém comentários para cada chave. Recarregue com `/voidauth reload` quando a chave permitir; as marcadas como *restart* exigem reinício.
 
 ```yaml
 language: pt-BR
@@ -95,17 +110,17 @@ passwords:
 ```
 
 | Modo | Comportamento |
-|---|---|
-| `ONLINE` | S├│ conta original, `online-mode=true` |
-| `OFFLINE_ONLY` | Exige senha de todos, passando por registro e login |
-| `MIXED` / `AUTO` | Conta original entra verificada; os demais registram senha |
-| `PROXY` | Auth no proxy, backend com forwarding moderno |
+| --- | --- |
+| `ONLINE` | Somente contas originais, com `online-mode=true`. |
+| `OFFLINE_ONLY` | Exige senha de todos os jogadores, passando pelo registro e login. |
+| `MIXED` / `AUTO` | Contas originais entram verificadas; as demais registram uma senha. |
+| `PROXY` | Autenticação no proxy, com forwarding moderno no backend. |
 
-Outras se├º├Áes relevantes s├úo `prejoin.dialogs` (`auto`, `always` ou `never`), `prejoin.chat-fallback`, `titles.*`, `sessions.ip-binding` e `bedrock.mode`.
+Outras seções relevantes são `prejoin.dialogs` (`auto`, `always` ou `never`), `prejoin.chat-fallback`, `titles.*`, `sessions.ip-binding` e `bedrock.mode`.
 
 ## Banco de dados
 
-Por padr├úo o VoidAuth usa SQLite em `plugins/VoidAuth/accounts.db`. Para MySQL, use:
+Por padrão, o VoidAuth utiliza SQLite em `plugins/VoidAuth/accounts.db`. Para utilizar MySQL, configure:
 
 ```yaml
 storage:
@@ -116,79 +131,96 @@ storage:
     database: voidauth
     username: voidauth
     password-env: VOIDAUTH_DB_PASSWORD
-    password: ""            # alternativa sem vari├ível de ambiente
+    password: ""            # Alternativa sem variável de ambiente
     pool-size: 5
 ```
 
-A preced├¬ncia ├® `password-env`, se definida e resolvida, depois `password`, e erro no startup se nenhuma existir. O recomendado ├® vari├ível de ambiente; se preferir a senha no `config.yml`, o plugin a resolve em mem├│ria e n├úo grava nada em disco, mas n├úo versione esse arquivo com a senha dentro.
+A ordem de precedência é `password-env`, se definida e resolvida, seguida de `password`. Se nenhuma delas estiver disponível, ocorre um erro na inicialização.
 
-Crie o banco e o usu├írio antes de subir: o VoidAuth cria as tabelas sozinho, mas n├úo cria o schema do MySQL.
+Recomenda-se utilizar uma variável de ambiente. Caso prefira informar a senha no `config.yml`, o plugin a resolve em memória e não grava informações adicionais em disco. Não versione esse arquivo com a senha dentro.
+
+Crie o banco e o usuário antes de iniciar o servidor: o VoidAuth cria as tabelas automaticamente, mas não cria o schema do MySQL.
 
 ## Comandos
 
-| Comando | Aliases | Permiss├úo |
-|---|---|---|
-| `/register <senha> <senha>` | `reg`, `registrar` | ÔÇö |
-| `/login <senha>` | `log`, `entrar` | ÔÇö |
-| `/logout` | `sair` | ÔÇö |
-| `/changepassword <atual> <nova> <nova>` | `changepass`, `mudarsenha` | ÔÇö |
-| `/unregister <senha> <senha>` | ÔÇö | `voidauth.command.unregister` |
-| `/2fa <setup\|confirm\|recover>` | `recovery` | ÔÇö |
-| `/premium` | ÔÇö | ÔÇö |
-| `/forcelogin <nick>` | ÔÇö | `voidauth.impersonate` |
-| `/voidauth <status\|reload\|debug\|admin\|verify\|delete\|dupeip\|export\|import>` | ÔÇö | `voidauth.admin` |
+| Comando | Aliases | Permissão |
+| --- | --- | --- |
+| `/register <senha> <senha>` | `reg`, `registrar` | — |
+| `/login <senha>` | `log`, `entrar` | — |
+| `/logout` | `sair` | — |
+| `/changepassword <atual> <nova> <nova>` | `changepass`, `mudarsenha` | — |
+| `/unregister <senha> <senha>` | — | `voidauth.command.unregister` |
+| `/2fa <setup\|confirm\|recover>` | `recovery` | — |
+| `/premium` | — | — |
+| `/forcelogin <nick>` | — | `voidauth.impersonate` |
+| `/voidauth <status\|reload\|debug\|admin\|verify\|delete\|dupeip\|export\|import>` | — | `voidauth.admin` |
 
-## Permiss├Áes
+## Permissões
 
-Todas t├¬m default `op`: `voidauth.admin`, `voidauth.impersonate`, `voidauth.forcelogin`, `voidauth.command.delete`, `voidauth.command.unregister`, `voidauth.command.dupeip`, `voidauth.command.register`, `voidauth.command.changepass`, `voidauth.command.export` e `voidauth.command.import`. O n├│ `voidauth.*` agrupa todos.
+Todas as permissões abaixo possuem `default: op`:
 
-## Migra├º├úo de contas
+- `voidauth.admin`
+- `voidauth.impersonate`
+- `voidauth.forcelogin`
+- `voidauth.command.delete`
+- `voidauth.command.unregister`
+- `voidauth.command.dupeip`
+- `voidauth.command.register`
+- `voidauth.command.changepass`
+- `voidauth.command.export`
+- `voidauth.command.import`
 
-```bash
-# snapshot do pr├│prio VoidAuth
+O nó `voidauth.*` agrupa todas as permissões.
+
+## Migração de contas
+
+```text
+# Snapshot do próprio VoidAuth
 /voidauth export contas.json
-/voidauth import contas.json          # dry-run
+/voidauth import contas.json          # Dry-run
 /voidauth import contas.json --apply
 
-# de outros plugins
+# Importação de outros plugins
 /voidauth import authme /caminho/authme.db
 /voidauth import nlogin /caminho/users.yml
 ```
 
-O import nunca sobrescreve conta existente: conflitos de UUID, nome ou identidade s├úo detectados antes da primeira escrita, e uma falha no meio desfaz o que foi criado. Hashes legados como bcrypt, SHA-256 e SHA-512 continuam v├ílidos e s├úo promovidos para Argon2id no primeiro login.
+A importação nunca sobrescreve contas existentes: conflitos de UUID, nome ou identidade são detectados antes da primeira escrita, e uma falha durante o processo desfaz o que foi criado. Hashes legados, como bcrypt, SHA-256 e SHA-512, continuam válidos e são promovidos para Argon2id no primeiro login.
 
-Proteja o arquivo de export como protegeria o banco, porque ele carrega hash de senha e ciphertext de recupera├º├úo.
+Proteja o arquivo de exportação da mesma forma que protegeria o banco de dados, pois ele contém hashes de senhas e ciphertext de recuperação.
 
 ## Floodgate e Bedrock
 
 | Modo | Comportamento |
-|---|---|
-| `disabled` | Floodgate detectado, jogadores Bedrock passam pelo login normal |
-| `allow-unauthenticated` | Jogador Bedrock entra sem senha |
-| `link-required` | Jogador Bedrock precisa de `/login` |
+| --- | --- |
+| `disabled` | Floodgate detectado; jogadores Bedrock passam pelo login normal. |
+| `allow-unauthenticated` | Jogadores Bedrock entram sem senha. |
+| `link-required` | Jogadores Bedrock precisam utilizar `/login`. |
 
-## Solu├º├úo de problemas
+## Solução de problemas
 
-**Servidor n├úo sobe e o plugin derruba tudo:** vers├úo de Paper abaixo do `api-version` suportado ou Floodgate em build antigo. Atualize o servidor.
+**O servidor não inicia:** a versão do Paper pode estar abaixo da `api-version` suportada, ou o Floodgate pode estar em um build antigo. Atualize o servidor.
 
-**Cliente antigo n├úo v├¬ o formul├írio:** comportamento esperado, o plugin cai no chat. Instale ViaVersion e ViaBackwards e prefira clientes atualizados.
+**Cliente antigo não exibe o formulário:** comportamento esperado; o plugin utiliza o chat. Instale ViaVersion e ViaBackwards e prefira clientes atualizados.
 
-**Todo jogador j├í entra autenticado:** voc├¬ deixou `online-mode=true` com `identity-mode: AUTO`. Volte para `false`.
+**Todos os jogadores já entram autenticados:** verifique se `online-mode=true` está combinado com `identity-mode: AUTO`. Nesse modo, altere `online-mode` para `false`.
 
-**Premium n├úo verifica:** cliente pirata n├úo passa pela Mojang, e conta original com nome trocado recentemente pode falhar no `hasJoined`. Pe├ºa `/premium` ou login por senha.
+**Conta premium não é verificada:** clientes não originais não passam pela verificação da Mojang, e uma conta original com nome alterado recentemente pode falhar no `hasJoined`. Solicite o uso de `/premium` ou o login por senha.
 
-**Senha apareceu no console:** atualize o plugin. O filtro cobre `/login` e `/register`, mas plugins de terceiros que imprimem o chat podem furar.
+**Senha apareceu no console:** atualize o plugin. O filtro cobre `/login` e `/register`, mas plugins de terceiros que registram o chat podem contorná-lo.
 
-**Perdi a chave de recupera├º├úo:** os c├│digos s├úo cifrados com a chave do servidor, e sem backup dela n├úo h├í como decifrar.
+**Perdi a chave de recuperação:** os códigos são cifrados com a chave do servidor. Sem um backup dessa chave, não é possível decifrá-los.
 
-## Licen├ºa
+## Licença
 
-GPL-3.0-only. Veja [LICENSE](LICENSE).
+GPL-3.0-only. Veja `LICENSE`.
 
-O projeto embute o [PacketEvents](https://github.com/retrooper/packetevents), licenciado sob GPL-3.0-only, e por isso a obra combinada ├® GPL. Por├º├Áes derivadas do [OpeNLogin](https://github.com/nickuc-com/OpeNLogin), sob MIT, mant├¬m seus avisos originais em [licenses/openlogin-MIT.txt](licenses/openlogin-MIT.txt).
+O projeto embute o PacketEvents, licenciado sob GPL-3.0-only, e, por isso, a obra combinada é GPL. Porções derivadas do OpeNLogin, sob MIT, mantêm seus avisos originais em `licenses/openlogin-MIT.txt`.
 
 ## Terceiros
 
-A lista completa de depend├¬ncias, licen├ºas e links de fonte est├í em [THIRD_PARTY.md](THIRD_PARTY.md).
+A lista completa de dependências, licenças e links para os códigos-fonte está em `THIRD_PARTY.md`.
 
-## Comunidade da VoidBukkit: https://discord.gg/j82sapVvDf 
+## Comunidade da VoidBukkit
+
+Entre no [Discord oficial da comunidade VoidBukkit](https://discord.gg/j82sapVvDf).
