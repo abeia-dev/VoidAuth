@@ -153,6 +153,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private static final String QR_MAP_PROTECTED =
             "VoidAuth: the authenticator QR map cannot be dropped.";
     private VoidAuthImpersonationTicket impersonationTickets;
+    /** Background GitHub update checker; never part of the login flow. Null when it failed to start. */
+    private VoidAuthBukkitUpdater updater;
     private record ImpersonationAdmission(UUID playerUuid, UUID accountUuid, String name, String address,
             boolean original, String issuerName, long expiresAt) {
         boolean matches(UUID uuid, String actualName, String actualAddress, long now) {
@@ -247,6 +249,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             titleSettings = loadTitleSettings();
             serverName = loadServerName();
             limiter = runtime.newRateLimiter(Clock.systemUTC());
+            startUpdateChecker();
             PacketEvents.getAPI().init();
             Bukkit.getPluginManager().registerEvents(new VoidAuthPendingGuardListener(this::pending), this);
             Bukkit.getPluginManager().registerEvents(this, this);
@@ -270,8 +273,37 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
     }
 
+    /**
+     * Starts the GitHub update checker in the background. Any failure is logged and swallowed:
+     * updates must never prevent the plugin (and therefore authentication) from starting.
+     */
+    private void startUpdateChecker() {
+        try {
+            Path dataFolder = getDataFolder().toPath();
+            Path pluginsFolder = dataFolder.getParent();
+            updater = new VoidAuthBukkitUpdater(this, dataFolder, pluginsFolder, currentJarFile(),
+                    getDescription().getVersion());
+            updater.start();
+        } catch (Throwable t) {
+            updater = null;
+            getLogger().warning("VoidAuth update checker could not start (updates disabled, "
+                    + "authentication unaffected): " + t);
+        }
+    }
+
+    /** Best-effort path of the jar this plugin was loaded from; null when it cannot be determined. */
+    private Path currentJarFile() {
+        try {
+            return Path.of(VoidAuthBukkitPlugin.class.getProtectionDomain().getCodeSource()
+                    .getLocation().toURI());
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
     @Override public void onDisable() {
         VoidAuthLog4jFilter.uninstall();
+        if (updater != null) updater.shutdown();
         premiumLogin.stop();
         proxyVerifier = null;
         if (premiumWorkers != null) premiumWorkers.shutdownNow();
@@ -306,7 +338,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             return java.util.List.of();
         java.util.List<String> options = args.length == 1 ? java.util.List.of("status", "reload", "debug", "admin",
                         "verify", "forcelogin", "delete", "unregister", "dupeip", "register", "changepass",
-                        "export", "import")
+                        "export", "import", "update")
                 : args.length == 2 && args[0].equalsIgnoreCase("admin") ? java.util.List.of("info", "list")
                 : java.util.List.of();
         String prefix = args.length == 0 ? "" : args[args.length - 1].toLowerCase(Locale.ROOT);
@@ -489,6 +521,18 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             sender.sendMessage("VoidAuth: permission denied.");
             return true;
         }
+        if (args.length >= 1 && args[0].equalsIgnoreCase("update")) {
+            if (!sender.hasPermission("voidauth.command.update")) {
+                sender.sendMessage("VoidAuth: permission denied.");
+                return true;
+            }
+            if (updater == null) {
+                sender.sendMessage("VoidAuth: update checker is unavailable.");
+                return true;
+            }
+            updater.handleCommand(sender, args);
+            return true;
+        }
         if ((args.length == 2 || args.length == 3) && args[0].equalsIgnoreCase("admin")
                 && args[1].equalsIgnoreCase("list")) {
             int page;
@@ -568,6 +612,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 limiter = runtime.newRateLimiter(Clock.systemUTC());
                 titleSettings = loadTitleSettings();
                 serverName = loadServerName();
+                if (updater != null) updater.reload();
                 sender.sendMessage("VoidAuth: runtime, password policy, messages and titles reloaded. Storage and connection limits require a restart.");
             } catch (Exception ex) {
                 sender.sendMessage("VoidAuth: invalid configuration; previous password policy retained.");
@@ -581,7 +626,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             return true;
         }
         if (args.length != 1 || !args[0].equalsIgnoreCase("status")) {
-            sender.sendMessage("Usage: /voidauth <status|reload|debug> | admin info <uuid> | admin list [page]");
+            sender.sendMessage("Usage: /voidauth <status|reload|debug|update [download|authorize|revoke|apply]>"
+                    + " | admin info <uuid> | admin list [page]");
             return true;
         }
         long authenticated = Bukkit.getOnlinePlayers().stream()

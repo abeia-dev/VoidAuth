@@ -1,0 +1,176 @@
+package dev.voidauth.bukkit;
+
+import dev.voidauth.core.VoidAuthUpdateChecker;
+import dev.voidauth.core.VoidAuthUpdateConfig;
+import dev.voidauth.core.VoidAuthUpdateManager;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import org.bukkit.Bukkit;
+import org.bukkit.command.CommandSender;
+import org.bukkit.plugin.java.JavaPlugin;
+
+/**
+ * Background GitHub update checks for the Paper plugin plus the {@code /voidauth update} command.
+ *
+ * <p>The first check runs a few seconds after startup (never on the main thread) and then every
+ * {@code atualizacao.intervalo-minutos}. A console notice is logged on every start when a newer
+ * release exists, regardless of the mode. With {@code modo: BAIXAR} the new jar is downloaded
+ * (SHA-256 verified) and staged into {@code plugins/update/} only while the owner authorization
+ * ({@code update-authorized.txt}) exists; the jar in use is never touched and a restart is always
+ * required. Every failure is logged and swallowed: updates never interfere with authentication or
+ * the login flow, and no message is ever sent to pending/authenticating players.</p>
+ */
+public final class VoidAuthBukkitUpdater {
+
+    private static final long INITIAL_DELAY_SECONDS = 10;
+    private static final long RELOAD_DELAY_SECONDS = 2;
+
+    private final JavaPlugin plugin;
+    private final VoidAuthUpdateManager manager;
+    private final VoidAuthUpdateConfig.Holder updateConfig;
+    private final ScheduledExecutorService executor;
+    private ScheduledFuture<?> task;
+
+    public VoidAuthBukkitUpdater(JavaPlugin plugin, Path dataFolder, Path pluginsFolder, Path currentJar,
+            String currentVersion) {
+        this.plugin = plugin;
+        this.updateConfig = new VoidAuthUpdateConfig.Holder();
+        updateConfig.reload(dataFolder.resolve("config.yml"));
+        Path targetFolder = pluginsFolder != null ? pluginsFolder : dataFolder;
+        this.manager = new VoidAuthUpdateManager(
+                new VoidAuthUpdateChecker(VoidAuthUpdateChecker.DEFAULT_API_URL,
+                        VoidAuthUpdateChecker.DEFAULT_CONNECT_TIMEOUT,
+                        VoidAuthUpdateChecker.DEFAULT_REQUEST_TIMEOUT,
+                        VoidAuthUpdateChecker.DEFAULT_CACHE_TTL, pluginLogger(plugin),
+                        Clock.systemUTC(), VoidAuthUpdateChecker::isAllowedUrl),
+                updateConfig, dataFolder, targetFolder, currentJar,
+                VoidAuthUpdateChecker.Module.BUKKIT, currentVersion, pluginLogger(plugin),
+                Clock.systemUTC());
+        this.executor = Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "voidauth-update");
+            thread.setDaemon(true);
+            return thread;
+        });
+    }
+
+    /** Starts the periodic checks; a no-op when {@code atualizacao.habilitado=false}. */
+    public synchronized void start() {
+        VoidAuthUpdateConfig config = updateConfig.current();
+        if (!config.enabled()) {
+            plugin.getLogger().info("VoidAuth update checks are disabled (atualizacao.habilitado=false).");
+            return;
+        }
+        task = executor.scheduleWithFixedDelay(this::safePeriodicCheck, INITIAL_DELAY_SECONDS,
+                config.interval().toSeconds(), TimeUnit.SECONDS);
+    }
+
+    /** Re-reads the {@code atualizacao} section (called by {@code /voidauth reload}) and re-checks now. */
+    public synchronized void reload() {
+        Path configFile = plugin.getDataFolder().toPath().resolve("config.yml");
+        try {
+            updateConfig.reload(configFile);
+        } catch (RuntimeException ex) {
+            plugin.getLogger().warning("Could not re-read the update settings: " + ex.getMessage());
+        }
+        if (task != null) task.cancel(false);
+        VoidAuthUpdateConfig config = updateConfig.current();
+        if (!config.enabled()) {
+            plugin.getLogger().info("VoidAuth update checks are disabled after reload.");
+            return;
+        }
+        task = executor.scheduleWithFixedDelay(this::safePeriodicCheck, RELOAD_DELAY_SECONDS,
+                config.interval().toSeconds(), TimeUnit.SECONDS);
+    }
+
+    /** Stops the background checks. */
+    public synchronized void shutdown() {
+        if (task != null) task.cancel(false);
+        executor.shutdownNow();
+    }
+
+    private void safePeriodicCheck() {
+        try {
+            manager.runPeriodicCheck();
+        } catch (Throwable t) {
+            plugin.getLogger().warning("VoidAuth update check failed (ignored, auth unaffected): " + t);
+        }
+    }
+
+    /**
+     * Handles {@code /voidauth update [download|authorize|revoke|apply]} asynchronously and
+     * answers the sender on the main thread. Permission {@code voidauth.command.update} is
+     * checked by the caller.
+     */
+    public void handleCommand(CommandSender sender, String[] args) {
+        String sub = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "";
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            VoidAuthUpdateManager.CommandResult result;
+            try {
+                result = switch (sub) {
+                    case "download" -> manager.download();
+                    case "authorize" -> manager.authorize();
+                    case "revoke" -> manager.revoke();
+                    case "apply" -> manager.apply();
+                    default -> manager.status();
+                };
+            } catch (Throwable t) {
+                result = new VoidAuthUpdateManager.CommandResult(false,
+                        List.of("update command failed: " + t));
+            }
+            VoidAuthUpdateManager.CommandResult outcome = result;
+            if (plugin.isEnabled()) {
+                Bukkit.getScheduler().runTask(plugin, () -> outcome.lines()
+                        .forEach(line -> sender.sendMessage("VoidAuth: " + line)));
+            }
+        });
+    }
+
+    /** Adapts the plugin's java.util.logging.Logger to {@link System.Logger} for the core. */
+    private static System.Logger pluginLogger(JavaPlugin plugin) {
+        java.util.logging.Logger jul = plugin.getLogger();
+        return new System.Logger() {
+            @Override public String getName() {
+                return "VoidAuth";
+            }
+
+            @Override public boolean isLoggable(Level level) {
+                return true;
+            }
+
+            @Override public void log(Level level, java.util.ResourceBundle bundle, String msg,
+                    Throwable thrown) {
+                jul.log(toJul(level), msg, thrown);
+            }
+
+            @Override public void log(Level level, java.util.ResourceBundle bundle, String format,
+                    Object... params) {
+                jul.log(toJul(level), formatParams(format, params));
+            }
+
+            private java.util.logging.Level toJul(Level level) {
+                return switch (level) {
+                    case ERROR -> java.util.logging.Level.SEVERE;
+                    case WARNING -> java.util.logging.Level.WARNING;
+                    case INFO -> java.util.logging.Level.INFO;
+                    default -> java.util.logging.Level.FINE;
+                };
+            }
+
+            private String formatParams(String format, Object... params) {
+                if (params == null || params.length == 0) return format;
+                String result = format;
+                for (Object param : params) {
+                    result = result.replaceFirst("\\{\\}", java.util.regex.Matcher.quoteReplacement(
+                            String.valueOf(param)));
+                }
+                return result;
+            }
+        };
+    }
+}
