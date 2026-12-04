@@ -252,3 +252,5 @@ A lista completa de dependências, licenças e links para os códigos-fonte est�
 ## Comunidade da VoidBukkit
 
 Entre no [Discord oficial da comunidade VoidBukkit](https://discord.gg/j82sapVvDf).
+
+### Readme feito por IA.
