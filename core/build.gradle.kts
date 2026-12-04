@@ -1,3 +1,9 @@
+/*
+ * VoidAuth — autenticação de jogadores Java offline e verificados
+ * Copyright (C) 2026 abeia-dev
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+
 plugins { `java-library` }
 
 tasks.withType<JavaCompile>().configureEach { options.release = 17 }

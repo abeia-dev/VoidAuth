@@ -1,0 +1,5 @@
+Código-fonte correspondente deste artefato:
+https://github.com/abeia-dev/VoidAuth
+Commit: 784ac31a5273cc7cfb2772bbccacb95703d43323
+
+VoidAuth é licenciado sob GPL-3.0-only. Veja META-INF/LICENSE e META-INF/NOTICE.

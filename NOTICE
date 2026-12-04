@@ -1,0 +1,15 @@
+VoidAuth — autenticação de jogadores Java offline e verificados para Paper, Fabric e Velocity
+
+Copyright (C) 2026 abeia-dev
+
+SPDX-License-Identifier: GPL-3.0-only
+
+Este programa é software livre: você pode redistribuí-lo e/ou modificá-lo sob os
+termos da GNU General Public License, versão 3, conforme publicada pela Free
+Software Foundation. Não há qualquer garantia, nem mesmo a garantia implícita de
+comercialização ou adequação a um propósito específico.
+
+O texto completo da licença está em LICENSE. O código-fonte correspondente está
+em https://github.com/abeia-dev/VoidAuth
+
+Este produto embute componentes de terceiros; consulte THIRD_PARTY.md e licenses/.

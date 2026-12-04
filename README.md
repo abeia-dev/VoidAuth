@@ -1,10 +1,12 @@
 # VoidAuth
 
+Copyright (C) 2026 abeia-dev — GPL-3.0-only. Veja LICENSE e NOTICE.
+
 Autenticação por senha para jogadores Java, offline e verificados, no mesmo servidor, com suporte a Paper, Fabric e Velocity.
 
 O VoidAuth existe para resolver um problema específico: servidores que aceitam contas originais e não originais sem precisar de proxy, sem `online-mode=true` e sem montar dois servidores. Ele verifica a identidade Mojang no próprio handshake de login, permitindo que quem tem uma conta original entre diretamente e que os demais jogadores registrem uma senha.
 
-> **Status:** projeto em desenvolvimento inicial. Ainda não há release publicada. Use em um servidor de testes antes de levar para produção.
+> **Status:** projeto em desenvolvimento inicial. A release [v0.1.0](https://github.com/abeia-dev/VoidAuth/releases/tag/v0.1.0) já está publicada, com `VoidAuth-0.1.0.jar` e `VoidAuthFabric-0.1.0.jar`. Use em um servidor de testes antes de levar para produção.
 
 **Use versões recentes de tudo: plugin, servidor e cliente. Isso não é preferência, é requisito de funcionamento e segurança.**
 

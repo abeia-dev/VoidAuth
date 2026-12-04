@@ -1,3 +1,9 @@
+/*
+ * VoidAuth — autenticação de jogadores Java offline e verificados
+ * Copyright (C) 2026 abeia-dev
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+
 package dev.voidauth.core;
 
 import java.sql.SQLException;

@@ -6,6 +6,3 @@ build/
 **/build/
 *.log
 *.class
-*.md
-!README.md
-!THIRD_PARTY.md
