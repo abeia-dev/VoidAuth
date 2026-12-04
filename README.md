@@ -118,6 +118,32 @@ passwords:
 
 Outras seções relevantes são `prejoin.dialogs` (`auto`, `always` ou `never`), `prejoin.chat-fallback`, `titles.*`, `sessions.ip-binding` e `bedrock.mode`.
 
+## Atualização automática
+
+O plugin checa a release mais recente no GitHub a cada inicialização e, se houver novidade, avisa no console:
+
+`	ext
+[VoidAuth] Update available: 0.1.2 - https://github.com/abeia-dev/VoidAuth/releases/tag/v0.1.2
+`
+
+Só é baixado automaticamente depois que o dono autoriza:
+
+`	ext
+/voidauth update              # status + checagem imediata
+/voidauth update download     # baixa e valida o SHA-256 do arquivo publicado
+/voidauth update authorize    # autoriza atualizações automáticas
+/voidauth update revoke       # remove a autorização
+/voidauth update apply        # prepara o jar para o próximo reinício
+`
+
+`yaml
+atualizacao:
+  habilitado: true        # false desliga qualquer checagem
+  modo: AVISAR            # AVISAR (só aviso) ou BAIXAR (exige "update authorize")
+  intervalo-minutos: 360
+`
+
+Nada é reiniciado sozinho e o jar em uso nunca é sobrescrito: a troca acontece apenas no próximo reinício do servidor. No Fabric o jar novo é salvo em `mods/` com o mesmo cuidado. Falhas de rede ou rate limit do GitHub são ignoradas com aviso — a checagem nunca afeta o login.
 ## Banco de dados
 
 Por padrão, o VoidAuth utiliza SQLite em `plugins/VoidAuth/accounts.db`. Para utilizar MySQL, configure:
@@ -154,6 +180,7 @@ Crie o banco e o usuário antes de iniciar o servidor: o VoidAuth cria as tabela
 | `/premium` | — | — |
 | `/forcelogin <nick>` | — | `voidauth.impersonate` |
 | `/voidauth <status\|reload\|debug\|admin\|verify\|delete\|dupeip\|export\|import>` | — | `voidauth.admin` |
+| `/voidauth update [download\|authorize\|revoke\|apply]` | - | `voidauth.command.update` |
 
 ## Permissões
 
@@ -169,6 +196,7 @@ Todas as permissões abaixo possuem `default: op`:
 - `voidauth.command.changepass`
 - `voidauth.command.export`
 - `voidauth.command.import`
+- `voidauth.command.update`
 
 O nó `voidauth.*` agrupa todas as permissões.
 
