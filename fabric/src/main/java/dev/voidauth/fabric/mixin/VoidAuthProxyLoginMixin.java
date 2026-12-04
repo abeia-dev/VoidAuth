@@ -32,7 +32,8 @@ public abstract class VoidAuthProxyLoginMixin {
         }
         if (!Boolean.TRUE.equals(voidauth$proxyCheck.getNow(false))) {
             callback.cancel();
-            if (connection.isConnected()) disconnect(Component.literal("VoidAuth: forwarded account verification failed"));
+            if (connection.isConnected()) disconnect(Component.literal(
+                    VoidAuthFabric.voidauth$translate("disconnect-original-verification-failed")));
         }
     }
 }

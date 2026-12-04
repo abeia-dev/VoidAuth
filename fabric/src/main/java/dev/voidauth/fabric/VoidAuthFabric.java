@@ -65,6 +65,7 @@ public final class VoidAuthFabric implements ModInitializer {
     private final Set<UUID> mixedPremiumSessions = ConcurrentHashMap.newKeySet();
     private VoidAuthRateLimiter limiter;
     private VoidAuthRuntimeConfig.Holder runtimeConfig;
+    private VoidAuthFabricUpdater updater;
     private VoidAuthConnectionLimiter connectionLimiter;
     private final java.util.Map<UUID, UUID> connectionTokens = new ConcurrentHashMap<>();
     private final java.util.Map<UUID, ServerGamePacketListenerImpl> connections = new ConcurrentHashMap<>();
@@ -186,6 +187,16 @@ public final class VoidAuthFabric implements ModInitializer {
                 sessions = new VoidAuthSessionStore(Clock.systemUTC(), Duration.ofMinutes(5));
                 runtimeConfig = new VoidAuthRuntimeConfig.Holder();
                 var runtime = runtimeConfig.reload(folder.resolve("config.yml"));
+                try {
+                    updater = VoidAuthFabricUpdater.start(folder,
+                            FabricLoader.getInstance().getGameDir().resolve("mods"),
+                            FabricLoader.getInstance().getModContainer("voidauth")
+                                    .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("0.0.0"),
+                            System.getLogger("VoidAuth"));
+                } catch (Throwable t) {
+                    System.getLogger("VoidAuth").log(System.Logger.Level.WARNING,
+                            "VoidAuth update checker failed to start (auth unaffected)", t);
+                }
                 connectionLimiter = runtime.newConnectionLimiter();
                 var policy = VoidAuthPasswordPolicy.load(folder.resolve("config.yml"));
                 var passwords = new VoidAuthPasswordStorage();
@@ -420,6 +431,23 @@ public final class VoidAuthFabric implements ModInitializer {
     /** Event bus for integrations that want to observe or cancel pre-login/pre-register attempts. */
     public VoidAuthEventBus getEventBus() {
         return eventBus;
+    }
+
+    /**
+     * Resolves a bundled message key for mixins that cannot access the i18n instance directly.
+     * Never throws: when the messages are not loaded yet (or the key is unknown) the key itself
+     * is returned so authentication logic is never affected by a translation problem.
+     */
+    public static String voidauth$translate(String key) {
+        VoidAuthFabric current = instance;
+        if (current == null) return key;
+        VoidAuthI18n i18n = current.messages;
+        if (i18n == null) return key;
+        try {
+            return i18n.get(key);
+        } catch (RuntimeException ex) {
+            return key;
+        }
     }
 
     private void startPreJoin(PreJoinAttempt attempt) {
@@ -1377,6 +1405,10 @@ public final class VoidAuthFabric implements ModInitializer {
     private void close() {
         server = null;
         eventBus.clear();
+        if (updater != null) {
+            try { updater.close(); } catch (Exception ignored) { }
+            updater = null;
+        }
         if (passwordWorkers != null) {
             passwordWorkers.shutdownNow();
             passwordWorkers = null;

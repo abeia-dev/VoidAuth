@@ -36,14 +36,16 @@ public abstract class VoidAuthMixedLoginMixin implements VoidAuthMixedLoginState
             if (result == null || result.status() == null
                     || result.status() == VoidAuthProfileVerifier.Status.UNAVAILABLE
                     || result.status() == VoidAuthProfileVerifier.Status.INVALID) {
-                disconnect(Component.literal("VoidAuth: account verification is unavailable"));
+                disconnect(Component.literal(VoidAuthFabric.voidauth$translate(
+                        "disconnect-verification-unavailable")));
                 return;
             }
             if (result.status() != VoidAuthProfileVerifier.Status.OFFLINE
                     && (result.status() != VoidAuthProfileVerifier.Status.PREMIUM
                     || result.uuid() == null || result.name() == null
                     || !result.name().equalsIgnoreCase(packet.name()))) {
-                disconnect(Component.literal("VoidAuth: account verification failed"));
+                disconnect(Component.literal(VoidAuthFabric.voidauth$translate(
+                        "disconnect-original-verification-failed")));
                 return;
             }
             voidauth$premium = result.status() == VoidAuthProfileVerifier.Status.PREMIUM;
