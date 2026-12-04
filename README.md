@@ -16,6 +16,8 @@ Correções de segurança são disponibilizadas nas versões mais recentes, e ut
 
 O plugin é compilado contra `paper-api 26.3`, com `api-version: 26.3`. Executá-lo em versões anteriores do Paper não é suportado. Se você precisa atender clientes antigos, instale ViaVersion e ViaBackwards no proxy ou no servidor. O VoidAuth detecta a versão do cliente e escolhe automaticamente entre diálogo e chat, mas a experiência continua sendo melhor em clientes atualizados.
 
+### Readme feito por IA.
+
 ## Recursos
 
 - `/register`, `/login`, `/logout`, `/changepassword` e `/unregister`, com aliases em português (`registrar`, `entrar`, `sair`, `mudarsenha`).
@@ -253,4 +255,4 @@ A lista completa de dependências, licenças e links para os códigos-fonte est�
 
 Entre no [Discord oficial da comunidade VoidBukkit](https://discord.gg/j82sapVvDf).
 
-### Readme feito por IA.
+
