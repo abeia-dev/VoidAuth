@@ -405,6 +405,73 @@ public final class VoidAuthAccountStore implements AutoCloseable {
         }
     }
 
+    /** Outcomes of {@link #rename}. */
+    public enum RenameResult { RENAMED, UNCHANGED, NOT_FOUND, NAME_TAKEN }
+
+    /**
+     * Atomically updates the stored name of an account. Identities, recovery records, premium
+     * auto-login grants and every other record keyed by the account UUID are untouched: only the
+     * {@code accounts.name} column and the reserved name key change, inside a single transaction.
+     *
+     * <p>The rename is refused, without modifying any row, when the account does not exist, when
+     * the name is invalid, when it already equals the stored name, or when the new name (ignoring
+     * letter case) already belongs to a different account: accounts are never merged.</p>
+     */
+    public RenameResult rename(UUID accountUuid, String newName) throws SQLException {
+        if (accountUuid == null || newName == null || !newName.matches("[A-Za-z0-9_]{3,16}"))
+            throw new IllegalArgumentException("Invalid account rename");
+        String newKey = newName.toLowerCase(java.util.Locale.ROOT);
+        try (Connection connection = pool.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                String current;
+                try (PreparedStatement query = connection.prepareStatement(
+                        "SELECT name FROM accounts WHERE uuid = ?")) {
+                    query.setString(1, accountUuid.toString());
+                    try (ResultSet row = query.executeQuery()) {
+                        if (!row.next()) { connection.rollback(); return RenameResult.NOT_FOUND; }
+                        current = row.getString(1);
+                    }
+                }
+                if (current.equals(newName)) { connection.rollback(); return RenameResult.UNCHANGED; }
+                try (PreparedStatement taken = connection.prepareStatement(
+                        "SELECT account_uuid FROM account_name_keys WHERE name_key = ?")) {
+                    taken.setString(1, newKey);
+                    try (ResultSet row = taken.executeQuery()) {
+                        if (row.next() && !accountUuid.toString().equals(row.getString(1))) {
+                            connection.rollback();
+                            return RenameResult.NAME_TAKEN;
+                        }
+                    }
+                }
+                try (PreparedStatement update = connection.prepareStatement(
+                        "UPDATE accounts SET name = ? WHERE uuid = ?")) {
+                    update.setString(1, newName);
+                    update.setString(2, accountUuid.toString());
+                    if (update.executeUpdate() != 1) { connection.rollback(); return RenameResult.NOT_FOUND; }
+                }
+                try (PreparedStatement clear = connection.prepareStatement(
+                        "DELETE FROM account_name_keys WHERE account_uuid = ?")) {
+                    clear.setString(1, accountUuid.toString());
+                    clear.executeUpdate();
+                }
+                try (PreparedStatement reserve = connection.prepareStatement(
+                        "INSERT INTO account_name_keys (name_key, account_uuid) VALUES (?, ?)")) {
+                    reserve.setString(1, newKey);
+                    reserve.setString(2, accountUuid.toString());
+                    reserve.executeUpdate();
+                }
+                connection.commit();
+                return RenameResult.RENAMED;
+            } catch (SQLException ex) {
+                connection.rollback();
+                if ((ex.getSQLState() != null && ex.getSQLState().startsWith("23")) || ex.getErrorCode() == 19)
+                    return RenameResult.NAME_TAKEN;
+                throw ex;
+            }
+        }
+    }
+
     public record TrustRecord(String ipTag, String credentialTag, long expiresAt) { }
 
     public Optional<TrustRecord> trust(UUID uuid) throws SQLException {

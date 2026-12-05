@@ -54,6 +54,8 @@ public final class VoidAuthFabric implements ModInitializer {
     private volatile VoidAuthAuthService authentication;
     private volatile VoidAuthRecoveryService recovery;
     private volatile VoidAuthI18n messages;
+    /** Automatic rename of original (premium) account names, read once from config.yml. */
+    private volatile boolean renameOriginalNick = true;
     private VoidAuthAutoLoginService autoLogin;
     private volatile VoidAuthSessionStore sessions;
     private volatile VoidAuthApi api;
@@ -209,6 +211,7 @@ public final class VoidAuthFabric implements ModInitializer {
                         runtime.autoLoginOffline());
                 Arrays.fill(recoveryKey, (byte) 0);
                 messages = VoidAuthI18n.load(folder);
+                renameOriginalNick = VoidAuthPremiumNameService.renameEnabled(folder.resolve("config.yml"));
                 api = new VoidAuthApi(accounts, sessions);
                 limiter = runtime.newRateLimiter(Clock.systemUTC());
                 passwordWorkers = new ThreadPoolExecutor(2, 2, 0, TimeUnit.MILLISECONDS,
@@ -314,6 +317,9 @@ public final class VoidAuthFabric implements ModInitializer {
                         if (identityMode == VoidAuthIdentityMode.ONLINE || mixedPremium) {
                             var resolvedPremium = new VoidAuthPremiumAccountService(accounts, Clock.systemUTC())
                                     .resolve(uuid, handler.player.getGameProfile().name());
+                            // The Mojang proof above succeeded for this UUID: sync the stored
+                            // account name with the verified nickname. Failures never block the login.
+                            syncPremiumName(uuid, handler.player.getGameProfile().name());
                             accountUuid = resolvedPremium.accountUuid();
                             premiumAuto = resolvedPremium.automatic();
                         } else {
@@ -732,6 +738,32 @@ public final class VoidAuthFabric implements ModInitializer {
                 catch (Exception ignored) { }
             });
         } catch (java.util.concurrent.RejectedExecutionException ignored) { }
+    }
+
+    /**
+     * Synchronizes the stored name of a verified original (premium) account with the nickname
+     * Mojang currently reports ({@code authentication.rename-original-nick}). Runs on the login
+     * worker; any failure is logged in English and never blocks the login. Call only after a
+     * cryptographic Mojang verification succeeded for this UUID: unverified, premium-pending and
+     * offline (pirate) sessions are never renamed.
+     */
+    private void syncPremiumName(UUID premiumUuid, String verifiedName) {
+        if (!renameOriginalNick) return;
+        try {
+            var outcome = new VoidAuthPremiumNameService(accounts).sync(premiumUuid, verifiedName);
+            switch (outcome.outcome()) {
+                case RENAMED -> System.getLogger("VoidAuth").log(System.Logger.Level.INFO,
+                        "VoidAuth: original account " + premiumUuid + " renamed to " + verifiedName
+                                + " after Mojang verification.");
+                case NAME_TAKEN -> System.getLogger("VoidAuth").log(System.Logger.Level.WARNING,
+                        "VoidAuth: original account rename skipped for " + premiumUuid + ": the name "
+                                + verifiedName + " already belongs to another account. No account was modified.");
+                default -> { }
+            }
+        } catch (RuntimeException ex) {
+            System.getLogger("VoidAuth").log(System.Logger.Level.WARNING,
+                    "VoidAuth: original account rename could not be applied; the login continues.", ex);
+        }
     }
 
     public static boolean mixedLoginEnabled() {

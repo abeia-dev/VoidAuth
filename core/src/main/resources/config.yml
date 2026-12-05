@@ -70,6 +70,18 @@ authentication:
   # funcionando mesmo com false.
   # No Paper, /voidauth reload aplica; no Fabric, reinicie.
   auto-login-offline: true
+  # Renomeação automática de contas originais (premium) que trocam
+  # de nick na Mojang. Na próxima entrada verificada com sucesso, o
+  # VoidAuth atualiza o nome gravado da conta; todo o restante (senha,
+  # inventário, permissões, 2FA e confiança de IP) continua igual,
+  # porque a conta é identificada pelo UUID da Mojang.
+  # Se o nome novo já pertencer a OUTRA conta, a troca é ignorada e
+  # um aviso aparece no console. Nenhuma conta é misturada.
+  # true (padrão): renomeia automaticamente na próxima entrada.
+  # false: mantém o nome antigo gravado na conta.
+  # Exemplo: rename-original-nick: false
+  # No Paper, /voidauth reload aplica; no Fabric, reinicie.
+  rename-original-nick: true
 
 connections:
   # Quantas conexões simultâneas o mesmo IP pode manter.
