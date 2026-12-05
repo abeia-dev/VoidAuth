@@ -66,6 +66,8 @@ public record VoidAuthAntiAbuseConfig(int accountsPerIp, Policy accountPolicy, b
     public static final List<String> DEFAULT_VPN_LISTS = List.of(
             "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt",
             "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv6.txt",
+            "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt",
+            "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt",
             "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt",
             "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
             "https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt");
