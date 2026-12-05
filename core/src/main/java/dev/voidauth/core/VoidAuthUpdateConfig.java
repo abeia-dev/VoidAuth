@@ -17,7 +17,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * atualizacao:
  *   habilitado: true        # false disables every update check
  *   modo: AVISAR            # AVISAR = console notice only; BAIXAR = download/stage, but only
- *                           # after the owner authorized it (update-authorized.txt)
+ *                           # after the owner authorized it (update-authorized.txt);
+ *                           # ATUALIZAR = download/stage on every check, no authorization,
+ *                           # and the platform restarts the server to apply (Paper)
  *   intervalo-minutos: 360  # re-check interval, minimum 30
  * </pre>
  *
@@ -31,13 +33,20 @@ public record VoidAuthUpdateConfig(boolean enabled, Mode mode, int intervalMinut
         /** Only log a console notice when a newer release exists. */
         AVISAR,
         /** Download (and stage, when possible) the new jar, but only with a recorded owner authorization. */
-        BAIXAR;
+        BAIXAR,
+        /**
+         * Download, verify and stage the new jar on every check with no authorization at all
+         * ("always update, no exceptions"); the platform layer is expected to restart the server
+         * to apply it (Paper does; recommended only for panels that restart automatically).
+         */
+        ATUALIZAR;
 
         /** Parses a mode name; unknown or blank values fall back to {@link #AVISAR}. */
         public static Mode parse(String value) {
             if (value == null) return AVISAR;
             return switch (value.trim().toUpperCase(java.util.Locale.ROOT)) {
                 case "BAIXAR", "DOWNLOAD" -> BAIXAR;
+                case "ATUALIZAR", "SEMPRE", "AUTO", "ALWAYS" -> ATUALIZAR;
                 default -> AVISAR;
             };
         }

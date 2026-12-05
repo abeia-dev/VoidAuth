@@ -17,8 +17,11 @@ import java.util.concurrent.TimeUnit;
  * {@code atualizacao.modo: BAIXAR} and a recorded owner authorization
  * ({@code update-authorized.txt} in the {@code plugins/voidauth} folder) it also downloads the
  * SHA-256-verified {@code VoidAuthVelocity-<version>.jar} next to the running plugin jar; the jar
- * in use is never removed or overwritten and a restart of the proxy is always required. There is
- * no admin command on Velocity; only the console notice plus the authorized download.</p>
+ * in use is never removed or overwritten and a restart of the proxy is always required. With
+ * {@code atualizacao.modo: ATUALIZAR} the same verified download happens on every check with no
+ * authorization at all (core handles that); Velocity has no update-folder staging and no restart
+ * hook here, so the new jar still waits next to the running one for a manual swap. There is
+ * no admin command on Velocity; only the console notice plus the automatic download.</p>
  */
 public final class VoidAuthVelocityUpdater implements AutoCloseable {
 
@@ -73,6 +76,14 @@ public final class VoidAuthVelocityUpdater implements AutoCloseable {
             logger.log(System.Logger.Level.INFO,
                     "[VoidAuth] Update checks are disabled (atualizacao.habilitado=false).");
             return;
+        }
+        if (config.current().mode() == VoidAuthUpdateConfig.Mode.ATUALIZAR) {
+            logger.log(System.Logger.Level.WARNING, "[VoidAuth] atualizacao.modo=ATUALIZAR is active: new"
+                    + " releases are downloaded and SHA-256 verified automatically with no authorization."
+                    + " Velocity cannot apply them itself: swap the jar in plugins/ and restart manually.");
+            logger.log(System.Logger.Level.WARNING, "[VoidAuth] WARNING: ATUALIZAR is recommended ONLY for"
+                    + " Pterodactyl-style panels that restart the server automatically. A server started"
+                    + " from a normal terminal will stay offline until someone starts it again.");
         }
         task = executor.scheduleWithFixedDelay(this::safePeriodicCheck, INITIAL_DELAY_SECONDS,
                 config.current().interval().toSeconds(), TimeUnit.SECONDS);

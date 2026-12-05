@@ -23,8 +23,12 @@ import org.bukkit.plugin.java.JavaPlugin;
  * release exists, regardless of the mode. With {@code modo: BAIXAR} the new jar is downloaded
  * (SHA-256 verified) and staged into {@code plugins/update/} only while the owner authorization
  * ({@code update-authorized.txt}) exists; the jar in use is never touched and a restart is always
- * required. Every failure is logged and swallowed: updates never interfere with authentication or
- * the login flow, and no message is ever sent to pending/authenticating players.</p>
+ * required. With {@code modo: ATUALIZAR} the same download/staging happens on every check with no
+ * authorization at all, and once the release is staged the server restarts itself (graceful
+ * {@link Bukkit#shutdown()} from the scheduler) so the staged jar is applied on the next start;
+ * a failed download/verify/staging never restarts the server. Every failure is logged and
+ * swallowed: updates never interfere with authentication or the login flow, and no message is
+ * ever sent to pending/authenticating players.</p>
  */
 public final class VoidAuthBukkitUpdater {
 
@@ -66,6 +70,14 @@ public final class VoidAuthBukkitUpdater {
             plugin.getLogger().info("VoidAuth update checks are disabled (atualizacao.habilitado=false).");
             return;
         }
+        if (config.mode() == VoidAuthUpdateConfig.Mode.ATUALIZAR) {
+            plugin.getLogger().warning("VoidAuth: atualizacao.modo=ATUALIZAR is active: new releases are"
+                    + " downloaded, SHA-256 verified and staged automatically with no authorization, and the"
+                    + " server restarts itself to apply them.");
+            plugin.getLogger().warning("VoidAuth: WARNING: ATUALIZAR is recommended ONLY for Pterodactyl-style"
+                    + " panels that restart the server automatically. A server started from a normal terminal"
+                    + " will stay offline until someone starts it again.");
+        }
         task = executor.scheduleWithFixedDelay(this::safePeriodicCheck, INITIAL_DELAY_SECONDS,
                 config.interval().toSeconds(), TimeUnit.SECONDS);
     }
@@ -97,8 +109,35 @@ public final class VoidAuthBukkitUpdater {
     private void safePeriodicCheck() {
         try {
             manager.runPeriodicCheck();
+            restartIfUpdateStaged();
         } catch (Throwable t) {
             plugin.getLogger().warning("VoidAuth update check failed (ignored, auth unaffected): " + t);
+        }
+    }
+
+    /**
+     * With {@code modo: ATUALIZAR}, a freshly staged update triggers an automatic restart: a
+     * console line first, then a graceful {@link Bukkit#shutdown()} scheduled onto the main
+     * thread (this check runs on the "voidauth-update" thread, which must not call Bukkit API
+     * directly). The staged jar in {@code plugins/update/} is swapped in by the server itself
+     * on the next start (see {@code VoidAuthUpdateApplier}); the jar in use is never touched.
+     * When nothing was staged (no update, AVISAR/BAIXAR mode, or a failed download) this is a
+     * no-op and the server keeps running.
+     */
+    private void restartIfUpdateStaged() {
+        var staged = manager.consumeStagedUpdate();
+        if (staged.isEmpty()) return;
+        String version = staged.get().version();
+        plugin.getLogger().warning("VoidAuth: update " + version
+                + " staged; restarting the server now.");
+        try {
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (plugin.isEnabled()) Bukkit.shutdown();
+            });
+        } catch (Throwable t) {
+            // fail-safe: the staged update stays in plugins/update/ and applies on the next start
+            plugin.getLogger().warning("VoidAuth: could not schedule the automatic restart ("
+                    + t.getMessage() + "); the staged update will apply on the next start.");
         }
     }
 

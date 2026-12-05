@@ -104,8 +104,10 @@ final class VoidAuthUpdateCheckerTest {
     }
 
     private VoidAuthUpdateChecker checker(String apiPath) {
+        // 1s request timeout: generous for a localhost stub even on a loaded machine, yet still
+        // below the 3s sleep of the /api/slow endpoint used by timeoutIsFailSafe().
         return new VoidAuthUpdateChecker(base + apiPath, Duration.ofSeconds(2),
-                Duration.ofMillis(400), Duration.ofHours(1), System.getLogger("test"),
+                Duration.ofSeconds(1), Duration.ofHours(1), System.getLogger("test"),
                 Clock.systemUTC(), url -> {
                     try {
                         String host = java.net.URI.create(url).getHost();
@@ -236,6 +238,10 @@ final class VoidAuthUpdateCheckerTest {
 
     private UpdateInfo bukkitInfo(String downloadPath) {
         CheckResult result = checker("/api/releases/latest").checkNow("0.1.1", Module.BUKKIT);
+        if (result.info() == null) {
+            throw new AssertionError("checkNow failed: status=" + result.status()
+                    + " detail=" + result.detail());
+        }
         UpdateInfo info = result.info();
         return new UpdateInfo(info.version(), info.releaseUrl(), info.assetName(),
                 base + downloadPath, info.size(), info.sha256());

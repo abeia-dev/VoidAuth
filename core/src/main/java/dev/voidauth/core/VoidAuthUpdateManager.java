@@ -19,12 +19,17 @@ import java.util.Optional;
  *   <li>A newer release always produces a console notice on every server start.</li>
  *   <li>{@code modo: BAIXAR} downloads/stages automatically <em>only</em> while a valid
  *       {@code update-authorized.txt} exists; otherwise it only notices.</li>
+ *   <li>{@code modo: ATUALIZAR} downloads/verifies/stages automatically on every check with
+ *       <em>no</em> authorization, and exposes the staged release once via
+ *       {@link #consumeStagedUpdate()} so the platform layer can restart the server
+ *       (Paper does; Fabric/Velocity only log, because they have no update-folder staging).</li>
  *   <li>Manual command actions ({@code download}, {@code authorize}, {@code revoke},
  *       {@code apply}) are explicit admin actions and report their outcome as text.</li>
  *   <li>The jar in use is never overwritten, executed or deleted; applying always requires a
  *       restart.</li>
  *   <li>Any error becomes a failed {@link CommandResult} or a logged skip — never an exception
- *       that could reach the login flow.</li>
+ *       that could reach the login flow. In {@code ATUALIZAR} mode a failed download/verify/
+ *       staging never restarts the server: it keeps running the current version (fail-safe).</li>
  * </ul>
  */
 public final class VoidAuthUpdateManager {
@@ -47,6 +52,7 @@ public final class VoidAuthUpdateManager {
     private final System.Logger logger;
     private final Clock clock;
     private volatile Path lastDownloaded;
+    private volatile VoidAuthUpdateChecker.UpdateInfo stagedUpdate;
 
     public VoidAuthUpdateManager(VoidAuthUpdateChecker checker, VoidAuthUpdateConfig.Holder config,
             Path dataFolder, Path targetFolder, Path currentJar, VoidAuthUpdateChecker.Module module,
@@ -89,7 +95,9 @@ public final class VoidAuthUpdateManager {
     /**
      * Periodic/startup check. Always logs a console notice when an update exists (every start,
      * because the checker cache is in-memory only). With {@code modo: BAIXAR} and a recorded
-     * authorization it also downloads and stages the new jar.
+     * authorization it also downloads and stages the new jar. With {@code modo: ATUALIZAR} it
+     * downloads/verifies/stages with no authorization at all and marks the release as staged
+     * (see {@link #consumeStagedUpdate()}).
      */
     public void runPeriodicCheck() {
         VoidAuthUpdateChecker.CheckResult result = check(false);
@@ -98,14 +106,18 @@ public final class VoidAuthUpdateManager {
                 VoidAuthUpdateChecker.UpdateInfo info = result.info();
                 logger.log(System.Logger.Level.WARNING, "[VoidAuth] Update available: " + info.version()
                         + " - " + info.releaseUrl());
-                if (config.current().mode() == VoidAuthUpdateConfig.Mode.BAIXAR) {
-                    if (VoidAuthUpdateAuthorization.isAuthorized(dataFolder)) {
-                        autoDownloadAndStage(info);
-                    } else {
-                        logger.log(System.Logger.Level.INFO, "[VoidAuth] Automatic download skipped:"
-                                + " not authorized. Run '/voidauth update authorize' (Paper) to allow"
-                                + " automatic updates; until then only this notice is shown.");
+                switch (config.current().mode()) {
+                    case ATUALIZAR -> autoDownloadAndStage(info, true);
+                    case BAIXAR -> {
+                        if (VoidAuthUpdateAuthorization.isAuthorized(dataFolder)) {
+                            autoDownloadAndStage(info, false);
+                        } else {
+                            logger.log(System.Logger.Level.INFO, "[VoidAuth] Automatic download skipped:"
+                                    + " not authorized. Run '/voidauth update authorize' (Paper) to allow"
+                                    + " automatic updates; until then only this notice is shown.");
+                        }
                     }
+                    case AVISAR -> { /* notice only, never downloads */ }
                 }
             }
             case UP_TO_DATE -> logger.log(System.Logger.Level.INFO,
@@ -116,7 +128,19 @@ public final class VoidAuthUpdateManager {
         }
     }
 
-    private void autoDownloadAndStage(VoidAuthUpdateChecker.UpdateInfo info) {
+    /**
+     * Consume-once view of the update that {@code modo: ATUALIZAR} just staged: returns the
+     * staged release exactly once and clears the flag, so the platform layer can react a single
+     * time (Paper restarts the server; platforms without update-folder staging only log).
+     * Empty in every other mode and whenever download/verify/staging failed.
+     */
+    public Optional<VoidAuthUpdateChecker.UpdateInfo> consumeStagedUpdate() {
+        VoidAuthUpdateChecker.UpdateInfo info = stagedUpdate;
+        stagedUpdate = null;
+        return Optional.ofNullable(info);
+    }
+
+    private void autoDownloadAndStage(VoidAuthUpdateChecker.UpdateInfo info, boolean restartPending) {
         try {
             Path jar = lastDownloaded;
             if (jar == null || !Files.isRegularFile(jar)) jar = checker.download(info, targetFolder);
@@ -128,9 +152,19 @@ public final class VoidAuthUpdateManager {
                     logger.log(System.Logger.Level.WARNING, "[VoidAuth] Update " + info.version()
                             + " staged at " + staged + "; restart the server to apply."
                             + " The jar in use was not modified.");
+                    if (restartPending) stagedUpdate = info;
                 } catch (IOException ex) {
-                    logger.log(System.Logger.Level.INFO, "[VoidAuth] Could not stage the update"
-                            + " automatically: " + ex.getMessage() + " (verified jar kept at " + jar + ").");
+                    Path target = VoidAuthUpdateApplier.stageTarget(currentJar);
+                    if (restartPending && Files.isRegularFile(target)) {
+                        // staged by an earlier check whose restart never happened: still pending
+                        stagedUpdate = info;
+                        logger.log(System.Logger.Level.WARNING, "[VoidAuth] Update " + info.version()
+                                + " is already staged at " + target + "; restart the server to apply."
+                                + " The jar in use was not modified.");
+                    } else {
+                        logger.log(System.Logger.Level.INFO, "[VoidAuth] Could not stage the update"
+                                + " automatically: " + ex.getMessage() + " (verified jar kept at " + jar + ").");
+                    }
                 }
             } else {
                 logger.log(System.Logger.Level.WARNING, "[VoidAuth] Jar downloaded to " + jar

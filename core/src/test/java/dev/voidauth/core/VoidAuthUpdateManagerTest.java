@@ -69,7 +69,10 @@ final class VoidAuthUpdateManagerTest {
                 asset("VoidAuthFabric-0.1.2.jar", "/download/bukkit")), "application/json"));
         server.createContext("/api/current", ex -> respond(ex, 200, releaseJson("v0.1.1",
                 asset("VoidAuth-0.1.1.jar", "/download/old")), "application/json"));
+        server.createContext("/api/badsha", ex -> respond(ex, 200, releaseJson("v0.1.2",
+                badAsset("VoidAuth-0.1.2.jar", "/download/badsha")), "application/json"));
         server.createContext("/download/bukkit", ex -> respond(ex, 200, JAR_BYTES, "application/octet-stream"));
+        server.createContext("/download/badsha", ex -> respond(ex, 200, JAR_BYTES, "application/octet-stream"));
         server.start();
         base = "http://localhost:" + server.getAddress().getPort();
         dataFolder = directory.resolve("data");
@@ -111,11 +114,20 @@ final class VoidAuthUpdateManagerTest {
     }
 
     private String asset(String name, String path) throws IOException {
+        return assetWithDigest(name, path, jarSha);
+    }
+
+    private String badAsset(String name, String path) throws IOException {
+        return assetWithDigest(name, path,
+                sha256Hex("not-the-jar".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private String assetWithDigest(String name, String path, String digest) throws IOException {
         ObjectNode asset = JSON.createObjectNode();
         asset.put("name", name);
         asset.put("browser_download_url", base + path);
         asset.put("size", JAR_BYTES.length);
-        asset.put("digest", "sha256:" + jarSha);
+        asset.put("digest", "sha256:" + digest);
         return asset.toString();
     }
 
@@ -128,11 +140,15 @@ final class VoidAuthUpdateManagerTest {
         return root.toString();
     }
 
-    private static String sha256Hex(byte[] bytes) throws Exception {
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-        StringBuilder sb = new StringBuilder();
-        for (byte b : digest) sb.append(String.format("%02x", b));
-        return sb.toString();
+    private static String sha256Hex(byte[] bytes) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+            StringBuilder sb = new StringBuilder();
+            for (byte b : digest) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (Exception ex) {
+            throw new AssertionError(ex);
+        }
     }
 
     // ---- status command ----
@@ -280,6 +296,109 @@ final class VoidAuthUpdateManagerTest {
         manager.runPeriodicCheck();
         assertTrue(logger.has("Update available: 0.1.2"));
         assertFalse(Files.exists(targetFolder.resolve("VoidAuth-0.1.2.jar")));
+    }
+
+    // ---- ATUALIZAR mode: always download/stage, no authorization, consume-once restart signal ----
+
+    @Test void periodicCheckAtualizarStagesWithoutAnyAuthorization() {
+        configHolder.update(new VoidAuthUpdateConfig(true, VoidAuthUpdateConfig.Mode.ATUALIZAR, 360));
+        var manager = manager("/api/latest", Module.BUKKIT, currentJar);
+        assertTrue(VoidAuthUpdateAuthorization.load(dataFolder).isEmpty()); // no update-authorized.txt
+        manager.runPeriodicCheck();
+        assertTrue(logger.has("Update available: 0.1.2"));
+        assertFalse(logger.has("not authorized"));
+        Path staged = targetFolder.resolve("update").resolve("VoidAuth-0.1.1.jar");
+        assertTrue(Files.isRegularFile(staged));
+        assertArrayEquals(JAR_BYTES, read(staged));
+        assertFalse(Files.exists(targetFolder.resolve("VoidAuth-0.1.2.jar"))); // sidecar consumed by staging
+        assertEquals("running-jar", new String(read(currentJar), StandardCharsets.UTF_8)); // jar in use untouched
+        assertTrue(logger.has("restart the server to apply"));
+        var signal = manager.consumeStagedUpdate();
+        assertTrue(signal.isPresent());
+        assertEquals("0.1.2", signal.get().version());
+        assertTrue(manager.consumeStagedUpdate().isEmpty()); // consume-once
+    }
+
+    @Test void periodicCheckAtualizarStagesEvenAfterAuthorizationRevoked() {
+        configHolder.update(new VoidAuthUpdateConfig(true, VoidAuthUpdateConfig.Mode.ATUALIZAR, 360));
+        var manager = manager("/api/latest", Module.BUKKIT, currentJar);
+        assertTrue(manager.authorize().success());
+        assertTrue(manager.revoke().success());
+        assertTrue(VoidAuthUpdateAuthorization.load(dataFolder).isEmpty()); // revoked
+        manager.runPeriodicCheck();
+        assertTrue(Files.isRegularFile(targetFolder.resolve("update").resolve("VoidAuth-0.1.1.jar")));
+        assertTrue(manager.consumeStagedUpdate().isPresent());
+        assertEquals("running-jar", new String(read(currentJar), StandardCharsets.UTF_8));
+    }
+
+    @Test void periodicCheckAtualizarKeepsRestartPendingWhenAlreadyStaged() {
+        configHolder.update(new VoidAuthUpdateConfig(true, VoidAuthUpdateConfig.Mode.ATUALIZAR, 360));
+        var manager = manager("/api/latest", Module.BUKKIT, currentJar);
+        manager.runPeriodicCheck();
+        assertTrue(manager.consumeStagedUpdate().isPresent());
+        manager.runPeriodicCheck(); // second check: already staged, the restart is still pending
+        assertTrue(logger.has("already staged"));
+        assertTrue(manager.consumeStagedUpdate().isPresent());
+        assertEquals("running-jar", new String(read(currentJar), StandardCharsets.UTF_8));
+    }
+
+    @Test void periodicCheckAtualizarFailureNeverStagesNorSignals() {
+        configHolder.update(new VoidAuthUpdateConfig(true, VoidAuthUpdateConfig.Mode.ATUALIZAR, 360));
+        var manager = manager("/api/badsha", Module.BUKKIT, currentJar); // sha256 mismatch
+        manager.runPeriodicCheck();
+        assertTrue(logger.has("Update available: 0.1.2"));
+        assertTrue(logger.has("Automatic update download failed"));
+        assertFalse(Files.exists(targetFolder.resolve("update")));
+        assertFalse(Files.exists(targetFolder.resolve("VoidAuth-0.1.2.jar")));
+        assertFalse(Files.exists(targetFolder.resolve("VoidAuth-0.1.2.jar.part")));
+        assertTrue(manager.consumeStagedUpdate().isEmpty()); // fail-safe: no restart signal
+        assertEquals("running-jar", new String(read(currentJar), StandardCharsets.UTF_8));
+    }
+
+    @Test void periodicCheckAtualizarWithoutCurrentJarOnlyDownloads() {
+        configHolder.update(new VoidAuthUpdateConfig(true, VoidAuthUpdateConfig.Mode.ATUALIZAR, 360));
+        var manager = manager("/api/latest", Module.FABRIC, null); // no running-jar path: no staging
+        manager.runPeriodicCheck();
+        assertTrue(Files.isRegularFile(targetFolder.resolve("VoidAuthFabric-0.1.2.jar")));
+        assertTrue(logger.has("Jar downloaded to"));
+        assertTrue(manager.consumeStagedUpdate().isEmpty()); // nothing staged -> no restart signal
+    }
+
+    @Test void periodicCheckBaixarStagesWhenAuthorizedButNeverSignalsRestart() {
+        configHolder.update(new VoidAuthUpdateConfig(true, VoidAuthUpdateConfig.Mode.BAIXAR, 360));
+        var manager = manager("/api/latest", Module.BUKKIT, currentJar);
+        assertTrue(manager.authorize().success());
+        manager.runPeriodicCheck();
+        assertTrue(Files.isRegularFile(targetFolder.resolve("update").resolve("VoidAuth-0.1.1.jar")));
+        assertTrue(manager.consumeStagedUpdate().isEmpty()); // BAIXAR never auto-restarts
+    }
+
+    @Test void periodicCheckInAtualizarModeStagesWithoutAnyAuthorization() {
+        configHolder.update(new VoidAuthUpdateConfig(true, VoidAuthUpdateConfig.Mode.ATUALIZAR, 360));
+        var manager = manager("/api/latest", Module.BUKKIT, currentJar);
+        manager.runPeriodicCheck(); // no /voidauth update authorize at all
+        assertTrue(logger.has("Update available: 0.1.2"));
+        assertFalse(logger.has("not authorized"));
+        Path staged = targetFolder.resolve("update").resolve("VoidAuth-0.1.1.jar");
+        assertTrue(Files.isRegularFile(staged));
+        assertArrayEquals(JAR_BYTES, read(staged));
+        // the jar in use is never touched; the swap happens on the next start
+        assertEquals("running-jar", new String(read(currentJar), StandardCharsets.UTF_8));
+        // the staged release is exposed exactly once so the platform can restart itself
+        var pending = manager.consumeStagedUpdate();
+        assertTrue(pending.isPresent());
+        assertEquals("0.1.2", pending.get().version());
+        assertTrue(manager.consumeStagedUpdate().isEmpty());
+    }
+
+    @Test void periodicCheckInBaixarModeNeverHandsUpdateToAutoRestart() {
+        configHolder.update(new VoidAuthUpdateConfig(true, VoidAuthUpdateConfig.Mode.BAIXAR, 360));
+        var manager = manager("/api/latest", Module.BUKKIT, currentJar);
+        assertTrue(manager.authorize().success());
+        manager.runPeriodicCheck();
+        assertTrue(Files.isRegularFile(targetFolder.resolve("update").resolve("VoidAuth-0.1.1.jar")));
+        // only ATUALIZAR drives the automatic restart; BAIXAR waits for the owner
+        assertTrue(manager.consumeStagedUpdate().isEmpty());
     }
 
     @Test void disabledConfigSkipsEverything() {

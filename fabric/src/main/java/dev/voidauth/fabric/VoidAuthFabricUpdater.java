@@ -17,9 +17,12 @@ import java.util.concurrent.TimeUnit;
  * {@code atualizacao.modo: BAIXAR} and a recorded owner authorization
  * ({@code update-authorized.txt} in the {@code config/voidauth} folder) it also downloads the
  * SHA-256-verified {@code VoidAuthFabric-<version>.jar} into the {@code mods/} folder; the mod jar
- * currently in use is never removed or overwritten and a restart is always required. Fabric has
+ * currently in use is never removed or overwritten and a restart is always required. With
+ * {@code atualizacao.modo: ATUALIZAR} the same verified download happens on every check with no
+ * authorization at all (core handles that); Fabric has no update-folder staging and no restart
+ * hook here, so the new jar still waits in {@code mods/} for a manual swap. Fabric has
  * no {@code /voidauth} command family, so there is no manual command here — only the console
- * notice plus the authorized automatic download.</p>
+ * notice plus the automatic download.</p>
  *
  * <p>This class is intentionally independent of {@code VoidAuthFabric}: the glue is a few lines in
  * {@code VoidAuthFabric.onInitialize} (see the integration notes in the feature report) —
@@ -78,6 +81,14 @@ public final class VoidAuthFabricUpdater implements AutoCloseable {
             logger.log(System.Logger.Level.INFO,
                     "[VoidAuth] Update checks are disabled (atualizacao.habilitado=false).");
             return;
+        }
+        if (config.current().mode() == VoidAuthUpdateConfig.Mode.ATUALIZAR) {
+            logger.log(System.Logger.Level.WARNING, "[VoidAuth] atualizacao.modo=ATUALIZAR is active: new"
+                    + " releases are downloaded and SHA-256 verified automatically with no authorization."
+                    + " Fabric cannot apply them itself: swap the jar in mods/ and restart manually.");
+            logger.log(System.Logger.Level.WARNING, "[VoidAuth] WARNING: ATUALIZAR is recommended ONLY for"
+                    + " Pterodactyl-style panels that restart the server automatically. A server started"
+                    + " from a normal terminal will stay offline until someone starts it again.");
         }
         task = executor.scheduleWithFixedDelay(this::safePeriodicCheck, INITIAL_DELAY_SECONDS,
                 config.current().interval().toSeconds(), TimeUnit.SECONDS);
