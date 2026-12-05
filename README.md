@@ -108,7 +108,7 @@ authentication:
     cooldown-seconds: 1
 passwords:
   minimum-length: 8
-  maximum-length: 128
+  maximum-length: 32
 ```
 
 | Modo | Comportamento |
@@ -141,11 +141,11 @@ Só é baixado automaticamente depois que o dono autoriza:
 `yaml
 atualizacao:
   habilitado: true        # false desliga qualquer checagem
-  modo: AVISAR            # AVISAR (só aviso) ou BAIXAR (exige "update authorize")
+  modo: AVISAR            # AVISAR (só aviso), BAIXAR (exige "update authorize") ou ATUALIZAR (sem autorização; no Paper reinicia sozinho — só para painéis como Pterodactyl)
   intervalo-minutos: 360
 `
 
-Nada é reiniciado sozinho e o jar em uso nunca é sobrescrito: a troca acontece apenas no próximo reinício do servidor. No Fabric o jar novo é salvo em `mods/` com o mesmo cuidado. Falhas de rede ou rate limit do GitHub são ignoradas com aviso — a checagem nunca afeta o login.
+Nada é reiniciado sozinho (exceto no modo `ATUALIZAR` no Paper, que reinicia o servidor após preparar o jar — recomendado apenas para painéis estilo Pterodactyl que religam o servidor automaticamente; de um terminal comum o servidor fica offline até ser ligado de novo) e o jar em uso nunca é sobrescrito: a troca acontece apenas no próximo reinício do servidor. No Fabric o jar novo é salvo em `mods/` com o mesmo cuidado. Falhas de rede ou rate limit do GitHub são ignoradas com aviso — a checagem nunca afeta o login.
 ## Banco de dados
 
 Por padrão, o VoidAuth utiliza SQLite em `plugins/VoidAuth/accounts.db`. Para utilizar MySQL, configure:

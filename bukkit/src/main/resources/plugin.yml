@@ -7,7 +7,7 @@ softdepend: [ProtocolLib, ProtocolSupport, ViaVersion, ViaBackwards, ViaRewind, 
 description: Password authentication for verified Java players
 commands:
   voidauth:
-    usage: /voidauth <status|reload|debug|update|admin|verify|forcelogin|delete|unregister|dupeip|register|changepass>
+    usage: /voidauth <status|reload|debug|update|admin|verify|forcelogin|delete|unregister|dupeip|register|changepass|export <file>|import <fonte> <arquivo>>
     permission: voidauth.admin
   register:
     aliases: [reg, registrar]
@@ -73,6 +73,7 @@ permissions:
       voidauth.admin: true
       voidauth.impersonate: true
       voidauth.forcelogin: true
+      voidauth.admin.bypass: true
       voidauth.command.delete: true
       voidauth.command.unregister: true
       voidauth.command.dupeip: true
@@ -92,4 +93,6 @@ permissions:
   voidauth.impersonate:
     default: op
   voidauth.forcelogin:
+    default: op
+  voidauth.admin.bypass:
     default: op

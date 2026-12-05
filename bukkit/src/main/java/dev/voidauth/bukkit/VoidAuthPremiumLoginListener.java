@@ -40,6 +40,7 @@ import net.kyori.adventure.text.Component;
 
 /** Per-connection Mojang proof for direct mixed login on an offline-mode Paper server. */
 final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
+    /** Fallback disconnect texts used until the localized message snapshot is installed. */
     private static final String MSG_PREMIUM_PROOF = "VoidAuth: this original account requires a valid Microsoft "
             + "session. Connect with your original account.";
     private static final String MSG_UNAVAILABLE = "VoidAuth: account verification is temporarily unavailable. "
@@ -58,6 +59,15 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
     private volatile VoidAuthProfileVerifier verifier;
     private volatile Executor workers;
     private volatile BiPredicate<String, String> impersonationAuthorized;
+    private volatile VoidAuthMessages messages;
+
+    void messages(VoidAuthMessages messages) { this.messages = messages; }
+
+    /** Localized disconnect reason; falls back to the bundled English literal before the snapshot loads. */
+    private String msg(String key, String fallback) {
+        VoidAuthMessages snapshot = messages;
+        return snapshot == null ? fallback : snapshot.get(key);
+    }
 
     VoidAuthPremiumLoginListener() { super(PacketListenerPriority.LOWEST); }
 
@@ -106,15 +116,21 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
             return;
         }
         event.setCancelled(true);
-        if (inflight.putIfAbsent(channel, true) != null) { disconnect(user, MSG_BUSY); return; }
+        if (inflight.putIfAbsent(channel, true) != null) {
+            disconnect(user, msg("disconnect-login-in-progress", MSG_BUSY));
+            return;
+        }
         try {
             workers.execute(() -> {
                 var currentVerifier = verifier;
-                if (currentVerifier == null) { disconnect(user, MSG_UNAVAILABLE); return; }
+                if (currentVerifier == null) {
+                    disconnect(user, msg("disconnect-verification-temporarily-unavailable", MSG_UNAVAILABLE));
+                    return;
+                }
                 VoidAuthProfileVerifier.Result result = currentVerifier.lookup(name);
                 if (result == null || result.status() == null
                         || result.status() == VoidAuthProfileVerifier.Status.UNAVAILABLE) {
-                    disconnect(user, MSG_UNAVAILABLE);
+                    disconnect(user, msg("disconnect-verification-temporarily-unavailable", MSG_UNAVAILABLE));
                     return;
                 }
                 if (result.status() == VoidAuthProfileVerifier.Status.OFFLINE) {
@@ -128,11 +144,16 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
                         challenges.put(channel, new Pending(name, clientUuid, result.uuid(), version, challenge));
                         user.sendPacket(new WrapperLoginServerEncryptionRequest(
                                 "", challenge.publicKey(), challenge.verifyToken(), true));
-                    } catch (GeneralSecurityException ex) { disconnect(user, MSG_REJECTED); }
+                    } catch (GeneralSecurityException ex) {
+                        disconnect(user, msg("disconnect-login-rejected", MSG_REJECTED));
+                    }
                 } else disconnect(user, result.status() == VoidAuthProfileVerifier.Status.PREMIUM
-                        ? MSG_PREMIUM_PROOF : MSG_REJECTED);
+                        ? msg("disconnect-premium-proof", MSG_PREMIUM_PROOF)
+                        : msg("disconnect-login-rejected", MSG_REJECTED));
             });
-        } catch (RejectedExecutionException ex) { disconnect(user, MSG_REJECTED); }
+        } catch (RejectedExecutionException ex) {
+            disconnect(user, msg("disconnect-login-rejected", MSG_REJECTED));
+        }
     }
 
     private void finish(PacketReceiveEvent event) {
@@ -143,41 +164,46 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
         event.setCancelled(true);
         var packet = new WrapperLoginClientEncryptionResponse(event);
         var token = packet.getEncryptedVerifyToken();
-        if (token.isEmpty()) { disconnect(user, MSG_PREMIUM_PROOF); return; }
+        if (token.isEmpty()) { disconnect(user, msg("disconnect-premium-proof", MSG_PREMIUM_PROOF)); return; }
         var opened = pending.challenge().openResponse(packet.getEncryptedSharedSecret(), token.get());
-        if (opened.isEmpty()) { disconnect(user, MSG_PREMIUM_PROOF); return; }
+        if (opened.isEmpty()) { disconnect(user, msg("disconnect-premium-proof", MSG_PREMIUM_PROOF)); return; }
         try (var proof = opened.get()) {
             byte[] secret = proof.sharedSecret();
             try {
                 installEncryption(channel, secret);
             } catch (GeneralSecurityException | RuntimeException ex) {
-                disconnect(user, MSG_REJECTED);
+                disconnect(user, msg("disconnect-login-rejected", MSG_REJECTED));
                 return;
             } finally { Arrays.fill(secret, (byte) 0); }
             String hash = proof.serverHash();
             try {
                 workers.execute(() -> {
                     var currentVerifier = verifier;
-                    if (currentVerifier == null) { disconnect(user, MSG_UNAVAILABLE); return; }
+                    if (currentVerifier == null) {
+                        disconnect(user, msg("disconnect-verification-temporarily-unavailable", MSG_UNAVAILABLE));
+                        return;
+                    }
                     var result = currentVerifier.hasJoined(pending.name(), pending.mojangUuid(), hash);
                     if (result == null || result.status() == null
                             || result.status() == VoidAuthProfileVerifier.Status.UNAVAILABLE) {
-                        disconnect(user, MSG_UNAVAILABLE);
+                        disconnect(user, msg("disconnect-verification-temporarily-unavailable", MSG_UNAVAILABLE));
                         return;
                     }
                     if (result.status() != VoidAuthProfileVerifier.Status.VERIFIED
                             || !pending.mojangUuid().equals(result.uuid()) || result.name() == null
                             || !pending.name().equalsIgnoreCase(result.name())) {
-                        disconnect(user, MSG_PREMIUM_PROOF);
+                        disconnect(user, msg("disconnect-premium-proof", MSG_PREMIUM_PROOF));
                         return;
                     }
                     String ip = ip(user);
-                    if (ip == null) { disconnect(user, MSG_REJECTED); return; }
+                    if (ip == null) { disconnect(user, msg("disconnect-login-rejected", MSG_REJECTED)); return; }
                     verified.put(key(pending.name(), ip), new Ticket(result.uuid(), clock.millis() + 30000));
                     inflight.remove(channel);
                     resume(user, pending.name(), pending.version(), pending.clientUuid());
                 });
-            } catch (RejectedExecutionException ex) { disconnect(user, MSG_REJECTED); }
+            } catch (RejectedExecutionException ex) {
+                disconnect(user, msg("disconnect-login-rejected", MSG_REJECTED));
+            }
         }
     }
 

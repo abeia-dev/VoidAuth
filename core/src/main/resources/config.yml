@@ -61,6 +61,15 @@ authentication:
   # Exemplo: 90 = um minuto e meio.
   # No Paper, /voidauth reload aplica; no Fabric, reinicie.
   login-timeout-seconds: 45
+  # Login automático de jogadores pirata/offline pelo mesmo IP.
+  # true (padrão): depois de registrar ou entrar com a senha, o
+  #   jogador entra sozinho por 24 horas ao conectar do mesmo IP.
+  # false: o jogador pirata precisa digitar a senha em toda conexão.
+  #   Contas originais (premium) não são afetadas.
+  # O registro do último IP usado no /voidauth dupeip continua
+  # funcionando mesmo com false.
+  # No Paper, /voidauth reload aplica; no Fabric, reinicie.
+  auto-login-offline: true
 
 connections:
   # Quantas conexões simultâneas o mesmo IP pode manter.
@@ -72,9 +81,9 @@ connections:
 passwords:
   # Tamanho mínimo e máximo da senha, em caracteres.
   # A senha também não pode conter espaços em branco.
-  # Exemplo: minimum-length: 8 e maximum-length: 128.
+  # Exemplo: minimum-length: 8 e maximum-length: 32.
   minimum-length: 8
-  maximum-length: 128
+  maximum-length: 32
   # Senhas proibidas. A comparação ignora maiúsculas e minúsculas.
   # Exemplo: blocked: [senha123, 12345678]
   blocked: [password, '12345678', qwerty123]
@@ -148,8 +157,70 @@ atualizacao:
   #   grava o arquivo update-authorized.txt na pasta do plugin.
   #   Sem essa autorização, o modo BAIXAR faz só o aviso.
   #   O jar em uso nunca é sobrescrito; sempre precisa reiniciar.
+  # ATUALIZAR: baixa, verifica (SHA-256) e prepara a troca em TODA
+  #   checagem, SEM autorização e SEM exceção, e no Paper o servidor
+  #   se reinicia sozinho assim que o jar novo está preparado.
+  #   ATENÇÃO: esse modo é recomendado apenas para painéis como o
+  #   Pterodactyl, que religam o servidor automaticamente.
+  #   Servidores administrados em terminais comuns vão ficar fora
+  #   do ar até serem ligados de novo à mão.
+  #   O jar em uso nunca é sobrescrito; a troca acontece no
+  #   próximo start.
   modo: AVISAR
   # De quanto em quanto tempo checar de novo, em minutos
   # (mínimo 30). A primeira checagem acontece alguns segundos
   # depois do servidor ligar.
   intervalo-minutos: 360
+
+
+# ============================================================
+# Proteção contra abuso (contas por IP, VPN/datacenter e
+# criação automática de contas).
+# ============================================================
+anti-abuso:
+  # Quantas contas podem ser criadas a partir do mesmo IP.
+  # 0 desliga esse limite. O padrão é 5.
+  # O endereço nunca é gravado em texto: o VoidAuth guarda
+  # apenas uma etiqueta criptografada (HMAC-SHA256).
+  # No Paper, /voidauth reload aplica; no Fabric, reinicie.
+  contas-por-ip: 5
+
+  # O que fazer quando o limite for atingido:
+  # BLOQUEAR (padrão) ou SOMENTE_AVISO.
+  # Só impede a criação de contas novas: quem já tem conta
+  # continua entrando normalmente.
+  comportamento: BLOQUEAR
+
+  vpn:
+    # true liga o bloqueio de endereços de VPN/datacenter.
+    habilitado: true
+    # BLOQUEAR (padrão) ou SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+    # Listas públicas de endereços, todas em HTTPS.
+    # Se alguma lista falhar, ela é ignorada e o servidor
+    # continua funcionando (falha segura).
+    listas:
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv6.txt
+      - https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt
+      - https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+      - https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt
+    # De quanto em quanto tempo as listas são baixadas de novo,
+    # em minutos (mínimo 30). O cache em disco evita baixar
+    # tudo de novo quando o servidor reinicia.
+    atualizar-minutos: 360
+    # Arquivo local opcional, no mesmo formato das listas.
+    # Caminho absoluto ou relativo à pasta do plugin.
+    # Exemplo: blocklists/local.txt
+    arquivo-local: ''
+
+  anti-bot:
+    # Quantas contas novas o mesmo IP pode criar dentro da
+    # janela. 0 desliga a detecção.
+    # Quando o limite é atingido, o console mostra um aviso
+    # e a política acima é aplicada.
+    contas-novas-por-ip: 3
+    # Tamanho da janela, em segundos.
+    janela-segundos: 60
+    # BLOQUEAR (padrão) ou SOMENTE_AVISO.
+    comportamento: BLOQUEAR
