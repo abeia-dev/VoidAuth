@@ -202,20 +202,34 @@ Todas as permissões abaixo possuem `default: op`:
 
 O nó `voidauth.*` agrupa todas as permissões.
 
-## Migração de contas
+## Migração de contas (tutorial rápido)
+
+**1.** Pegue o arquivo de contas do plugin antigo (normalmente é um `.db` na pasta dele).
+Exemplo: `plugins/AuthMe/authme.db`
+
+**2.** Cole esse arquivo dentro da pasta `plugins/VoidAuth/imports/` do seu servidor. (Se a pasta não existir, crie.)
+
+**3.** No console ou no jogo, rode (sendo admin/op):
 
 ```text
-# Snapshot do próprio VoidAuth
-/voidauth export contas.json
-/voidauth import contas.json          # Dry-run
-/voidauth import contas.json --apply
-
-# Importação de outros plugins
-/voidauth import authme /caminho/authme.db
-/voidauth import nlogin /caminho/users.yml
+/voidauth import authme authme.db
 ```
 
-A importação nunca sobrescreve contas existentes: conflitos de UUID, nome ou identidade são detectados antes da primeira escrita, e uma falha durante o processo desfaz o que foi criado. Hashes legados, como bcrypt, SHA-256 e SHA-512, continuam válidos e são promovidos para Argon2id no primeiro login.
+**4.** Pronto. Vai aparecer:
+
+```text
+VoidAuth: imported 120 account(s) from authme (0 row(s) skipped).
+```
+
+Os jogadores entram com a **mesma senha de antes**.
+
+Só troque o nome da fonte se seu plugin antigo for outro: `voidauth`, `nlogin`, `openlogin`, `librelogin`, `fastlogin`, `authme`.
+
+Deu erro? Copie a mensagem do console e confira: o arquivo precisa estar dentro de `plugins/VoidAuth/imports/` e o nome da fonte precisa ser uma das seis listadas acima.
+
+---
+
+A importação nunca sobrescreve contas existentes: conflitos de UUID, nome ou identidade são detectados antes da primeira escrita, e uma falha durante o processo desfaz o que foi criado. Hashes legados, como bcrypt, SHA-256, PBKDF2 e crypt(3), continuam válidos e são promovidos para Argon2id no primeiro login.
 
 Proteja o arquivo de exportação da mesma forma que protegeria o banco de dados, pois ele contém hashes de senhas e ciphertext de recuperação.
 
