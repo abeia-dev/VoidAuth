@@ -26,6 +26,7 @@ import dev.voidauth.core.VoidAuthIdentityMode;
 import dev.voidauth.core.VoidAuthImpersonationTicket;
 import dev.voidauth.core.VoidAuthSessionStore;
 import dev.voidauth.core.VoidAuthStorageConfig;
+import dev.voidauth.core.VoidAuthConfigMigrator;
 import dev.voidauth.api.VoidAuthApi;
 import dev.voidauth.api.VoidAuthEventBus;
 import dev.voidauth.api.VoidAuthPreLoginEvent;
@@ -194,6 +195,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             return;
         }
         try {
+            // Migrates config.yml against the shipped template before anything reads it; fail-safe.
+            VoidAuthConfigMigrator.migrate(getDataFolder().toPath(), getDescription().getVersion());
             var storage = VoidAuthStorageConfig.load(getDataFolder().toPath());
             accounts = storage.open(getDataFolder().toPath(), System.getenv());
             runtimeConfig = new VoidAuthRuntimeConfig.Holder();
@@ -313,6 +316,51 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             getLogger().warning("VoidAuth anti-abuse could not start (checks disabled, "
                     + "authentication unaffected): " + t);
         }
+    }
+
+    /**
+     * Synchronizes the stored name of a verified original (premium) account with the nickname
+     * Mojang currently reports (config: authentication.rename-original-nick). Runs on the join
+     * worker; any failure is logged in English and never blocks the login. Call only after a
+     * cryptographic Mojang verification succeeded for this UUID: unverified, premium-pending and
+     * offline (pirate) sessions are never renamed.
+     */
+    private void syncPremiumName(Player player, UUID premiumUuid) {
+        if (!originalRenameEnabled()) return;
+        String verifiedName = player.getName();
+        try {
+            var outcome = new dev.voidauth.core.VoidAuthPremiumNameService(accounts)
+                    .sync(premiumUuid, verifiedName);
+            switch (outcome.outcome()) {
+                case RENAMED -> getLogger().info("VoidAuth: original account " + premiumUuid
+                        + " renamed to " + verifiedName + " after Mojang verification.");
+                case NAME_TAKEN -> getLogger().warning("VoidAuth: original account rename skipped for "
+                        + premiumUuid + ": the name " + verifiedName
+                        + " already belongs to another account. No account was modified.");
+                default -> { return; }
+            }
+            boolean renamed = outcome.outcome()
+                    == dev.voidauth.core.VoidAuthPremiumNameService.Outcome.RENAMED;
+            UUID token = connectionTokens.get(player.getUniqueId());
+            Bukkit.getScheduler().runTask(this, () -> {
+                if (!token.equals(connectionTokens.get(player.getUniqueId())) || !player.isOnline()) return;
+                try {
+                    player.sendMessage(messages.get(renamed ? "premium-name-updated" : "premium-name-conflict")
+                            .replace("{old}", outcome.previousName())
+                            .replace("{new}", outcome.requestedName()));
+                } catch (RuntimeException ex) {
+                    // The language bundle may not carry the rename keys yet; never block the join.
+                }
+            });
+        } catch (Exception ex) {
+            getLogger().warning("VoidAuth: original account rename could not be applied; the login continues.");
+        }
+    }
+
+    /** Reads {@code authentication.rename-original-nick}; missing values keep the default (enabled). */
+    private boolean originalRenameEnabled() {
+        return dev.voidauth.core.VoidAuthPremiumNameService.renameEnabled(
+                getDataFolder().toPath().resolve("config.yml"));
     }
 
     /** Best-effort path of the jar this plugin was loaded from; null when it cannot be determined. */
@@ -1761,6 +1809,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 } else if (identityMode == VoidAuthIdentityMode.ONLINE || premium != null) {
                     var resolvedPremium = new VoidAuthPremiumAccountService(accounts, Clock.systemUTC())
                             .resolve(premium == null ? uuid : premium.uuid(), player.getName());
+                    // The Mojang proof above succeeded for this UUID: sync the stored account
+                    // name with the verified nickname. Failures never block the login.
+                    syncPremiumName(player, premium == null ? uuid : premium.uuid());
                     accountUuid = resolvedPremium.accountUuid();
                     premiumAuto = resolvedPremium.automatic();
                     registered = accounts.find(accountUuid)
