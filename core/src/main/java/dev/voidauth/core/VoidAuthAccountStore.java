@@ -312,6 +312,33 @@ public final class VoidAuthAccountStore implements AutoCloseable {
         }
     }
 
+    /**
+     * Shared connection pool, used by companion stores that keep their tables in the same
+     * database (for example the anti-abuse counters).
+     */
+    public javax.sql.DataSource dataSource() {
+        return pool;
+    }
+
+    /**
+     * True when the account belongs to a premium/original player.
+     *
+     * <p>Premium and original accounts are exempt from the anti-abuse account limit: they were
+     * created by the platform itself and never belong to an address that farms accounts.</p>
+     */
+    public boolean isPremiumOrOriginal(UUID accountUuid) throws SQLException {
+        if (accountUuid == null) return false;
+        try (Connection connection = pool.getConnection();
+                PreparedStatement query = connection.prepareStatement(
+                        "SELECT 1 FROM premium_auto_accounts WHERE account_uuid = ? "
+                                + "UNION SELECT 1 FROM account_identities WHERE kind = 'JAVA_PREMIUM' "
+                                + "AND account_uuid = ? LIMIT 1")) {
+            query.setString(1, accountUuid.toString());
+            query.setString(2, accountUuid.toString());
+            try (ResultSet row = query.executeQuery()) { return row.next(); }
+        }
+    }
+
     public boolean insert(VoidAuthAccount account) throws SQLException {
         return insert(account, null, null);
     }
