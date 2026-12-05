@@ -54,12 +54,19 @@ public final class VoidAuthAuthService {
         var account = accounts.find(uuid);
         if (account.isEmpty()) return Result.NOT_REGISTERED;
         VoidAuthAccount current = account.get();
-        if (!passwords.verify(password, current.passwordHash())) return Result.INVALID_PASSWORD;
-        if (passwords.needsRehash(current.passwordHash())) {
+        // Imported accounts still carry their legacy hash (bcrypt, unsalted SHA, crypt(3)...):
+        // it verifies once and the account is then upgraded to Argon2id below.
+        if (!passwords.verify(password, current.passwordHash())
+                && !VoidAuthLegacyHash.verify(password, current.passwordHash())) {
+            return Result.INVALID_PASSWORD;
+        }
+        if (VoidAuthLegacyHash.needsRehash(current.passwordHash(), passwords)) {
             if (!accounts.updateHash(uuid, current.passwordHash(), passwords.hash(password))) {
                 var latest = accounts.find(uuid);
                 if (latest.isEmpty()) return Result.NOT_REGISTERED;
-                return passwords.verify(password, latest.get().passwordHash()) ? Result.SUCCESS : Result.INVALID_PASSWORD;
+                String now = latest.get().passwordHash();
+                return passwords.verify(password, now) || VoidAuthLegacyHash.verify(password, now)
+                        ? Result.SUCCESS : Result.INVALID_PASSWORD;
             }
         }
         return Result.SUCCESS;
