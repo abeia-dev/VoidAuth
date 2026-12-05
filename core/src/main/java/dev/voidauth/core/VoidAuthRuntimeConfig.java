@@ -24,17 +24,22 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>{@code authentication.login-timeout-seconds}</li>
  *   <li>{@code authentication.success-sound}</li>
+ *   <li>{@code authentication.auto-login-offline}</li>
  *   <li>{@code authentication.rate-limit.maximum-failures}</li>
  *   <li>{@code authentication.rate-limit.window-seconds}</li>
  *   <li>{@code authentication.rate-limit.cooldown-seconds}</li>
  *   <li>{@code connections.maximum-per-ip}</li>
+ *   <li>{@code sessoes.piratas}</li>
  * </ul>
  */
 public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound,
-        int maximumFailures, int windowSeconds, int cooldownSeconds, int maximumPerIp) {
+        int maximumFailures, int windowSeconds, int cooldownSeconds, int maximumPerIp,
+        boolean autoLoginOffline, boolean pirateSessions) {
 
     public static final int DEFAULT_LOGIN_TIMEOUT_SECONDS = 45;
     public static final String DEFAULT_SUCCESS_SOUND = "minecraft:entity.player.levelup";
+    public static final boolean DEFAULT_AUTO_LOGIN_OFFLINE = true;
+    public static final boolean DEFAULT_PIRATE_SESSIONS = true;
     public static final int DEFAULT_MAXIMUM_FAILURES = 1;
     public static final int DEFAULT_WINDOW_SECONDS = 300;
     public static final int DEFAULT_COOLDOWN_SECONDS = 1;
@@ -57,6 +62,21 @@ public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound
 
     /** Shared mapper; Jackson mappers are thread safe once configured. */
     private static final ObjectMapper MAPPER = new ObjectMapper(new YAMLFactory());
+
+    /** Source-compatible constructor: the offline auto-login grant defaults to enabled. */
+    public VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound,
+            int maximumFailures, int windowSeconds, int cooldownSeconds, int maximumPerIp) {
+        this(loginTimeoutSeconds, successSound, maximumFailures, windowSeconds, cooldownSeconds,
+                maximumPerIp, DEFAULT_AUTO_LOGIN_OFFLINE, DEFAULT_PIRATE_SESSIONS);
+    }
+
+    /** Source-compatible constructor: {@code sessoes.piratas} keeps its default (enabled). */
+    public VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound,
+            int maximumFailures, int windowSeconds, int cooldownSeconds, int maximumPerIp,
+            boolean autoLoginOffline) {
+        this(loginTimeoutSeconds, successSound, maximumFailures, windowSeconds, cooldownSeconds,
+                maximumPerIp, autoLoginOffline, DEFAULT_PIRATE_SESSIONS);
+    }
 
     public VoidAuthRuntimeConfig {
         if (loginTimeoutSeconds < MIN_LOGIN_TIMEOUT_SECONDS || loginTimeoutSeconds > MAX_LOGIN_TIMEOUT_SECONDS) {
@@ -86,7 +106,7 @@ public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound
     public static VoidAuthRuntimeConfig defaults() {
         return new VoidAuthRuntimeConfig(DEFAULT_LOGIN_TIMEOUT_SECONDS, DEFAULT_SUCCESS_SOUND,
                 DEFAULT_MAXIMUM_FAILURES, DEFAULT_WINDOW_SECONDS, DEFAULT_COOLDOWN_SECONDS,
-                DEFAULT_MAXIMUM_PER_IP);
+                DEFAULT_MAXIMUM_PER_IP, DEFAULT_AUTO_LOGIN_OFFLINE, DEFAULT_PIRATE_SESSIONS);
     }
 
     /**
@@ -110,6 +130,13 @@ public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound
                 "authentication.login-timeout-seconds");
         String sound = readString(authentication, "success-sound", DEFAULT_SUCCESS_SOUND,
                 "authentication.success-sound");
+        boolean autoLoginOffline = readBoolean(authentication, "auto-login-offline",
+                DEFAULT_AUTO_LOGIN_OFFLINE, "authentication.auto-login-offline");
+        // Fail-safe by design: a missing, non-mapping or non-boolean value keeps pirate sessions
+        // enabled, so a broken config can never silently lock players out of automatic login.
+        JsonNode sessoes = root.path("sessoes");
+        if (!sessoes.isObject()) sessoes = MissingNode.getInstance();
+        boolean pirateSessions = readBooleanOrDefault(sessoes, "piratas", DEFAULT_PIRATE_SESSIONS);
         int maximumFailures = readInt(rateLimit, "maximum-failures", DEFAULT_MAXIMUM_FAILURES,
                 "authentication.rate-limit.maximum-failures");
         int window = readInt(rateLimit, "window-seconds", DEFAULT_WINDOW_SECONDS,
@@ -121,7 +148,7 @@ public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound
 
         try {
             return new VoidAuthRuntimeConfig(loginTimeout, sound, maximumFailures, window, cooldown,
-                    maximumPerIp);
+                    maximumPerIp, autoLoginOffline, pirateSessions);
         } catch (IllegalArgumentException ex) {
             throw new IOException("Invalid VoidAuth runtime configuration: " + ex.getMessage(), ex);
         }
@@ -179,6 +206,21 @@ public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound
         if (node.isMissingNode()) return defaultValue;
         if (!node.isTextual()) throw new IOException(path + " must be text");
         return node.textValue();
+    }
+
+    private static boolean readBoolean(JsonNode parent, String key, boolean defaultValue, String path)
+            throws IOException {
+        JsonNode node = parent.path(key);
+        if (node.isMissingNode()) return defaultValue;
+        if (!node.isBoolean()) throw new IOException(path + " must be true or false");
+        return node.booleanValue();
+    }
+
+    /** Fail-safe boolean read: anything that is not a real boolean falls back to the default. */
+    private static boolean readBooleanOrDefault(JsonNode parent, String key, boolean defaultValue) {
+        JsonNode node = parent.path(key);
+        if (!node.isBoolean()) return defaultValue;
+        return node.booleanValue();
     }
 
     private static String validateSound(String sound) {

@@ -205,7 +205,8 @@ public final class VoidAuthFabric implements ModInitializer {
                 recovery = new VoidAuthRecoveryService(accounts, sessions, passwords, policy,
                         new VoidAuthRecoveryCrypto(recoveryKey, new java.security.SecureRandom()),
                         Clock.systemUTC(), new java.security.SecureRandom());
-                autoLogin = new VoidAuthAutoLoginService(accounts, sessions, Clock.systemUTC(), recoveryKey);
+                autoLogin = new VoidAuthAutoLoginService(accounts, sessions, Clock.systemUTC(), recoveryKey,
+                        runtime.autoLoginOffline());
                 Arrays.fill(recoveryKey, (byte) 0);
                 messages = VoidAuthI18n.load(folder);
                 api = new VoidAuthApi(accounts, sessions);

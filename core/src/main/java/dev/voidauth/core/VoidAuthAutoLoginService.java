@@ -11,7 +11,17 @@ import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-/** An offline player's password login grants at most 24 hours for one account and IP. */
+/**
+ * Persistent auto-login grants for offline ("pirata") accounts: a password login grants at most
+ * 24 hours for one account and IP.
+ *
+ * <p>The grant can be switched off (config key {@code authentication.auto-login-offline}, enabled by
+ * default). While disabled, {@link #remember} never writes a grant and {@link #eligible} never honors
+ * one, so every offline reconnect requires the password again. Existing database grants are left
+ * untouched and simply ignored; they become usable again if the option is turned back on.
+ * Premium/original logins and the administrative last-IP tracking ({@link #recordLoginIp} and
+ * {@link #namesByIp}) are unaffected either way.</p>
+ */
 public final class VoidAuthAutoLoginService {
     public static final class LoginProof {
         private final UUID accountUuid;
@@ -29,15 +39,65 @@ public final class VoidAuthAutoLoginService {
     private final VoidAuthSessionStore sessions;
     private final Clock clock;
     private final byte[] key;
+    private volatile boolean autoLoginOffline;
+    private volatile boolean pirateSessions;
 
+    /** Convenience constructor with both offline grant flags enabled (the default behavior). */
     public VoidAuthAutoLoginService(VoidAuthAccountStore accounts, VoidAuthSessionStore sessions,
             Clock clock, byte[] serverKey) {
+        this(accounts, sessions, clock, serverKey, true, true);
+    }
+
+    /** Convenience constructor keeping {@code authentication.auto-login-offline} enabled. */
+    public VoidAuthAutoLoginService(VoidAuthAccountStore accounts, VoidAuthSessionStore sessions,
+            Clock clock, byte[] serverKey, boolean pirateSessions) {
+        this(accounts, sessions, clock, serverKey, true, pirateSessions);
+    }
+
+    public VoidAuthAutoLoginService(VoidAuthAccountStore accounts, VoidAuthSessionStore sessions,
+            Clock clock, byte[] serverKey, boolean autoLoginOffline, boolean pirateSessions) {
         if (accounts == null || sessions == null || clock == null || serverKey == null || serverKey.length != 32)
             throw new IllegalArgumentException("Invalid automatic login configuration");
         this.accounts = accounts;
         this.sessions = sessions;
         this.clock = clock;
         this.key = serverKey.clone();
+        this.autoLoginOffline = autoLoginOffline;
+        this.pirateSessions = pirateSessions;
+    }
+
+    /** True while {@code authentication.auto-login-offline} allows the grant (default enabled). */
+    public boolean isAutoLoginOffline() {
+        return autoLoginOffline;
+    }
+
+    /**
+     * Enables or disables the persistent grant at runtime (Paper: {@code /voidauth reload}).
+     * Disabling never deletes stored grants; it only stops writing new ones and honoring existing
+     * ones. Premium/original accounts never use this grant and are unaffected either way.
+     */
+    public void setAutoLoginOffline(boolean autoLoginOffline) {
+        this.autoLoginOffline = autoLoginOffline;
+    }
+
+    /** True while {@code sessoes.piratas} allows the persistent offline grant (default enabled). */
+    public boolean isPirateSessions() {
+        return pirateSessions;
+    }
+
+    /**
+     * Enables or disables the persistent grant for pirate (offline) accounts at runtime (config key
+     * {@code sessoes.piratas}, Paper: {@code /voidauth reload}). Disabling never deletes stored
+     * grants; it only stops writing new ones and honoring existing ones. Premium/original accounts
+     * never use this grant and are unaffected either way.
+     */
+    public void setPirateSessions(boolean pirateSessions) {
+        this.pirateSessions = pirateSessions;
+    }
+
+    /** The persistent offline grant is active only when both switches are on. */
+    private boolean pirateSessionsEnabled() {
+        return autoLoginOffline && pirateSessions;
     }
 
     /** Call only after a successful password login or registration. */
@@ -54,7 +114,7 @@ public final class VoidAuthAutoLoginService {
     }
 
     public boolean remember(LoginProof proof) throws SQLException {
-        if (proof == null || !proof.offline) return false;
+        if (proof == null || !pirateSessionsEnabled() || !proof.offline) return false;
         var account = accounts.find(proof.accountUuid);
         if (account.isEmpty()) return false;
         return accounts.rememberTrust(proof.accountUuid, tag("ip", proof.address),
@@ -79,6 +139,7 @@ public final class VoidAuthAutoLoginService {
 
     /** Reading this grant never extends its expiry. The platform must still bind a live session. */
     public boolean eligible(UUID uuid, String address) throws SQLException {
+        if (!pirateSessionsEnabled()) return false;
         if (!sessions.isPendingOffline(uuid, address)) return false;
         var accountUuid = sessions.accountUuid(uuid);
         if (accountUuid.isEmpty()) return false;

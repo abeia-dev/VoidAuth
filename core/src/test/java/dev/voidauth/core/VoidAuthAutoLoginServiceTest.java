@@ -111,4 +111,116 @@ final class VoidAuthAutoLoginServiceTest {
             assertTrue(accounts.trust(uuid).isEmpty());
         }
     }
+
+    @Test void disabledAutoLoginWritesNoGrantAndNeverAuthenticatesOfflinePlayers() throws Exception {
+        UUID uuid = UUID.randomUUID();
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        Clock clock = Clock.fixed(Instant.parse("2026-11-28T00:00:00Z"), ZoneOffset.UTC);
+        try (var accounts = VoidAuthAccountStore.sqlite(directory.resolve("disabled.db"), 1)) {
+            var sessions = new VoidAuthSessionStore(clock, Duration.ofMinutes(5));
+            var auth = new VoidAuthAuthService(accounts, new VoidAuthPasswordStorage(8192, 1, 1), clock);
+            var auto = new VoidAuthAutoLoginService(accounts, sessions, clock, key, false);
+            assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.register(uuid, "PirataPlayer",
+                    "first-secret".toCharArray(), "first-secret".toCharArray()));
+            sessions.begin(uuid, "192.0.2.1", VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+            assertTrue(sessions.authenticate(uuid, "192.0.2.1"));
+            var proof = auto.capture(uuid, "192.0.2.1").orElseThrow();
+            sessions.disconnect(uuid);
+            assertFalse(auto.remember(uuid, "192.0.2.1"));
+            assertFalse(auto.remember(proof));
+            assertTrue(accounts.trust(uuid).isEmpty());
+            sessions.begin(uuid, "192.0.2.1", VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+            assertFalse(auto.eligible(uuid, "192.0.2.1"));
+            assertFalse(auto.eligible(uuid, "192.0.2.2"));
+            // last-IP recording for the admin dupeip check keeps working while disabled
+            assertTrue(auto.recordLoginIp(proof));
+            assertEquals(java.util.List.of("PirataPlayer"), auto.namesByIp("192.0.2.1"));
+            // premium/original sessions never used the offline grant and stay unaffected
+            sessions.begin(uuid, "192.0.2.1", VoidAuthSessionStore.Identity.JAVA_PREMIUM);
+            assertTrue(sessions.authenticate(uuid, "192.0.2.1"));
+            assertFalse(auto.remember(uuid, "192.0.2.1"));
+            assertTrue(accounts.trust(uuid).isEmpty());
+        }
+    }
+
+    @Test void disabledAutoLoginGatesExistingGrantsAtReadTime() throws Exception {
+        UUID uuid = UUID.randomUUID();
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        Clock clock = Clock.fixed(Instant.parse("2026-11-28T00:00:00Z"), ZoneOffset.UTC);
+        try (var accounts = VoidAuthAccountStore.sqlite(directory.resolve("gated.db"), 1)) {
+            var sessions = new VoidAuthSessionStore(clock, Duration.ofMinutes(5));
+            var auth = new VoidAuthAuthService(accounts, new VoidAuthPasswordStorage(8192, 1, 1), clock);
+            assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.register(uuid, "GatedPlayer",
+                    "first-secret".toCharArray(), "first-secret".toCharArray()));
+            sessions.begin(uuid, "192.0.2.7", VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+            assertTrue(sessions.authenticate(uuid, "192.0.2.7"));
+            var enabled = new VoidAuthAutoLoginService(accounts, sessions, clock, key);
+            assertTrue(enabled.remember(uuid, "192.0.2.7"));
+            assertFalse(accounts.trust(uuid).isEmpty());
+            sessions.begin(uuid, "192.0.2.7", VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+            var disabled = new VoidAuthAutoLoginService(accounts, sessions, clock, key, false);
+            assertFalse(disabled.eligible(uuid, "192.0.2.7"));
+            // the same stored grant is honored again once the option is re-enabled
+            assertTrue(enabled.eligible(uuid, "192.0.2.7"));
+        }
+    }
+
+    @Test void runtimeToggleAppliesImmediatelyLikePaperReload() throws Exception {
+        UUID uuid = UUID.randomUUID();
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        Clock clock = Clock.fixed(Instant.parse("2026-11-28T00:00:00Z"), ZoneOffset.UTC);
+        try (var accounts = VoidAuthAccountStore.sqlite(directory.resolve("toggle.db"), 1)) {
+            var sessions = new VoidAuthSessionStore(clock, Duration.ofMinutes(5));
+            var auth = new VoidAuthAuthService(accounts, new VoidAuthPasswordStorage(8192, 1, 1), clock);
+            var auto = new VoidAuthAutoLoginService(accounts, sessions, clock, key);
+            assertTrue(auto.isAutoLoginOffline());
+            assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.register(uuid, "TogglePlayer",
+                    "first-secret".toCharArray(), "first-secret".toCharArray()));
+            sessions.begin(uuid, "192.0.2.9", VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+            assertTrue(sessions.authenticate(uuid, "192.0.2.9"));
+            var proof = auto.capture(uuid, "192.0.2.9").orElseThrow();
+            sessions.disconnect(uuid);
+
+            auto.setAutoLoginOffline(false);
+            assertFalse(auto.isAutoLoginOffline());
+            assertFalse(auto.remember(proof));
+            assertTrue(accounts.trust(uuid).isEmpty());
+            sessions.begin(uuid, "192.0.2.9", VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+            assertFalse(auto.eligible(uuid, "192.0.2.9"));
+            // dupeip tracking is independent of the toggle
+            assertTrue(auto.recordLoginIp(proof));
+            assertEquals(java.util.List.of("TogglePlayer"), auto.namesByIp("192.0.2.9"));
+
+            auto.setAutoLoginOffline(true);
+            assertTrue(auto.isAutoLoginOffline());
+            assertTrue(auto.remember(proof));
+            sessions.begin(uuid, "192.0.2.9", VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+            assertTrue(auto.eligible(uuid, "192.0.2.9"));
+        }
+    }
+
+    @Test void enabledAutoLoginOfflineKeepsCurrentBehavior() throws Exception {
+        UUID uuid = UUID.randomUUID();
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        Clock clock = Clock.fixed(Instant.parse("2026-11-28T00:00:00Z"), ZoneOffset.UTC);
+        try (var accounts = VoidAuthAccountStore.sqlite(directory.resolve("piratas-on.db"), 1)) {
+            var sessions = new VoidAuthSessionStore(clock, Duration.ofMinutes(5));
+            var auth = new VoidAuthAuthService(accounts, new VoidAuthPasswordStorage(8192, 1, 1), clock);
+            var auto = new VoidAuthAutoLoginService(accounts, sessions, clock, key, true);
+            assertTrue(auto.isAutoLoginOffline());
+            assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.register(uuid, "PirataOn",
+                    "first-secret".toCharArray(), "first-secret".toCharArray()));
+            sessions.begin(uuid, "192.0.2.6", VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+            assertTrue(sessions.authenticate(uuid, "192.0.2.6"));
+            assertTrue(auto.remember(uuid, "192.0.2.6"));
+            assertFalse(accounts.trust(uuid).isEmpty());
+            sessions.begin(uuid, "192.0.2.6", VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+            assertTrue(auto.eligible(uuid, "192.0.2.6"));
+            assertFalse(auto.eligible(uuid, "192.0.2.7"));
+        }
+    }
 }

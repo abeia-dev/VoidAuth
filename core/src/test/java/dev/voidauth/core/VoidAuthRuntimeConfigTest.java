@@ -18,12 +18,14 @@ final class VoidAuthRuntimeConfigTest {
         assertEquals(300, config.windowSeconds());
         assertEquals(1, config.cooldownSeconds());
         assertEquals(5, config.maximumPerIp());
+        assertTrue(config.autoLoginOffline());
     }
 
     @Test void defaultsFactoryMatchesShippedValues() {
         var config = VoidAuthRuntimeConfig.defaults();
         assertEquals(VoidAuthRuntimeConfig.DEFAULT_LOGIN_TIMEOUT_SECONDS, config.loginTimeoutSeconds());
         assertEquals(VoidAuthRuntimeConfig.DEFAULT_SUCCESS_SOUND, config.successSound());
+        assertEquals(VoidAuthRuntimeConfig.DEFAULT_AUTO_LOGIN_OFFLINE, config.autoLoginOffline());
         assertEquals(VoidAuthRuntimeConfig.DEFAULT_MAXIMUM_FAILURES, config.maximumFailures());
         assertEquals(VoidAuthRuntimeConfig.DEFAULT_WINDOW_SECONDS, config.windowSeconds());
         assertEquals(VoidAuthRuntimeConfig.DEFAULT_COOLDOWN_SECONDS, config.cooldownSeconds());
@@ -35,6 +37,7 @@ final class VoidAuthRuntimeConfigTest {
                 authentication:
                   login-timeout-seconds: 120
                   success-sound: minecraft:block.note_block.pling
+                  auto-login-offline: false
                   rate-limit:
                     maximum-failures: 7
                     window-seconds: 600
@@ -44,6 +47,7 @@ final class VoidAuthRuntimeConfigTest {
                 """));
         assertEquals(120, config.loginTimeoutSeconds());
         assertEquals("minecraft:block.note_block.pling", config.successSound());
+        assertFalse(config.autoLoginOffline());
         assertEquals(7, config.maximumFailures());
         assertEquals(600, config.windowSeconds());
         assertEquals(90, config.cooldownSeconds());
@@ -148,9 +152,23 @@ final class VoidAuthRuntimeConfigTest {
         assertEquals(config, VoidAuthRuntimeConfig.defaults());
         assertEquals(config.hashCode(), VoidAuthRuntimeConfig.defaults().hashCode());
         assertThrows(IllegalArgumentException.class,
-                () -> new VoidAuthRuntimeConfig(1, "NONE", 3, 300, 30, 5));
+                () -> new VoidAuthRuntimeConfig(1, "NONE", 3, 300, 30, 5, true));
         assertThrows(IllegalArgumentException.class,
-                () -> new VoidAuthRuntimeConfig(45, "  ", 3, 300, 30, 5));
+                () -> new VoidAuthRuntimeConfig(45, "  ", 3, 300, 30, 5, true));
+    }
+
+    @Test void parsesAutoLoginOfflineTrueFalseMissingAndInvalid() throws Exception {
+        assertTrue(VoidAuthRuntimeConfig.load(write(
+                "authentication:\n  auto-login-offline: true\n")).autoLoginOffline());
+        assertFalse(VoidAuthRuntimeConfig.load(write(
+                "authentication:\n  auto-login-offline: false\n")).autoLoginOffline());
+        // missing key keeps offline auto-login enabled (the shipped default)
+        assertTrue(VoidAuthRuntimeConfig.load(write("language: pt-BR\n")).autoLoginOffline());
+        // a non-boolean value is rejected like every other authentication key
+        assertThrows(IOException.class, () -> VoidAuthRuntimeConfig.load(write(
+                "authentication:\n  auto-login-offline: banana\n")));
+        assertEquals(VoidAuthRuntimeConfig.DEFAULT_AUTO_LOGIN_OFFLINE,
+                VoidAuthRuntimeConfig.defaults().autoLoginOffline());
     }
 
     private Path write(String yaml) throws IOException {
