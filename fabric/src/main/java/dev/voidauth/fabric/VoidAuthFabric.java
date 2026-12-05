@@ -175,6 +175,10 @@ public final class VoidAuthFabric implements ModInitializer {
         ServerLifecycleEvents.SERVER_STARTING.register(server -> {
             Path folder = FabricLoader.getInstance().getConfigDir().resolve("voidauth");
             try {
+                // Migrates config.yml against the shipped template before anything reads it; fail-safe.
+                VoidAuthConfigMigrator.migrate(folder,
+                        FabricLoader.getInstance().getModContainer("voidauth")
+                                .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("0.0.0"));
                 var config = VoidAuthStorageConfig.load(folder);
                 accounts = config.open(folder, System.getenv());
                 identityMode = VoidAuthIdentityMode.load(folder.resolve("config.yml"));
