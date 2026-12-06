@@ -178,10 +178,10 @@ Crie o banco e o usuário antes de iniciar o servidor: o VoidAuth cria as tabela
 | `/logout` | `sair` | — |
 | `/changepassword <atual> <nova> <nova>` | `changepass`, `mudarsenha` | — |
 | `/unregister <senha> <senha>` | — | `voidauth.command.unregister` |
-| `/2fa <setup\|confirm\|recover>` | `recovery` | — |
+| `/2fa <setup\|confirm\|cancel [player]\|recover>` | `recovery` | — |
 | `/premium` | — | — |
-| `/forcelogin <nick>` | — | `voidauth.impersonate` |
-| `/voidauth <status\|reload\|debug\|admin\|verify\|delete\|dupeip\|export\|import>` | — | `voidauth.admin` |
+| `/forcelogin [pirata\|original\|bedrock] <nick>` | — | `voidauth.impersonate` |
+| `/voidauth <status\|reload\|debug\|admin\|verify\|forcelogin\|delete\|dupeip\|export\|import>` | — | `voidauth.admin` |
 | `/voidauth update [download\|authorize\|revoke\|apply]` | - | `voidauth.command.update` |
 
 ## Permissões

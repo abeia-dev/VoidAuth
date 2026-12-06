@@ -4,6 +4,7 @@
 .tools/
 build/
 **/build/
+bin/
 *.log
 *.class
 *.md
