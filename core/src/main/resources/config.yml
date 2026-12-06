@@ -238,3 +238,15 @@ anti-abuso:
     janela-segundos: 60
     # BLOQUEAR (padrão) ou SOMENTE_AVISO.
     comportamento: BLOQUEAR
+
+
+# ============================================================
+# Impersonação administrativa (Paper: /forcelogin).
+# ============================================================
+impersonacao:
+  # Validade do bilhete de impersonação, em segundos (10 a 3600).
+  # Depois de "/voidauth forcelogin [pirata|original|bedrock] <nick>"
+  # (ou "/forcelogin [tipo] <nick>"), o jogador precisa reconectar
+  # com esse nick dentro do prazo. O bilhete vale uma única vez,
+  # é preso ao nick e expira sozinho.
+  validade-segundos: 60

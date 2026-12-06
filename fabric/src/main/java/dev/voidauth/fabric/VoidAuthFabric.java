@@ -154,7 +154,12 @@ public final class VoidAuthFabric implements ModInitializer {
                             net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN))
                     .then(net.minecraft.commands.Commands.argument("player", StringArgumentType.word())
                             .executes(context -> forceLogin(context.getSource(),
-                                    StringArgumentType.getString(context, "player")))));
+                                    StringArgumentType.getString(context, "player"))))
+                    // Typed variants are Paper-only (ticket impersonation); explain instead of
+                    // failing with a raw brigadier "unknown argument" error.
+                    .then(typedForceloginBranch("pirata"))
+                    .then(typedForceloginBranch("original"))
+                    .then(typedForceloginBranch("bedrock")));
             dispatcher.register(net.minecraft.commands.Commands.literal("voidauth")
                     .requires(source -> source.getEntity() == null)
                     .then(net.minecraft.commands.Commands.literal("status").executes(context -> {
@@ -417,6 +422,8 @@ public final class VoidAuthFabric implements ModInitializer {
             }
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            // An unconfirmed 2FA enrollment must never outlive its session: drop the QR map.
+            VoidAuthFabricQrMap.discardEnrollment(handler.player, recovery);
             UUID token = connectionTokens.remove(handler.player.getUUID());
             if (token != null && connectionLimiter != null) connectionLimiter.release(token);
             mixedPremiumSessions.remove(handler.player.getUUID());
@@ -953,6 +960,18 @@ public final class VoidAuthFabric implements ModInitializer {
         return 1;
     }
 
+    /** Branch of {@code /forcelogin <tipo> <nick>} that rejects Paper-only typed variants. */
+    private com.mojang.brigadier.builder.LiteralArgumentBuilder<net.minecraft.commands.CommandSourceStack>
+            typedForceloginBranch(String kind) {
+        return net.minecraft.commands.Commands.literal(kind)
+                .then(net.minecraft.commands.Commands.argument("player", StringArgumentType.word())
+                        .executes(context -> {
+                            context.getSource().sendFailure(Component.literal(
+                                    messages.get("forcelogin-typed-unsupported")));
+                            return 0;
+                        }));
+    }
+
     private int forceLogin(net.minecraft.commands.CommandSourceStack source, String name) {
         MinecraftServer currentServer = server;
         if (currentServer == null || sessions == null || accounts == null || passwordWorkers == null) {
@@ -1239,6 +1258,16 @@ public final class VoidAuthFabric implements ModInitializer {
             return;
         }
         String action = parts[1].toLowerCase(Locale.ROOT);
+        if (action.equals("cancel")) {
+            if (parts.length > 3) {
+                handler.player.sendSystemMessage(Component.literal(messages.get("2fa-invalid-arguments")));
+                return;
+            }
+            // A pure cleanup: no worker thread, no database, and no login requirement,
+            // so a stuck QR map can always be released.
+            processEnrollmentCancel(handler, parts.length == 3 ? parts[2] : null);
+            return;
+        }
         int expected = action.equals("setup") ? 2 : action.equals("confirm") ? 3
                 : action.equals("recover") ? 5 : -1;
         if (parts.length != expected) {
@@ -1284,7 +1313,7 @@ public final class VoidAuthFabric implements ModInitializer {
                     try {
                         if (connections.get(uuid) != handler) return;
                         if (result instanceof VoidAuthRecoveryService.Enrollment enrollment) {
-                            int mapId = VoidAuthFabricQrMap.give(handler.player, enrollment.uri(), messages);
+                            int mapId = VoidAuthFabricQrMap.give(handler.player, enrollment.uri(), messages, server);
                             if (mapId < 0) {
                                 handler.player.sendSystemMessage(Component.literal(messages.get("2fa-map-hand-not-empty")));
                                 return;
@@ -1317,6 +1346,53 @@ public final class VoidAuthFabric implements ModInitializer {
             for (char[] secret : secrets) Arrays.fill(secret, '\0');
             busy.remove(uuid);
             handler.player.sendSystemMessage(Component.literal(messages.get("2fa-authentication-busy")));
+        }
+    }
+
+    /**
+     * Cancels a pending 2FA enrollment and removes its QR map.
+     *
+     * <p>{@code /2fa cancel} aborts the sender's own setup; with {@code /2fa cancel <nick>}
+     * an operator may abort the setup of another online player. Nothing is registered and
+     * stacks that are not VoidAuth QR maps are never touched.</p>
+     */
+    private void processEnrollmentCancel(ServerGamePacketListenerImpl handler, String targetName) {
+        net.minecraft.server.level.ServerPlayer requester = handler.player;
+        if (targetName == null) {
+            VoidAuthRecoveryService.Result result =
+                    VoidAuthFabricQrMap.cancelEnrollment(requester, recovery);
+            if (result == VoidAuthRecoveryService.Result.SUCCESS)
+                requester.sendSystemMessage(Component.literal(messages.get("2fa-cancelled")));
+            else if (result == VoidAuthRecoveryService.Result.BUSY)
+                requester.sendSystemMessage(Component.literal(messages.get("2fa-operation-busy")));
+            else requester.sendSystemMessage(Component.literal(messages.get("2fa-cancel-nothing")));
+            return;
+        }
+        if (!requester.createCommandSourceStack().permissions().hasPermission(
+                net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN)) {
+            requester.sendSystemMessage(Component.literal(messages.get("2fa-usage")));
+            return;
+        }
+        net.minecraft.server.level.ServerPlayer target =
+                server == null ? null : server.getPlayerList().getPlayerByName(targetName);
+        if (target == null) {
+            requester.sendSystemMessage(Component.literal(messages.get("command-player-not-online")));
+            return;
+        }
+        VoidAuthRecoveryService.Result result =
+                VoidAuthFabricQrMap.cancelEnrollment(target, recovery);
+        if (result == VoidAuthRecoveryService.Result.SUCCESS) {
+            target.sendSystemMessage(Component.literal(messages.get("2fa-cancelled")));
+            requester.sendSystemMessage(Component.literal(messages.get("2fa-cancelled-other")
+                    .replace("{player}", target.getGameProfile().name())));
+            System.getLogger("VoidAuth").log(System.Logger.Level.INFO,
+                    requester.getGameProfile().name() + " cancelled the 2FA enrollment of "
+                            + target.getGameProfile().name() + ".");
+        } else if (result == VoidAuthRecoveryService.Result.BUSY) {
+            requester.sendSystemMessage(Component.literal(messages.get("2fa-operation-busy")));
+        } else {
+            requester.sendSystemMessage(Component.literal(messages.get("2fa-cancel-other-nothing")
+                    .replace("{player}", target.getGameProfile().name())));
         }
     }
 

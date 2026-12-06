@@ -31,10 +31,10 @@ commands:
     permission: voidauth.use.unregister
   2fa:
     aliases: [recovery]
-    usage: /2fa <setup|confirm <code>|recover <code> <new-password> <new-password>>
+    usage: /2fa <setup|confirm <code>|cancel [player]|recover <code> <new-password> <new-password>>
     permission: voidauth.use.2fa
   forcelogin:
-    usage: /forcelogin <nick>
+    usage: /forcelogin [pirata|original|bedrock] <nick>
     permission: voidauth.impersonate
   premium:
     usage: /premium

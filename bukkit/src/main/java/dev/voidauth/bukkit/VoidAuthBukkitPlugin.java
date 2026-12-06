@@ -134,7 +134,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private final java.util.Map<UUID, PreJoinAttempt> preJoinAttempts = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<UUID, PreJoinTicket> preJoinTickets = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Set<UUID> forcedPreJoin = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    private static final Duration IMPERSONATION_TICKET_TTL = Duration.ofSeconds(60);
+    /** Impersonation settings (ticket TTL) loaded from the top-level {@code impersonacao} section. */
+    private volatile dev.voidauth.core.VoidAuthImpersonationSettings impersonationSettings =
+            dev.voidauth.core.VoidAuthImpersonationSettings.defaults();
 
     /** Per-player permission nodes that gate the offline security commands. */
     private static final String PERMISSION_LOGIN = "voidauth.use.login";
@@ -150,7 +152,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     /** Anti-abuse subsystem: per-address limits and the VPN blocklist. Null when it failed to start. */
     private VoidAuthAntiAbuseBukkit antiAbuse;
     private record ImpersonationAdmission(UUID playerUuid, UUID accountUuid, String name, String address,
-            boolean original, String issuerName, long expiresAt) {
+            VoidAuthAccountStore.IdentityKind kind, String issuerName, long expiresAt) {
+        boolean original() { return kind == VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM; }
         boolean matches(UUID uuid, String actualName, String actualAddress, long now) {
             return playerUuid.equals(uuid) && name.equalsIgnoreCase(actualName)
                     && address.equals(actualAddress) && expiresAt > now;
@@ -230,7 +233,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             loginTimeoutSeconds = runtime.loginTimeoutSeconds();
             successSound = resolveSound(runtime.successSound());
             storageMode = storage.mode().name();
-            impersonationTickets = new VoidAuthImpersonationTicket(Clock.systemUTC(), IMPERSONATION_TICKET_TTL);
+            impersonationSettings = dev.voidauth.core.VoidAuthImpersonationSettings.load(
+                    getDataFolder().toPath().resolve("config.yml"));
+            impersonationTickets = new VoidAuthImpersonationTicket(Clock.systemUTC(),
+                    impersonationSettings.ticketTtl());
             var policy = dev.voidauth.core.VoidAuthPasswordPolicy.load(getDataFolder().toPath().resolve("config.yml"));
             var passwordStorage = new VoidAuthPasswordStorage();
             auth = new VoidAuthAuthService(accounts, passwordStorage, Clock.systemUTC(), policy);
@@ -404,8 +410,20 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         if (command.getName().equalsIgnoreCase("2fa") && args.length == 1) {
             String prefix = args[0].toLowerCase(Locale.ROOT);
-            return java.util.List.of("setup", "confirm", "recover").stream()
+            return java.util.List.of("setup", "confirm", "recover", "cancel").stream()
                     .filter(option -> option.startsWith(prefix)).toList();
+        }
+        if (command.getName().equalsIgnoreCase("2fa") && args.length == 2
+                && args[0].equalsIgnoreCase("cancel") && sender.hasPermission("voidauth.admin")) {
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            return Bukkit.getOnlinePlayers().stream().map(Player::getName)
+                    .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
+        }
+        if (command.getName().equalsIgnoreCase("forcelogin") && sender.hasPermission("voidauth.impersonate")
+                && args.length == 1) {
+            String typePrefix = args[0].toLowerCase(Locale.ROOT);
+            return java.util.List.of("pirata", "original", "bedrock").stream()
+                    .filter(option -> option.startsWith(typePrefix)).toList();
         }
         if (!command.getName().equalsIgnoreCase("voidauth") || !sender.hasPermission("voidauth.admin"))
             return java.util.List.of();
@@ -413,6 +431,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                         "verify", "forcelogin", "delete", "unregister", "dupeip", "register", "changepass",
                         "export", "import", "update")
                 : args.length == 2 && args[0].equalsIgnoreCase("admin") ? java.util.List.of("info", "list")
+                : args.length == 2 && args[0].equalsIgnoreCase("forcelogin")
+                        ? java.util.List.of("pirata", "original", "bedrock")
                 : args.length == 2 && args[0].equalsIgnoreCase("import")
                         ? java.util.List.of("voidauth", "nlogin", "openlogin", "authme", "fastlogin", "librelogin")
                 : java.util.List.of();
@@ -693,6 +713,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 loginTimeoutSeconds = runtime.loginTimeoutSeconds();
                 successSound = resolveSound(runtime.successSound());
                 limiter = runtime.newRateLimiter(Clock.systemUTC());
+                impersonationSettings = dev.voidauth.core.VoidAuthImpersonationSettings.load(
+                        getDataFolder().toPath().resolve("config.yml"));
+                if (impersonationTickets != null) impersonationTickets.updateTtl(impersonationSettings.ticketTtl());
                 titleSettings = loadTitleSettings();
                 serverName = loadServerName();
                 if (updater != null) updater.reload();
@@ -746,8 +769,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             onCommand(sender, getCommand("voidauth"), "voidauth", new String[] {"reload"});
             return;
         }
-        if (args.length == 2 && args[0].equalsIgnoreCase("forcelogin")) {
-            forceOrImpersonate(sender, new String[] {args[1]});
+        if (args.length >= 2 && args.length <= 3 && args[0].equalsIgnoreCase("forcelogin")) {
+            forceOrImpersonate(sender, java.util.Arrays.copyOfRange(args, 1, args.length));
             return;
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("verify")) {
@@ -1008,6 +1031,14 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
 
     private void exportOrImportAccounts(org.bukkit.command.CommandSender sender, boolean export, String fileName) {
         if (!fileName.matches("[A-Za-z0-9_-]+\\.json")) {
+            if (!export && fileName.contains(".")) {
+                // Most common mistake: pasting a database file into the JSON importer.
+                sender.sendMessage("VoidAuth: '" + fileName + "' looks like a database, not a JSON backup. "
+                        + "Use /voidauth import <fonte> <arquivo> for legacy databases "
+                        + "(nlogin, openlogin, authme, fastlogin, librelogin), "
+                        + "or /voidauth import <arquivo>.json for JSON backups.");
+                return;
+            }
             sender.sendMessage("VoidAuth: use a JSON file name with letters, numbers, underscores or dashes.");
             return;
         }
@@ -1164,6 +1195,14 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     }
 
     private void forceOrImpersonate(org.bukkit.command.CommandSender sender, String[] args) {
+        // Typed variants: /forcelogin pirata|original|bedrock <nick> — explicit IdentityKind.
+        if (args.length == 2) {
+            var explicitKind = dev.voidauth.core.VoidAuthImpersonationTargets.parseKind(args[0]);
+            if (explicitKind != null) {
+                startImpersonation(sender, new String[] {args[1]}, explicitKind);
+                return;
+            }
+        }
         if (args.length == 1) {
             Player online = Bukkit.getPlayerExact(args[0]);
             boolean pendingConfiguration = preJoinAttempts.values().stream()
@@ -1173,18 +1212,22 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 return;
             }
         }
-        startImpersonation(sender, args);
+        startImpersonation(sender, args, null);
     }
 
-    private record ImpersonationTarget(UUID accountUuid, UUID playerUuid, String name, boolean original) { }
+    private record ImpersonationTarget(UUID accountUuid, UUID playerUuid, String name,
+            VoidAuthAccountStore.IdentityKind kind) {
+        boolean original() { return kind == VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM; }
+    }
 
-    private void startImpersonation(org.bukkit.command.CommandSender sender, String[] args) {
+    private void startImpersonation(org.bukkit.command.CommandSender sender, String[] args,
+            VoidAuthAccountStore.IdentityKind explicitKind) {
         if (!sender.hasPermission("voidauth.impersonate")) {
             sender.sendMessage(messages.get("command-permission-denied"));
             return;
         }
         if (args.length != 1 || !VoidAuthNameAdmission.isValidNickname(args[0])) {
-            sender.sendMessage("Usage: /forcelogin <nick>");
+            sender.sendMessage(messages.get("forcelogin-usage"));
             return;
         }
         if (identityMode == VoidAuthIdentityMode.ONLINE) {
@@ -1204,41 +1247,35 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             sender.sendMessage("VoidAuth: target is already online.");
             return;
         }
-        String issuerAddress = sender instanceof Player player && player.getAddress() != null
-                ? player.getAddress().getAddress().getHostAddress() : null;
+        // Player-issued tickets no longer bind the issuer's socket address: behind modern proxy
+        // forwarding (and on IPv4/IPv6 hops) the address the login pipeline reports for the
+        // rejoining admin differs from the in-game socket address, which is what made the ticket
+        // redeem only from the console. The ticket stays single-use, nick-bound and short-lived.
+        String issuerAddress = null;
         UUID issuerUuid = sender instanceof Player player ? player.getUniqueId() : null;
         String issuerName = sender.getName();
         Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
             ImpersonationTarget target;
             String failure;
             try {
-                var found = accounts.findByName(requested);
-                if (found.isEmpty()) {
+                var resolver = new dev.voidauth.core.VoidAuthImpersonationTargets(accounts, proxyVerifier);
+                var resolved = resolver.resolve(requested, explicitKind);
+                if (resolved == null || (accounts.find(resolved.accountUuid()).isEmpty()
+                        && !resolved.original())) {
                     target = null;
-                    failure = "VoidAuth: account not found.";
+                    failure = accounts.findByName(requested).isPresent()
+                            ? messages.get("forcelogin-kind-unresolved")
+                            : "VoidAuth: account not found.";
                 } else {
-                    var account = found.get();
-                    UUID offlineUuid = offlineUuid(account.name());
-                    var premiumIdentity = accounts.findIdentity(
-                            VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, account.uuid());
-                    UUID playerUuid;
-                    boolean original;
-                    if (premiumIdentity.isPresent() && !premiumIdentity.get().equals(offlineUuid)) {
-                        original = true;
-                        playerUuid = premiumIdentity.get();
-                    } else if (premiumIdentity.isPresent() && !account.uuid().equals(offlineUuid)) {
-                        original = true;
-                        playerUuid = account.uuid();
-                    } else {
-                        original = false;
-                        playerUuid = account.uuid();
-                    }
-                    boolean registered = !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH);
-                    if (!registered && !original) {
+                    var account = accounts.find(resolved.accountUuid());
+                    boolean registered = account.isPresent()
+                            && !account.get().passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH);
+                    if (!registered && !resolved.original()) {
                         target = null;
                         failure = messages.get("impersonation-no-password");
                     } else {
-                        target = new ImpersonationTarget(account.uuid(), playerUuid, account.name(), original);
+                        target = new ImpersonationTarget(resolved.accountUuid(), resolved.playerUuid(),
+                                resolved.name(), resolved.kind());
                         failure = null;
                     }
                 }
@@ -1260,15 +1297,17 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     return;
                 }
                 var ticket = impersonationTickets.issue(resolved.accountUuid(), resolved.playerUuid(),
-                        resolved.name(), resolved.original(), issuerName, issuerUuid, issuerAddress);
-                sender.sendMessage("VoidAuth: impersonation ticket issued for " + resolved.name() + " ("
-                        + (resolved.original() ? "original" : "offline")
-                        + "). Reconnect with that nickname within " + IMPERSONATION_TICKET_TTL.toSeconds()
-                        + " seconds.");
+                        resolved.name(), resolved.kind(), issuerName, issuerUuid, issuerAddress);
+                String issuedKey = switch (resolved.kind()) {
+                    case JAVA_OFFLINE -> "impersonation-ticket-issued-pirata";
+                    case JAVA_PREMIUM -> "impersonation-ticket-issued-original";
+                    case BEDROCK -> "impersonation-ticket-issued-bedrock";
+                };
+                sender.sendMessage(messages.get(issuedKey, resolved.name())
+                        .replace("{seconds}", Long.toString(impersonationTickets.ttl().toSeconds())));
                 getLogger().warning("Administrative impersonation ticket issued by " + issuerName + " for "
-                        + resolved.name() + " (" + resolved.accountUuid() + ", "
-                        + (resolved.original() ? "original" : "offline") + "), expires at "
-                        + ticket.expiresAt() + ".");
+                        + resolved.name() + " (" + resolved.accountUuid() + ", " + resolved.kind()
+                        + "), expires at " + VoidAuthImpersonationTicket.formatUtc(ticket.expiresAt()) + ".");
             });
         });
     }
@@ -1290,6 +1329,15 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private static UUID offlineUuid(String name) {
         return UUID.nameUUIDFromBytes(("OfflinePlayer:" + name)
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** Maps the explicit impersonation kind to the session identity the entry must start. */
+    private static VoidAuthSessionStore.Identity sessionIdentity(VoidAuthAccountStore.IdentityKind kind) {
+        return switch (kind) {
+            case JAVA_PREMIUM -> VoidAuthSessionStore.Identity.JAVA_PREMIUM;
+            case JAVA_OFFLINE -> VoidAuthSessionStore.Identity.JAVA_OFFLINE;
+            case BEDROCK -> VoidAuthSessionStore.Identity.BEDROCK;
+        };
     }
 
     private boolean impersonationBlocks(Player player) {
@@ -1412,7 +1460,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                             TimeUnit.SECONDS.toMillis(loginTimeoutSeconds) + 30_000L);
                     impersonationAdmissions.put(ticket.playerUuid(), new ImpersonationAdmission(
                             ticket.playerUuid(), ticket.accountUuid(), ticket.name(), connectionAddress,
-                            ticket.original(), ticket.issuerName(),
+                            ticket.kind(), ticket.issuerName(),
                             System.currentTimeMillis() + admissionTtl));
                     getLogger().warning("Administrative impersonation entry for " + ticket.name()
                             + " (" + ticket.accountUuid() + ") authorized by " + ticket.issuerName()
@@ -1524,7 +1572,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     // The join hook authenticates this admission automatically without premium proof.
                     return;
                 }
-                sessions.begin(uuid, accountUuid, address, VoidAuthSessionStore.Identity.JAVA_OFFLINE);
+                sessions.begin(uuid, accountUuid, address, sessionIdentity(impersonation.kind()));
             } else {
                 original = identityMode == VoidAuthIdentityMode.ONLINE || premium != null;
                 if (original) {
@@ -1841,9 +1889,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     return;
                 }
                 VoidAuthSessionStore.Identity identity = impersonation != null
-                        ? (impersonation.original()
-                                ? VoidAuthSessionStore.Identity.JAVA_PREMIUM
-                                : VoidAuthSessionStore.Identity.JAVA_OFFLINE)
+                        ? sessionIdentity(impersonation.kind())
                         : (identityMode == VoidAuthIdentityMode.ONLINE || premium != null
                                 ? VoidAuthSessionStore.Identity.JAVA_PREMIUM
                                 : VoidAuthSessionStore.Identity.JAVA_OFFLINE);
@@ -1941,6 +1987,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void onQuit(PlayerQuitEvent event) {
+        // An unconfirmed 2FA enrollment must never outlive its session: drop the QR map.
+        VoidAuthQrMap.discardEnrollment(this, event.getPlayer(), recovery);
         premiumSessions.remove(event.getPlayer().getUniqueId());
         accountKinds.remove(event.getPlayer().getUniqueId());
         admittedPremium.remove(event.getPlayer().getUniqueId());
@@ -1965,7 +2013,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (event.getWhoClicked() instanceof Player player && pending(player)) event.setCancelled(true);
     }
     @EventHandler(ignoreCancelled = true) public void onDrop(PlayerDropItemEvent event) {
-        if (VoidAuthQrMap.isQrMap(this, event.getItemDrop().getItemStack())) {
+        if (VoidAuthQrMap.isProtectedEnrollment(this, event.getPlayer().getUniqueId(),
+                event.getItemDrop().getItemStack())) {
             event.setCancelled(true);
             event.getPlayer().sendMessage(messages.get("qr-map-protected"));
             return;
@@ -2067,6 +2116,16 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             return;
         }
         String action = parts[1].toLowerCase(Locale.ROOT);
+        if (action.equals("cancel")) {
+            if (parts.length > 3) {
+                player.sendMessage(messages.get("2fa-invalid-arguments"));
+                return;
+            }
+            // A pure cleanup: no worker thread, no database, and no login requirement,
+            // so a stuck QR map can always be released.
+            processEnrollmentCancel(player, parts.length == 3 ? parts[2] : null);
+            return;
+        }
         int expected = action.equals("setup") ? 2 : action.equals("confirm") ? 3
                 : action.equals("recover") ? 5 : -1;
         if (parts.length != expected) {
@@ -2149,6 +2208,46 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 }
             });
         });
+    }
+
+    /**
+     * Cancels a pending 2FA enrollment and removes its QR map.
+     *
+     * <p>{@code /2fa cancel} aborts the sender's own setup; with {@code /2fa cancel <nick>}
+     * a sender with {@code voidauth.admin} may abort the setup of another online player.
+     * Nothing is registered and stacks that are not VoidAuth QR maps are never touched.</p>
+     */
+    private void processEnrollmentCancel(Player player, String targetName) {
+        if (targetName == null) {
+            VoidAuthRecoveryService.Result result =
+                    VoidAuthQrMap.cancelEnrollment(this, player, recovery);
+            if (result == VoidAuthRecoveryService.Result.SUCCESS)
+                player.sendMessage(messages.get("2fa-cancelled"));
+            else if (result == VoidAuthRecoveryService.Result.BUSY)
+                player.sendMessage(messages.get("2fa-operation-busy"));
+            else player.sendMessage(messages.get("2fa-cancel-nothing"));
+            return;
+        }
+        if (!player.hasPermission("voidauth.admin")) {
+            player.sendMessage(unknownCommand("2fa"));
+            return;
+        }
+        Player target = Bukkit.getPlayerExact(targetName);
+        if (target == null) {
+            player.sendMessage(messages.get("command-player-not-online"));
+            return;
+        }
+        VoidAuthRecoveryService.Result result =
+                VoidAuthQrMap.cancelEnrollment(this, target, recovery);
+        if (result == VoidAuthRecoveryService.Result.SUCCESS) {
+            target.sendMessage(messages.get("2fa-cancelled"));
+            player.sendMessage(messages.get("2fa-cancelled-other").replace("{player}", target.getName()));
+            getLogger().info(player.getName() + " cancelled the 2FA enrollment of " + target.getName() + ".");
+        } else if (result == VoidAuthRecoveryService.Result.BUSY) {
+            player.sendMessage(messages.get("2fa-operation-busy"));
+        } else {
+            player.sendMessage(messages.get("2fa-cancel-other-nothing").replace("{player}", target.getName()));
+        }
     }
 
     private void process(Player player, String raw) {
