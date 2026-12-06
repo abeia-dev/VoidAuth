@@ -18,7 +18,7 @@ import net.kyori.adventure.text.Component;
 import org.slf4j.Logger;
 
 /** Optional proxy entry point; direct Paper and Fabric login do not depend on this plugin. */
-@Plugin(id = "voidauth", name = "VoidAuth", version = "0.1.0",
+@Plugin(id = "voidauth", name = "VoidAuth", version = PluginVersion.VERSION,
         description = "Mixed original and offline identity selection for Velocity")
 public final class VoidAuthVelocityPlugin {
     private final ProxyServer proxy;
