@@ -51,12 +51,24 @@ public final class VoidAuthUpdateManager {
     private final String currentVersion;
     private final System.Logger logger;
     private final Clock clock;
+    private final VoidAuthMessageResolver console;
     private volatile Path lastDownloaded;
     private volatile VoidAuthUpdateChecker.UpdateInfo stagedUpdate;
 
     public VoidAuthUpdateManager(VoidAuthUpdateChecker checker, VoidAuthUpdateConfig.Holder config,
             Path dataFolder, Path targetFolder, Path currentJar, VoidAuthUpdateChecker.Module module,
             String currentVersion, System.Logger logger, Clock clock) {
+        this(checker, config, dataFolder, targetFolder, currentJar, module, currentVersion, logger, clock,
+                VoidAuthMessageResolver.englishOnly());
+    }
+
+    /**
+     * @param console resolves the translated console lines and command-result lines; never null.
+     *                Fail-safe: when the language bundle cannot provide a key the English text is used.
+     */
+    public VoidAuthUpdateManager(VoidAuthUpdateChecker checker, VoidAuthUpdateConfig.Holder config,
+            Path dataFolder, Path targetFolder, Path currentJar, VoidAuthUpdateChecker.Module module,
+            String currentVersion, System.Logger logger, Clock clock, VoidAuthMessageResolver console) {
         this.checker = Objects.requireNonNull(checker, "checker");
         this.config = Objects.requireNonNull(config, "config");
         this.dataFolder = Objects.requireNonNull(dataFolder, "dataFolder");
@@ -66,6 +78,7 @@ public final class VoidAuthUpdateManager {
         this.currentVersion = Objects.requireNonNull(currentVersion, "currentVersion");
         this.logger = Objects.requireNonNull(logger, "logger");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.console = Objects.requireNonNull(console, "console");
     }
 
     public String currentVersion() {
@@ -82,8 +95,9 @@ public final class VoidAuthUpdateManager {
     public VoidAuthUpdateChecker.CheckResult check(boolean force) {
         VoidAuthUpdateConfig cfg = config.current();
         if (!cfg.enabled()) {
-            return VoidAuthUpdateChecker.CheckResult.failed(
-                    "update checks are disabled (atualizacao.habilitado=false)");
+            return VoidAuthUpdateChecker.CheckResult.failed(console.resolve(
+                    "console.update.disabled-detail",
+                    "update checks are disabled (atualizacao.habilitado=false)"));
         }
         VoidAuthUpdateChecker.CheckResult result = force
                 ? checker.checkNow(currentVersion, module)
@@ -104,26 +118,33 @@ public final class VoidAuthUpdateManager {
         switch (result.status()) {
             case UPDATE_AVAILABLE -> {
                 VoidAuthUpdateChecker.UpdateInfo info = result.info();
-                logger.log(System.Logger.Level.WARNING, "Update available: " + info.version()
-                        + " - " + info.releaseUrl());
+                logger.log(System.Logger.Level.WARNING, console.resolve("console.update.available",
+                        java.util.Map.of("version", info.version(), "url", info.releaseUrl()),
+                        "Update available: {version} - {url}"));
                 switch (config.current().mode()) {
                     case ATUALIZAR -> autoDownloadAndStage(info, true);
                     case BAIXAR -> {
                         if (VoidAuthUpdateAuthorization.isAuthorized(dataFolder)) {
                             autoDownloadAndStage(info, false);
                         } else {
-                            logger.log(System.Logger.Level.INFO, "Automatic download skipped:"
-                                    + " not authorized. Run '/voidauth update authorize' (Paper) to allow"
-                                    + " automatic updates; until then only this notice is shown.");
+                            logger.log(System.Logger.Level.INFO, console.resolve(
+                                    "console.update.download-skipped",
+                                    "Automatic download skipped: not authorized. Run '/voidauth update"
+                                            + " authorize' (Paper) to allow automatic updates; until then"
+                                            + " only this notice is shown."));
                         }
                     }
                     case AVISAR -> { /* notice only, never downloads */ }
                 }
             }
-            case UP_TO_DATE -> logger.log(System.Logger.Level.INFO,
-                    "VoidAuth is up to date (" + currentVersion + ").");
-            case CHECK_FAILED -> logger.log(System.Logger.Level.INFO,
-                    "Update check skipped: " + result.detail());
+            case UP_TO_DATE -> logger.log(System.Logger.Level.INFO, console.resolve(
+                    "console.update.up-to-date",
+                    java.util.Map.of("version", currentVersion),
+                    "VoidAuth is up to date ({version})."));
+            case CHECK_FAILED -> logger.log(System.Logger.Level.INFO, console.resolve(
+                    "console.update.check-skipped",
+                    java.util.Map.of("detail", result.detail()),
+                    "Update check skipped: {detail}"));
             default -> { }
         }
     }
@@ -149,31 +170,40 @@ public final class VoidAuthUpdateManager {
                 try {
                     Path staged = VoidAuthUpdateApplier.stage(jar, currentJar);
                     lastDownloaded = null;
-                    logger.log(System.Logger.Level.WARNING, "Update " + info.version()
-                            + " staged at " + staged + "; restart the server to apply."
-                            + " The jar in use was not modified.");
+                    logger.log(System.Logger.Level.WARNING, console.resolve("console.update.staged",
+                            java.util.Map.of("version", info.version(), "path", staged.toString()),
+                            "Update {version} staged at {path}; restart the server to apply."
+                                    + " The jar in use was not modified."));
                     if (restartPending) stagedUpdate = info;
                 } catch (IOException ex) {
                     Path target = VoidAuthUpdateApplier.stageTarget(currentJar);
                     if (restartPending && Files.isRegularFile(target)) {
                         // staged by an earlier check whose restart never happened: still pending
                         stagedUpdate = info;
-                        logger.log(System.Logger.Level.WARNING, "Update " + info.version()
-                                + " is already staged at " + target + "; restart the server to apply."
-                                + " The jar in use was not modified.");
+                        logger.log(System.Logger.Level.WARNING, console.resolve("console.update.already-staged",
+                                java.util.Map.of("version", info.version(), "path", target.toString()),
+                                "Update {version} is already staged at {path}; restart the server to apply."
+                                        + " The jar in use was not modified."));
                     } else {
-                        logger.log(System.Logger.Level.INFO, "Could not stage the update"
-                                + " automatically: " + ex.getMessage() + " (verified jar kept at " + jar + ").");
+                        logger.log(System.Logger.Level.INFO, console.resolve("console.update.stage-failed",
+                                java.util.Map.of("error", String.valueOf(ex.getMessage()), "path", jar.toString()),
+                                "Could not stage the update automatically: {error}"
+                                        + " (verified jar kept at {path})."));
                     }
                 }
             } else {
-                logger.log(System.Logger.Level.WARNING, "Jar downloaded to " + jar
-                        + "; restart the server to apply and remove the old "
-                        + module.assetName(currentVersion) + " from " + targetFolder + ".");
+                logger.log(System.Logger.Level.WARNING, console.resolve("console.update.downloaded-no-stage",
+                        java.util.Map.of("path", jar.toString(),
+                                "asset", module.assetName(currentVersion),
+                                "folder", targetFolder.toString()),
+                        "Jar downloaded to {path}; restart the server to apply and remove the old {asset}"
+                                + " from {folder}."));
             }
         } catch (Exception ex) {
-            logger.log(System.Logger.Level.WARNING, "Automatic update download failed: "
-                    + ex.getMessage() + " (the server keeps running version " + currentVersion + ").");
+            logger.log(System.Logger.Level.WARNING, console.resolve("console.update.download-failed",
+                    java.util.Map.of("error", String.valueOf(ex.getMessage()), "version", currentVersion),
+                    "Automatic update download failed: {error}"
+                            + " (the server keeps running version {version})."));
         }
     }
 
@@ -181,20 +211,25 @@ public final class VoidAuthUpdateManager {
     public CommandResult status() {
         VoidAuthUpdateChecker.CheckResult result = check(true);
         List<String> lines = new ArrayList<>();
-        lines.add("Installed version: " + currentVersion);
+        lines.add(console.resolve("console.update.status-installed",
+                java.util.Map.of("version", currentVersion),
+                "Installed version: {version}"));
         switch (result.status()) {
             case UPDATE_AVAILABLE -> {
-                lines.add("Update available: " + result.info().version()
-                        + " (" + result.info().releaseUrl() + ")");
+                lines.add(console.resolve("console.update.status-available",
+                        java.util.Map.of("version", result.info().version(), "url", result.info().releaseUrl()),
+                        "Update available: {version} ({url})"));
                 return new CommandResult(true, lines);
             }
             case UP_TO_DATE -> {
-                lines.add("VoidAuth is up to date.");
+                lines.add(console.resolve("console.update.status-up-to-date",
+                        "VoidAuth is up to date."));
                 return new CommandResult(true, lines);
             }
             default -> {
-                lines.add("Update check failed: " + result.detail()
-                        + " (running " + currentVersion + ")");
+                lines.add(console.resolve("console.update.status-failed",
+                        java.util.Map.of("detail", result.detail(), "version", currentVersion),
+                        "Update check failed: {detail} (running {version})"));
                 return new CommandResult(false, lines);
             }
         }
@@ -204,19 +239,27 @@ public final class VoidAuthUpdateManager {
     public CommandResult download() {
         VoidAuthUpdateChecker.CheckResult result = check(true);
         if (!result.updateAvailable()) {
-            return new CommandResult(false, List.of("No update available to download ("
-                    + result.status() + ": " + result.detail() + ")."));
+            return new CommandResult(false, List.of(console.resolve("console.update.download-none",
+                    java.util.Map.of("status", result.status().name(), "detail", result.detail()),
+                    "No update available to download ({status}: {detail}).")));
         }
         try {
             Path jar = checker.download(result.info(), targetFolder);
             lastDownloaded = jar;
             lastUpdateInfo = result.info();
             return new CommandResult(true, List.of(
-                    "Downloaded " + result.info().assetName() + " to " + jar + " (sha256 verified).",
-                    "Restart the server to apply; the jar in use was not modified.",
-                    "Run '/voidauth update apply' to stage it into the update folder for the next restart."));
+                    console.resolve("console.update.downloaded",
+                            java.util.Map.of("asset", result.info().assetName(), "path", jar.toString()),
+                            "Downloaded {asset} to {path} (sha256 verified)."),
+                    console.resolve("console.update.download-restart",
+                            "Restart the server to apply; the jar in use was not modified."),
+                    console.resolve("console.update.download-apply-hint",
+                            "Run '/voidauth update apply' to stage it into the update folder"
+                                    + " for the next restart.")));
         } catch (Exception ex) {
-            return new CommandResult(false, List.of("Download refused: " + ex.getMessage()));
+            return new CommandResult(false, List.of(console.resolve("console.update.download-refused",
+                    java.util.Map.of("error", String.valueOf(ex.getMessage())),
+                    "Download refused: {error}")));
         }
     }
 
@@ -224,20 +267,27 @@ public final class VoidAuthUpdateManager {
     public CommandResult authorize() {
         VoidAuthUpdateChecker.CheckResult result = check(true);
         if (!result.updateAvailable()) {
-            return new CommandResult(false, List.of("No update available; nothing to authorize ("
-                    + result.status() + ": " + result.detail() + ")."));
+            return new CommandResult(false, List.of(console.resolve("console.update.authorize-none",
+                    java.util.Map.of("status", result.status().name(), "detail", result.detail()),
+                    "No update available; nothing to authorize ({status}: {detail}).")));
         }
         try {
             VoidAuthUpdateAuthorization.Grant grant =
                     VoidAuthUpdateAuthorization.grant(dataFolder, result.info().version(), clock);
             return new CommandResult(true, List.of(
-                    "Automatic updates authorized for VoidAuth " + grant.targetVersion()
-                            + " (recorded in " + VoidAuthUpdateAuthorization.FILE_NAME
-                            + " at " + grant.authorizedAt() + ").",
-                    "With atualizacao.modo=BAIXAR the plugin will now download/stage updates"
-                            + " automatically on restart checks."));
+                    console.resolve("console.update.authorized",
+                            java.util.Map.of("version", grant.targetVersion(),
+                                    "file", VoidAuthUpdateAuthorization.FILE_NAME,
+                                    "time", String.valueOf(grant.authorizedAt())),
+                            "Automatic updates authorized for VoidAuth {version} (recorded in {file}"
+                                    + " at {time})."),
+                    console.resolve("console.update.authorized-hint",
+                            "With atualizacao.modo=BAIXAR the plugin will now download/stage updates"
+                                    + " automatically on restart checks.")));
         } catch (IOException ex) {
-            return new CommandResult(false, List.of("Could not record the authorization: " + ex.getMessage()));
+            return new CommandResult(false, List.of(console.resolve("console.update.authorize-failed",
+                    java.util.Map.of("error", String.valueOf(ex.getMessage())),
+                    "Could not record the authorization: {error}")));
         }
     }
 
@@ -245,11 +295,15 @@ public final class VoidAuthUpdateManager {
     public CommandResult revoke() {
         try {
             boolean removed = VoidAuthUpdateAuthorization.revoke(dataFolder);
-            return new CommandResult(true, List.of(removed
-                    ? "Update authorization removed; only console notices remain."
-                    : "No update authorization was present."));
+            return new CommandResult(true, List.of(console.resolve(removed
+                    ? "console.update.revoked" : "console.update.revoke-none",
+                    removed
+                            ? "Update authorization removed; only console notices remain."
+                            : "No update authorization was present.")));
         } catch (IOException ex) {
-            return new CommandResult(false, List.of("Could not remove the authorization: " + ex.getMessage()));
+            return new CommandResult(false, List.of(console.resolve("console.update.revoke-failed",
+                    java.util.Map.of("error", String.valueOf(ex.getMessage())),
+                    "Could not remove the authorization: {error}")));
         }
     }
 
@@ -262,30 +316,38 @@ public final class VoidAuthUpdateManager {
     public CommandResult apply() {
         Optional<VoidAuthUpdateAuthorization.Grant> grant = VoidAuthUpdateAuthorization.load(dataFolder);
         if (grant.isEmpty()) {
-            return new CommandResult(false, List.of(
-                    "Not authorized: run '/voidauth update authorize' first."));
+            return new CommandResult(false, List.of(console.resolve("console.update.apply-not-authorized",
+                    "Not authorized: run '/voidauth update authorize' first.")));
         }
         Path jar = findDownloaded(grant.get());
         if (jar == null) {
-            return new CommandResult(false, List.of(
-                    "Nothing downloaded yet: run '/voidauth update download' first."));
+            return new CommandResult(false, List.of(console.resolve("console.update.apply-nothing-downloaded",
+                    "Nothing downloaded yet: run '/voidauth update download' first.")));
         }
         if (currentJar == null) {
             return new CommandResult(true, List.of(
-                    "Verified jar ready at " + jar + ".",
-                    "Stop the server, remove the old " + module.assetName(currentVersion)
-                            + " from " + targetFolder + ", and restart with the new jar in place."));
+                    console.resolve("console.update.apply-manual-ready",
+                            java.util.Map.of("path", jar.toString()),
+                            "Verified jar ready at {path}."),
+                    console.resolve("console.update.apply-manual-steps",
+                            java.util.Map.of("asset", module.assetName(currentVersion),
+                                    "folder", targetFolder.toString()),
+                            "Stop the server, remove the old {asset} from {folder},"
+                                    + " and restart with the new jar in place.")));
         }
         try {
             Path staged = VoidAuthUpdateApplier.stage(jar, currentJar);
             lastDownloaded = null;
             List<String> lines = new ArrayList<>();
-            lines.add("Staged " + jar.getFileName() + " as " + staged + " (sha256 was verified at download).");
-            lines.addAll(VoidAuthUpdateApplier.instructions(staged, currentJar));
+            lines.add(console.resolve("console.update.staged-line",
+                    java.util.Map.of("file", jar.getFileName().toString(), "path", staged.toString()),
+                    "Staged {file} as {path} (sha256 was verified at download)."));
+            lines.addAll(VoidAuthUpdateApplier.instructions(staged, currentJar, console));
             return new CommandResult(true, lines);
         } catch (IOException ex) {
-            return new CommandResult(false, List.of("Could not stage the update: " + ex.getMessage()
-                    + " (verified jar kept at " + jar + ")."));
+            return new CommandResult(false, List.of(console.resolve("console.update.apply-failed",
+                    java.util.Map.of("error", String.valueOf(ex.getMessage()), "path", jar.toString()),
+                    "Could not stage the update: {error} (verified jar kept at {path}).")));
         }
     }
 

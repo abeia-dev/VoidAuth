@@ -113,6 +113,7 @@ public final class VoidAuthUpdateChecker {
     private final System.Logger logger;
     private final Clock clock;
     private final Predicate<String> allowedUrls;
+    private final VoidAuthMessageResolver console;
     private final HttpClient client;
     private final Object cacheLock = new Object();
     private String cacheKey;
@@ -139,12 +140,21 @@ public final class VoidAuthUpdateChecker {
 
     public VoidAuthUpdateChecker(String apiUrl, Duration connectTimeout, Duration requestTimeout,
             Duration cacheTtl, System.Logger logger, Clock clock, Predicate<String> allowedUrls) {
+        this(apiUrl, connectTimeout, requestTimeout, cacheTtl, logger, clock, allowedUrls,
+                VoidAuthMessageResolver.englishOnly());
+    }
+
+    /** @param console resolves the translated console lines; fail-safe, never null */
+    public VoidAuthUpdateChecker(String apiUrl, Duration connectTimeout, Duration requestTimeout,
+            Duration cacheTtl, System.Logger logger, Clock clock, Predicate<String> allowedUrls,
+            VoidAuthMessageResolver console) {
         this.apiUrl = Objects.requireNonNull(apiUrl, "apiUrl");
         this.requestTimeout = Objects.requireNonNull(requestTimeout, "requestTimeout");
         this.cacheTtl = Objects.requireNonNull(cacheTtl, "cacheTtl");
         this.logger = Objects.requireNonNull(logger, "logger");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.allowedUrls = Objects.requireNonNull(allowedUrls, "allowedUrls");
+        this.console = Objects.requireNonNull(console, "console");
         this.client = HttpClient.newBuilder()
                 .connectTimeout(Objects.requireNonNull(connectTimeout, "connectTimeout"))
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -357,8 +367,9 @@ public final class VoidAuthUpdateChecker {
             } catch (java.nio.file.AtomicMoveNotSupportedException ex) {
                 Files.move(part, target);
             }
-            logger.log(System.Logger.Level.INFO,
-                    "VoidAuth update asset verified (sha256 " + actual + "): " + target);
+            logger.log(System.Logger.Level.INFO, console.resolve("console.update.asset-verified",
+                    java.util.Map.of("sha256", actual, "path", target.toString()),
+                    "VoidAuth update asset verified (sha256 {sha256}): {path}"));
             return target;
         } catch (DownloadException ex) {
             Files.deleteIfExists(part);

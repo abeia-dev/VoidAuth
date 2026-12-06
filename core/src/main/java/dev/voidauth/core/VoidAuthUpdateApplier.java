@@ -63,13 +63,24 @@ public final class VoidAuthUpdateApplier {
         return target;
     }
 
-    /** Human-readable restart instructions for a staged update. */
+    /** Human-readable restart instructions for a staged update (English fallback text). */
     public static List<String> instructions(Path stagedTarget, Path currentJar) {
+        return instructions(stagedTarget, currentJar, VoidAuthMessageResolver.englishOnly());
+    }
+
+    /** Human-readable restart instructions, translated through {@code console}. */
+    public static List<String> instructions(Path stagedTarget, Path currentJar, VoidAuthMessageResolver console) {
+        Objects.requireNonNull(console, "console");
         return List.of(
-                "Restart the server to apply the update; the jar in use was not modified.",
-                "At startup the server replaces " + currentJar.getFileName()
-                        + " with " + stagedTarget + ".",
-                "If your server does not apply the update folder automatically, stop the server and"
-                        + " copy " + stagedTarget + " over " + currentJar + " manually.");
+                console.resolve("console.update.instruction-restart",
+                        "Restart the server to apply the update; the jar in use was not modified."),
+                console.resolve("console.update.instruction-replaces",
+                        java.util.Map.of("current", currentJar.getFileName().toString(),
+                                "staged", stagedTarget.toString()),
+                        "At startup the server replaces {current} with {staged}."),
+                console.resolve("console.update.instruction-manual",
+                        java.util.Map.of("staged", stagedTarget.toString(), "current", currentJar.toString()),
+                        "If your server does not apply the update folder automatically, stop the server and"
+                                + " copy {staged} over {current} manually."));
     }
 }
