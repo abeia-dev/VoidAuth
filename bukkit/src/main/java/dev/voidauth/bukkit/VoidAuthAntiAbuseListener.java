@@ -4,6 +4,7 @@ import dev.voidauth.bukkit.api.VoidAuthRegisterEvent;
 import dev.voidauth.core.VoidAuthAccountStore;
 import dev.voidauth.core.VoidAuthAntiAbuseService;
 import dev.voidauth.core.VoidAuthIpBlocklist;
+import dev.voidauth.core.VoidAuthMessageResolver;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.UUID;
@@ -43,15 +44,24 @@ public final class VoidAuthAntiAbuseListener implements Listener {
     private final Supplier<VoidAuthAntiAbuseService> service;
     private final Supplier<VoidAuthIpBlocklist> blocklist;
     private final Predicate<UUID> bypass;
+    private final VoidAuthMessageResolver console;
 
     public VoidAuthAntiAbuseListener(JavaPlugin plugin, VoidAuthAccountStore accounts,
             Supplier<VoidAuthAntiAbuseService> service, Supplier<VoidAuthIpBlocklist> blocklist,
             Predicate<UUID> bypass) {
+        this(plugin, accounts, service, blocklist, bypass, VoidAuthMessageResolver.englishOnly());
+    }
+
+    /** @param console resolves the translated console warning lines; fail-safe, never null */
+    public VoidAuthAntiAbuseListener(JavaPlugin plugin, VoidAuthAccountStore accounts,
+            Supplier<VoidAuthAntiAbuseService> service, Supplier<VoidAuthIpBlocklist> blocklist,
+            Predicate<UUID> bypass, VoidAuthMessageResolver console) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.accounts = Objects.requireNonNull(accounts, "accounts");
         this.service = Objects.requireNonNull(service, "service");
         this.blocklist = Objects.requireNonNull(blocklist, "blocklist");
         this.bypass = bypass == null ? uuid -> false : bypass;
+        this.console = Objects.requireNonNull(console, "console");
     }
 
     /**
@@ -83,13 +93,15 @@ public final class VoidAuthAntiAbuseListener implements Listener {
                 event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
                         "account-limit".equals(decision.reason()) ? ACCOUNT_LIMIT_MESSAGE : BURST_MESSAGE);
             } else if (decision.warned()) {
-                plugin.getLogger().warning("VoidAuth: anti-abuse warning (" + decision.reason()
-                        + ") for a connection from a known address.");
+                plugin.getLogger().warning(console.resolve("console.antabuse.warn-connection",
+                        java.util.Map.of("reason", decision.reason()),
+                        "VoidAuth: anti-abuse warning ({reason}) for a connection from a known address."));
             }
         } catch (Throwable error) {
             // Fail-open: an anti-abuse problem must never stop a player from joining.
-            plugin.getLogger().warning("VoidAuth: anti-abuse check failed, the connection is allowed: "
-                    + error);
+            plugin.getLogger().warning(console.resolve("console.antabuse.check-failed",
+                    java.util.Map.of("error", String.valueOf(error)),
+                    "VoidAuth: anti-abuse check failed, the connection is allowed: {error}"));
         }
     }
 

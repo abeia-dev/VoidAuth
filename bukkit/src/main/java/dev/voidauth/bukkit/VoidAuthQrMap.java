@@ -1,6 +1,7 @@
 package dev.voidauth.bukkit;
 
 import dev.voidauth.core.VoidAuthEnrollmentMapTracker;
+import dev.voidauth.core.VoidAuthMessageResolver;
 import dev.voidauth.core.VoidAuthQrCode;
 import dev.voidauth.core.VoidAuthRecoveryService;
 import java.util.Arrays;
@@ -95,6 +96,12 @@ final class VoidAuthQrMap {
      */
     static VoidAuthRecoveryService.Result cancelEnrollment(JavaPlugin plugin, Player player,
             VoidAuthRecoveryService recovery) {
+        return cancelEnrollment(plugin, player, recovery, VoidAuthMessageResolver.englishOnly());
+    }
+
+    /** @param console resolves the translated console line; fail-safe, never null */
+    static VoidAuthRecoveryService.Result cancelEnrollment(JavaPlugin plugin, Player player,
+            VoidAuthRecoveryService recovery, VoidAuthMessageResolver console) {
         VoidAuthRecoveryService.Result result = VoidAuthRecoveryService.Result.NO_PENDING_SETUP;
         if (recovery != null) {
             try {
@@ -105,8 +112,9 @@ final class VoidAuthQrMap {
         }
         if (result == VoidAuthRecoveryService.Result.BUSY) return result;
         int removed = remove(plugin, player);
-        if (removed > 0) plugin.getLogger().info("Removed " + removed + " authenticator QR map(s) from "
-                + player.getName() + " after the enrollment was cancelled.");
+        if (removed > 0) plugin.getLogger().info(console.resolve("console.qrmap.removed-cancelled",
+                java.util.Map.of("count", String.valueOf(removed), "player", player.getName()),
+                "Removed {count} authenticator QR map(s) from {player} after the enrollment was cancelled."));
         return result;
     }
 
@@ -118,6 +126,12 @@ final class VoidAuthQrMap {
      * own outcome decides whether the map stays.</p>
      */
     static void discardEnrollment(JavaPlugin plugin, Player player, VoidAuthRecoveryService recovery) {
+        discardEnrollment(plugin, player, recovery, VoidAuthMessageResolver.englishOnly());
+    }
+
+    /** @param console resolves the translated console line; fail-safe, never null */
+    static void discardEnrollment(JavaPlugin plugin, Player player, VoidAuthRecoveryService recovery,
+            VoidAuthMessageResolver console) {
         int removed = remove(plugin, player);
         if (recovery != null) {
             try {
@@ -126,8 +140,10 @@ final class VoidAuthQrMap {
                 // The pending secret is destroyed here or expires inside the service.
             }
         }
-        if (removed > 0) plugin.getLogger().info("Removed " + removed + " authenticator QR map(s) from "
-                + player.getName() + " because the enrollment ended without confirmation.");
+        if (removed > 0) plugin.getLogger().info(console.resolve("console.qrmap.removed-ended",
+                java.util.Map.of("count", String.valueOf(removed), "player", player.getName()),
+                "Removed {count} authenticator QR map(s) from {player} because the enrollment ended without"
+                        + " confirmation."));
     }
 
     /** Reports whether the stack is an authenticator QR map issued by this plugin. */

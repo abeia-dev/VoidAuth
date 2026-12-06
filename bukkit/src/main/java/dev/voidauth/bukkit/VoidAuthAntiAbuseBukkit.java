@@ -7,6 +7,7 @@ import dev.voidauth.core.VoidAuthAntiAbuseService;
 import dev.voidauth.core.VoidAuthAntiAbuseStore;
 import dev.voidauth.core.VoidAuthIpBlocklist;
 import dev.voidauth.core.VoidAuthIpBlocklistLoader;
+import dev.voidauth.core.VoidAuthMessageResolver;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -39,6 +40,7 @@ public final class VoidAuthAntiAbuseBukkit implements AutoCloseable {
     private final VoidAuthAccountStore accounts;
     private final byte[] key;
     private final VoidAuthAntiAbuseStore store;
+    private final VoidAuthMessageResolver console;
     private final AtomicReference<VoidAuthAntiAbuseConfig> config = new AtomicReference<>();
     private final AtomicReference<VoidAuthAntiAbuseService> service = new AtomicReference<>();
     private final AtomicReference<VoidAuthIpBlocklistLoader> loader = new AtomicReference<>();
@@ -48,7 +50,7 @@ public final class VoidAuthAntiAbuseBukkit implements AutoCloseable {
     /** Installs the subsystem using a dedicated key file inside the plugin folder. */
     public static VoidAuthAntiAbuseBukkit install(JavaPlugin plugin, VoidAuthAccountStore accounts)
             throws IOException {
-        return install(plugin, accounts, null);
+        return install(plugin, accounts, null, VoidAuthMessageResolver.englishOnly());
     }
 
     /**
@@ -60,15 +62,26 @@ public final class VoidAuthAntiAbuseBukkit implements AutoCloseable {
      */
     public static VoidAuthAntiAbuseBukkit install(JavaPlugin plugin, VoidAuthAccountStore accounts,
             byte[] serverKey) throws IOException {
-        VoidAuthAntiAbuseBukkit manager = new VoidAuthAntiAbuseBukkit(plugin, accounts, serverKey);
+        return install(plugin, accounts, serverKey, VoidAuthMessageResolver.englishOnly());
+    }
+
+    /**
+     * Installs the subsystem with translated console lines.
+     *
+     * @param console resolves the translated console lines; fail-safe, never null
+     */
+    public static VoidAuthAntiAbuseBukkit install(JavaPlugin plugin, VoidAuthAccountStore accounts,
+            byte[] serverKey, VoidAuthMessageResolver console) throws IOException {
+        VoidAuthAntiAbuseBukkit manager = new VoidAuthAntiAbuseBukkit(plugin, accounts, serverKey, console);
         manager.start();
         return manager;
     }
 
-    private VoidAuthAntiAbuseBukkit(JavaPlugin plugin, VoidAuthAccountStore accounts, byte[] serverKey)
-            throws IOException {
+    private VoidAuthAntiAbuseBukkit(JavaPlugin plugin, VoidAuthAccountStore accounts, byte[] serverKey,
+            VoidAuthMessageResolver console) throws IOException {
         this.plugin = plugin;
         this.accounts = accounts;
+        this.console = java.util.Objects.requireNonNull(console, "console");
         Path dataFolder = plugin.getDataFolder().toPath();
         this.key = serverKey != null ? serverKey.clone() : VoidAuthAntiAbuseKey.loadOrCreate(dataFolder);
         try {
@@ -81,7 +94,7 @@ public final class VoidAuthAntiAbuseBukkit implements AutoCloseable {
                     VoidAuthIpBlocklistLoader current = loader.get();
                     return current == null ? VoidAuthIpBlocklist.empty() : current.snapshot();
                 },
-                this::bypassed);
+                this::bypassed, console);
     }
 
     /** Loads the configuration, starts the blocklist download and registers the listener. */
@@ -89,7 +102,7 @@ public final class VoidAuthAntiAbuseBukkit implements AutoCloseable {
         VoidAuthAntiAbuseConfig loaded = loadConfig();
         config.set(loaded);
         service.set(new VoidAuthAntiAbuseService(store, loaded, Clock.systemUTC(), key,
-                System.getLogger("VoidAuth.AntiAbuse")));
+                System.getLogger("VoidAuth.AntiAbuse"), console));
         startLoader(loaded);
         Bukkit.getPluginManager().registerEvents(listener, plugin);
     }
@@ -104,10 +117,15 @@ public final class VoidAuthAntiAbuseBukkit implements AutoCloseable {
         VoidAuthAntiAbuseConfig loaded = loadConfig();
         config.set(loaded);
         service.set(new VoidAuthAntiAbuseService(store, loaded, Clock.systemUTC(), key,
-                System.getLogger("VoidAuth.AntiAbuse")));
+                System.getLogger("VoidAuth.AntiAbuse"), console));
         startLoader(loaded);
-        plugin.getLogger().info("VoidAuth: anti-abuse configuration reloaded (accounts per address: "
-                + loaded.accountsPerIp() + ", blocklist: " + (loaded.vpnEnabled() ? "on" : "off") + ").");
+        plugin.getLogger().info(console.resolve("console.antabuse.reloaded",
+                java.util.Map.of("accounts", String.valueOf(loaded.accountsPerIp()),
+                        "state", console.resolve(loaded.vpnEnabled()
+                                ? "console.antabuse.state-on" : "console.antabuse.state-off",
+                                loaded.vpnEnabled() ? "on" : "off")),
+                "VoidAuth: anti-abuse configuration reloaded (accounts per address: {accounts},"
+                        + " blocklist: {state})."));
     }
 
     /** The configuration snapshot currently in use. */
@@ -136,7 +154,8 @@ public final class VoidAuthAntiAbuseBukkit implements AutoCloseable {
         VoidAuthIpBlocklistLoader previous = loader.getAndSet(null);
         if (previous != null) previous.close();
         if (!loaded.vpnEnabled()) {
-            plugin.getLogger().info("VoidAuth: the IP blocklist is disabled.");
+            plugin.getLogger().info(console.resolve("console.blocklist.disabled",
+                    "VoidAuth: the IP blocklist is disabled."));
             return;
         }
         List<String> sources = new ArrayList<>(loaded.vpnLists());
@@ -149,7 +168,8 @@ public final class VoidAuthAntiAbuseBukkit implements AutoCloseable {
                 refresh,
                 refresh,
                 Clock.systemUTC(),
-                System.getLogger("VoidAuth.Blocklist"));
+                System.getLogger("VoidAuth.Blocklist"),
+                console);
         loader.set(created);
         created.start();
     }

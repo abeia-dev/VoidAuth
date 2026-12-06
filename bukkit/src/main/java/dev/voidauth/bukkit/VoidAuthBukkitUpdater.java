@@ -1,5 +1,6 @@
 package dev.voidauth.bukkit;
 
+import dev.voidauth.core.VoidAuthMessageResolver;
 import dev.voidauth.core.VoidAuthUpdateChecker;
 import dev.voidauth.core.VoidAuthUpdateConfig;
 import dev.voidauth.core.VoidAuthUpdateManager;
@@ -38,12 +39,24 @@ public final class VoidAuthBukkitUpdater {
     private final JavaPlugin plugin;
     private final VoidAuthUpdateManager manager;
     private final VoidAuthUpdateConfig.Holder updateConfig;
+    private final VoidAuthMessageResolver console;
     private final ScheduledExecutorService executor;
     private ScheduledFuture<?> task;
 
     public VoidAuthBukkitUpdater(JavaPlugin plugin, Path dataFolder, Path pluginsFolder, Path currentJar,
             String currentVersion) {
+        this(plugin, dataFolder, pluginsFolder, currentJar, currentVersion,
+                VoidAuthMessageResolver.englishOnly());
+    }
+
+    /**
+     * @param console resolves the translated console lines and update-command results; fail-safe,
+     *                never null (the plugin passes a resolver backed by the configured language)
+     */
+    public VoidAuthBukkitUpdater(JavaPlugin plugin, Path dataFolder, Path pluginsFolder, Path currentJar,
+            String currentVersion, VoidAuthMessageResolver console) {
         this.plugin = plugin;
+        this.console = java.util.Objects.requireNonNull(console, "console");
         this.updateConfig = new VoidAuthUpdateConfig.Holder();
         updateConfig.reload(dataFolder.resolve("config.yml"));
         Path targetFolder = pluginsFolder != null ? pluginsFolder : dataFolder;
@@ -52,10 +65,10 @@ public final class VoidAuthBukkitUpdater {
                         VoidAuthUpdateChecker.DEFAULT_CONNECT_TIMEOUT,
                         VoidAuthUpdateChecker.DEFAULT_REQUEST_TIMEOUT,
                         VoidAuthUpdateChecker.DEFAULT_CACHE_TTL, pluginLogger(plugin),
-                        Clock.systemUTC(), VoidAuthUpdateChecker::isAllowedUrl),
+                        Clock.systemUTC(), VoidAuthUpdateChecker::isAllowedUrl, console),
                 updateConfig, dataFolder, targetFolder, currentJar,
                 VoidAuthUpdateChecker.Module.BUKKIT, currentVersion, pluginLogger(plugin),
-                Clock.systemUTC());
+                Clock.systemUTC(), console);
         this.executor = Executors.newSingleThreadScheduledExecutor(runnable -> {
             Thread thread = new Thread(runnable, "voidauth-update");
             thread.setDaemon(true);
@@ -67,16 +80,19 @@ public final class VoidAuthBukkitUpdater {
     public synchronized void start() {
         VoidAuthUpdateConfig config = updateConfig.current();
         if (!config.enabled()) {
-            plugin.getLogger().info("VoidAuth update checks are disabled (atualizacao.habilitado=false).");
+            plugin.getLogger().info(console.resolve("console.update.checks-disabled-bukkit",
+                    "VoidAuth update checks are disabled (atualizacao.habilitado=false)."));
             return;
         }
         if (config.mode() == VoidAuthUpdateConfig.Mode.ATUALIZAR) {
-            plugin.getLogger().warning("VoidAuth: atualizacao.modo=ATUALIZAR is active: new releases are"
-                    + " downloaded, SHA-256 verified and staged automatically with no authorization, and the"
-                    + " server restarts itself to apply them.");
-            plugin.getLogger().warning("VoidAuth: WARNING: ATUALIZAR is recommended ONLY for Pterodactyl-style"
-                    + " panels that restart the server automatically. A server started from a normal terminal"
-                    + " will stay offline until someone starts it again.");
+            plugin.getLogger().warning(console.resolve("console.update.atualizar-active-bukkit",
+                    "VoidAuth: atualizacao.modo=ATUALIZAR is active: new releases are"
+                            + " downloaded, SHA-256 verified and staged automatically with no authorization,"
+                            + " and the server restarts itself to apply them."));
+            plugin.getLogger().warning(console.resolve("console.update.atualizar-warning-bukkit",
+                    "VoidAuth: WARNING: ATUALIZAR is recommended ONLY for Pterodactyl-style"
+                            + " panels that restart the server automatically. A server started from a normal"
+                            + " terminal will stay offline until someone starts it again."));
         }
         task = executor.scheduleWithFixedDelay(this::safePeriodicCheck, INITIAL_DELAY_SECONDS,
                 config.interval().toSeconds(), TimeUnit.SECONDS);
@@ -88,12 +104,15 @@ public final class VoidAuthBukkitUpdater {
         try {
             updateConfig.reload(configFile);
         } catch (RuntimeException ex) {
-            plugin.getLogger().warning("Could not re-read the update settings: " + ex.getMessage());
+            plugin.getLogger().warning(console.resolve("console.update.reload-config-failed",
+                    java.util.Map.of("error", String.valueOf(ex.getMessage())),
+                    "Could not re-read the update settings: {error}"));
         }
         if (task != null) task.cancel(false);
         VoidAuthUpdateConfig config = updateConfig.current();
         if (!config.enabled()) {
-            plugin.getLogger().info("VoidAuth update checks are disabled after reload.");
+            plugin.getLogger().info(console.resolve("console.update.checks-disabled-reload",
+                    "VoidAuth update checks are disabled after reload."));
             return;
         }
         task = executor.scheduleWithFixedDelay(this::safePeriodicCheck, RELOAD_DELAY_SECONDS,
@@ -111,7 +130,9 @@ public final class VoidAuthBukkitUpdater {
             manager.runPeriodicCheck();
             restartIfUpdateStaged();
         } catch (Throwable t) {
-            plugin.getLogger().warning("VoidAuth update check failed (ignored, auth unaffected): " + t);
+            plugin.getLogger().warning(console.resolve("console.update.check-failed-ignored-bukkit",
+                    java.util.Map.of("error", String.valueOf(t)),
+                    "VoidAuth update check failed (ignored, auth unaffected): {error}"));
         }
     }
 
@@ -128,16 +149,19 @@ public final class VoidAuthBukkitUpdater {
         var staged = manager.consumeStagedUpdate();
         if (staged.isEmpty()) return;
         String version = staged.get().version();
-        plugin.getLogger().warning("VoidAuth: update " + version
-                + " staged; restarting the server now.");
+        plugin.getLogger().warning(console.resolve("console.update.restarting",
+                java.util.Map.of("version", version),
+                "VoidAuth: update {version} staged; restarting the server now."));
         try {
             Bukkit.getScheduler().runTask(plugin, () -> {
                 if (plugin.isEnabled()) Bukkit.shutdown();
             });
         } catch (Throwable t) {
             // fail-safe: the staged update stays in plugins/update/ and applies on the next start
-            plugin.getLogger().warning("VoidAuth: could not schedule the automatic restart ("
-                    + t.getMessage() + "); the staged update will apply on the next start.");
+            plugin.getLogger().warning(console.resolve("console.update.restart-schedule-failed",
+                    java.util.Map.of("error", String.valueOf(t.getMessage())),
+                    "VoidAuth: could not schedule the automatic restart ({error});"
+                            + " the staged update will apply on the next start."));
         }
     }
 
@@ -160,7 +184,9 @@ public final class VoidAuthBukkitUpdater {
                 };
             } catch (Throwable t) {
                 result = new VoidAuthUpdateManager.CommandResult(false,
-                        List.of("update command failed: " + t));
+                        List.of(console.resolve("console.update.command-failed",
+                                java.util.Map.of("error", String.valueOf(t)),
+                                "update command failed: {error}")));
             }
             VoidAuthUpdateManager.CommandResult outcome = result;
             if (plugin.isEnabled()) {
