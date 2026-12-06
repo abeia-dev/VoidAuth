@@ -72,9 +72,13 @@ public final class VoidAuthFabric implements ModInitializer {
     private final java.util.Map<UUID, UUID> connectionTokens = new ConcurrentHashMap<>();
     private final java.util.Map<UUID, ServerGamePacketListenerImpl> connections = new ConcurrentHashMap<>();
     private final Set<UUID> busy = ConcurrentHashMap.newKeySet();
+    /** Resolves translated console lines; English-only until the language bundle is loaded. */
+    private volatile VoidAuthMessageResolver console = VoidAuthMessageResolver.englishOnly();
     private final VoidAuthEventBus eventBus = new VoidAuthEventBus((type, failure) ->
-            System.getLogger("VoidAuth").log(System.Logger.Level.WARNING,
-                    "VoidAuth event listener failed for " + type.getSimpleName() + "."));
+            System.getLogger("VoidAuth").log(System.Logger.Level.WARNING, console.resolve(
+                    "console.event-listener-failed",
+                    java.util.Map.of("type", type.getSimpleName()),
+                    "VoidAuth event listener failed for {type}."), failure));
     private ThreadPoolExecutor passwordWorkers;
     private int ticks;
     /** Administrative snapshots only accept plain file names inside the exports directory. */
@@ -203,10 +207,11 @@ public final class VoidAuthFabric implements ModInitializer {
                             FabricLoader.getInstance().getGameDir().resolve("mods"),
                             FabricLoader.getInstance().getModContainer("voidauth")
                                     .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("0.0.0"),
-                            System.getLogger("VoidAuth"));
+                            System.getLogger("VoidAuth"), console);
                 } catch (Throwable t) {
-                    System.getLogger("VoidAuth").log(System.Logger.Level.WARNING,
-                            "VoidAuth update checker failed to start (auth unaffected)", t);
+                    System.getLogger("VoidAuth").log(System.Logger.Level.WARNING, console.resolve(
+                            "console.update.checker-start-failed-fabric",
+                            "VoidAuth update checker failed to start (auth unaffected)"), t);
                 }
                 connectionLimiter = runtime.newConnectionLimiter();
                 var policy = VoidAuthPasswordPolicy.load(folder.resolve("config.yml"));
@@ -220,6 +225,7 @@ public final class VoidAuthFabric implements ModInitializer {
                         runtime.autoLoginOffline());
                 Arrays.fill(recoveryKey, (byte) 0);
                 messages = VoidAuthI18n.load(folder);
+                console = VoidAuthMessageResolver.from(messages);
                 renameOriginalNick = VoidAuthPremiumNameService.renameEnabled(folder.resolve("config.yml"));
                 api = new VoidAuthApi(accounts, sessions);
                 limiter = runtime.newRateLimiter(Clock.systemUTC());
@@ -763,17 +769,21 @@ public final class VoidAuthFabric implements ModInitializer {
         try {
             var outcome = new VoidAuthPremiumNameService(accounts).sync(premiumUuid, verifiedName);
             switch (outcome.outcome()) {
-                case RENAMED -> System.getLogger("VoidAuth").log(System.Logger.Level.INFO,
-                        "VoidAuth: original account " + premiumUuid + " renamed to " + verifiedName
-                                + " after Mojang verification.");
-                case NAME_TAKEN -> System.getLogger("VoidAuth").log(System.Logger.Level.WARNING,
-                        "VoidAuth: original account rename skipped for " + premiumUuid + ": the name "
-                                + verifiedName + " already belongs to another account. No account was modified.");
+                case RENAMED -> System.getLogger("VoidAuth").log(System.Logger.Level.INFO, console.resolve(
+                        "console.rename.renamed",
+                        java.util.Map.of("uuid", premiumUuid.toString(), "name", verifiedName),
+                        "VoidAuth: original account {uuid} renamed to {name} after Mojang verification."));
+                case NAME_TAKEN -> System.getLogger("VoidAuth").log(System.Logger.Level.WARNING, console.resolve(
+                        "console.rename.name-taken",
+                        java.util.Map.of("uuid", premiumUuid.toString(), "name", verifiedName),
+                        "VoidAuth: original account rename skipped for {uuid}: the name {name} already belongs"
+                                + " to another account. No account was modified."));
                 default -> { }
             }
         } catch (RuntimeException ex) {
-            System.getLogger("VoidAuth").log(System.Logger.Level.WARNING,
-                    "VoidAuth: original account rename could not be applied; the login continues.", ex);
+            System.getLogger("VoidAuth").log(System.Logger.Level.WARNING, console.resolve(
+                    "console.rename.failed",
+                    "VoidAuth: original account rename could not be applied; the login continues."), ex);
         }
     }
 
@@ -1035,9 +1045,11 @@ public final class VoidAuthFabric implements ModInitializer {
                     player.sendSystemMessage(Component.literal(messages.get("admin-authenticated-session")));
                     source.sendSuccess(() -> Component.literal(messages.get(
                             "admin-authenticated-player", player.getName().getString())), false);
-                    System.getLogger("VoidAuth").log(System.Logger.Level.WARNING,
-                            "Administrative force login by " + source.getTextName() + " for "
-                                    + player.getName().getString() + " (" + uuid + ").");
+                    System.getLogger("VoidAuth").log(System.Logger.Level.WARNING, console.resolve(
+                            "console.admin.forcelogin",
+                            java.util.Map.of("admin", source.getTextName(),
+                                    "player", player.getName().getString(), "uuid", uuid.toString()),
+                            "Administrative force login by {admin} for {player} ({uuid})."));
                 });
             });
         } catch (java.util.concurrent.RejectedExecutionException ex) {
@@ -1085,9 +1097,11 @@ public final class VoidAuthFabric implements ModInitializer {
                     attempt.finished = true;
                     source.sendSuccess(() -> Component.literal(messages.get(
                             "admin-authenticated-player", attempt.name)), false);
-                    System.getLogger("VoidAuth").log(System.Logger.Level.WARNING,
-                            "Administrative force login by " + source.getTextName() + " for "
-                                    + attempt.name + " (" + attempt.accountUuid + ").");
+                    System.getLogger("VoidAuth").log(System.Logger.Level.WARNING, console.resolve(
+                            "console.admin.forcelogin",
+                            java.util.Map.of("admin", source.getTextName(),
+                                    "player", attempt.name, "uuid", String.valueOf(attempt.accountUuid)),
+                            "Administrative force login by {admin} for {player} ({uuid})."));
                 });
             });
         } catch (java.util.concurrent.RejectedExecutionException ex) {
@@ -1324,14 +1338,19 @@ public final class VoidAuthFabric implements ModInitializer {
                                     .replace("{uri}", enrollment.uri())));
                             handler.player.sendSystemMessage(Component.literal(messages.get("2fa-setup-map")));
                             handler.player.sendSystemMessage(Component.literal(messages.get("2fa-setup-confirm")));
-                            System.getLogger("VoidAuth").log(System.Logger.Level.INFO,
-                                    "Issued authenticator QR map " + mapId + " to " + handler.player.getGameProfile().name());
+                            System.getLogger("VoidAuth").log(System.Logger.Level.INFO, console.resolve(
+                                    "console.qrmap.issued",
+                                    java.util.Map.of("map", String.valueOf(mapId),
+                                            "player", handler.player.getGameProfile().name()),
+                                    "Issued authenticator QR map {map} to {player}."));
                         } else if (result == VoidAuthRecoveryService.Result.SUCCESS) {
                             if (action.equals("confirm")) {
                                 int removed = VoidAuthFabricQrMap.remove(handler.player);
-                                System.getLogger("VoidAuth").log(System.Logger.Level.INFO,
-                                        "Removed " + removed + " authenticator QR map(s) for "
-                                                + handler.player.getGameProfile().name() + " after confirmation");
+                                System.getLogger("VoidAuth").log(System.Logger.Level.INFO, console.resolve(
+                                        "console.qrmap.removed-confirmed",
+                                        java.util.Map.of("count", String.valueOf(removed),
+                                                "player", handler.player.getGameProfile().name()),
+                                        "Removed {count} authenticator QR map(s) for {player} after confirmation"));
                             }
                             handler.player.sendSystemMessage(Component.literal(messages.get(action.equals("recover")
                                     ? "2fa-password-reset" : "2fa-enabled")));
@@ -1385,9 +1404,11 @@ public final class VoidAuthFabric implements ModInitializer {
             target.sendSystemMessage(Component.literal(messages.get("2fa-cancelled")));
             requester.sendSystemMessage(Component.literal(messages.get("2fa-cancelled-other")
                     .replace("{player}", target.getGameProfile().name())));
-            System.getLogger("VoidAuth").log(System.Logger.Level.INFO,
-                    requester.getGameProfile().name() + " cancelled the 2FA enrollment of "
-                            + target.getGameProfile().name() + ".");
+            System.getLogger("VoidAuth").log(System.Logger.Level.INFO, console.resolve(
+                    "console.qrmap.cancelled-other",
+                    java.util.Map.of("admin", requester.getGameProfile().name(),
+                            "target", target.getGameProfile().name()),
+                    "{admin} cancelled the 2FA enrollment of {target}."));
         } else if (result == VoidAuthRecoveryService.Result.BUSY) {
             requester.sendSystemMessage(Component.literal(messages.get("2fa-operation-busy")));
         } else {
