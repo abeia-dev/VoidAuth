@@ -104,7 +104,7 @@ public final class VoidAuthUpdateManager {
         switch (result.status()) {
             case UPDATE_AVAILABLE -> {
                 VoidAuthUpdateChecker.UpdateInfo info = result.info();
-                logger.log(System.Logger.Level.WARNING, "[VoidAuth] Update available: " + info.version()
+                logger.log(System.Logger.Level.WARNING, "Update available: " + info.version()
                         + " - " + info.releaseUrl());
                 switch (config.current().mode()) {
                     case ATUALIZAR -> autoDownloadAndStage(info, true);
@@ -112,7 +112,7 @@ public final class VoidAuthUpdateManager {
                         if (VoidAuthUpdateAuthorization.isAuthorized(dataFolder)) {
                             autoDownloadAndStage(info, false);
                         } else {
-                            logger.log(System.Logger.Level.INFO, "[VoidAuth] Automatic download skipped:"
+                            logger.log(System.Logger.Level.INFO, "Automatic download skipped:"
                                     + " not authorized. Run '/voidauth update authorize' (Paper) to allow"
                                     + " automatic updates; until then only this notice is shown.");
                         }
@@ -121,9 +121,9 @@ public final class VoidAuthUpdateManager {
                 }
             }
             case UP_TO_DATE -> logger.log(System.Logger.Level.INFO,
-                    "[VoidAuth] VoidAuth is up to date (" + currentVersion + ").");
+                    "VoidAuth is up to date (" + currentVersion + ").");
             case CHECK_FAILED -> logger.log(System.Logger.Level.INFO,
-                    "[VoidAuth] Update check skipped: " + result.detail());
+                    "Update check skipped: " + result.detail());
             default -> { }
         }
     }
@@ -149,7 +149,7 @@ public final class VoidAuthUpdateManager {
                 try {
                     Path staged = VoidAuthUpdateApplier.stage(jar, currentJar);
                     lastDownloaded = null;
-                    logger.log(System.Logger.Level.WARNING, "[VoidAuth] Update " + info.version()
+                    logger.log(System.Logger.Level.WARNING, "Update " + info.version()
                             + " staged at " + staged + "; restart the server to apply."
                             + " The jar in use was not modified.");
                     if (restartPending) stagedUpdate = info;
@@ -158,21 +158,21 @@ public final class VoidAuthUpdateManager {
                     if (restartPending && Files.isRegularFile(target)) {
                         // staged by an earlier check whose restart never happened: still pending
                         stagedUpdate = info;
-                        logger.log(System.Logger.Level.WARNING, "[VoidAuth] Update " + info.version()
+                        logger.log(System.Logger.Level.WARNING, "Update " + info.version()
                                 + " is already staged at " + target + "; restart the server to apply."
                                 + " The jar in use was not modified.");
                     } else {
-                        logger.log(System.Logger.Level.INFO, "[VoidAuth] Could not stage the update"
+                        logger.log(System.Logger.Level.INFO, "Could not stage the update"
                                 + " automatically: " + ex.getMessage() + " (verified jar kept at " + jar + ").");
                     }
                 }
             } else {
-                logger.log(System.Logger.Level.WARNING, "[VoidAuth] Jar downloaded to " + jar
+                logger.log(System.Logger.Level.WARNING, "Jar downloaded to " + jar
                         + "; restart the server to apply and remove the old "
                         + module.assetName(currentVersion) + " from " + targetFolder + ".");
             }
         } catch (Exception ex) {
-            logger.log(System.Logger.Level.WARNING, "[VoidAuth] Automatic update download failed: "
+            logger.log(System.Logger.Level.WARNING, "Automatic update download failed: "
                     + ex.getMessage() + " (the server keeps running version " + currentVersion + ").");
         }
     }
