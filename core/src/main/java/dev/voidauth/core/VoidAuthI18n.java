@@ -72,6 +72,40 @@ public final class VoidAuthI18n {
         return get(key).replace("{player}", java.util.Objects.requireNonNull(playerName));
     }
 
+    /** Resolves {@code key} and substitutes every {@code {name}} placeholder afterwards. */
+    public String get(String key, java.util.Map<String, String> placeholders) {
+        return substitute(get(key), placeholders);
+    }
+
+    /** Replaces every {@code {name}} placeholder in {@code text} with its value. */
+    static String substitute(String text, java.util.Map<String, String> placeholders) {
+        if (text == null) return null;
+        if (placeholders == null || placeholders.isEmpty()) return text;
+        String result = text;
+        for (java.util.Map.Entry<String, String> entry : placeholders.entrySet()) {
+            result = result.replace("{" + entry.getKey() + "}", entry.getValue());
+        }
+        return result;
+    }
+
+    /** The bundled English messages ({@code /i18n/en.properties}); the fail-safe fallback. Never null. */
+    public static Properties englishProperties() {
+        return EnglishHolder.PROPERTIES;
+    }
+
+    /** Lazy holder so a missing English bundle degrades to empty properties instead of throwing. */
+    private static final class EnglishHolder {
+        private static final Properties PROPERTIES = load();
+
+        private static Properties load() {
+            try {
+                return properties("/i18n/en.properties");
+            } catch (IOException ex) {
+                return new Properties();
+            }
+        }
+    }
+
     private static Properties properties(String resource) throws IOException {
         Properties result = new Properties();
         try (InputStream input = VoidAuthI18n.class.getResourceAsStream(resource)) {
