@@ -89,6 +89,34 @@ public final class VoidAuthRecoveryService {
         }
     }
 
+    /**
+     * Cancels a pending enrollment, destroying its secret without registering anything.
+     *
+     * <p>The guard is shared with {@link #confirmEnrollment} so a confirmation that is
+     * already running is never interrupted by a concurrent cancel.</p>
+     *
+     * @return {@link Result#SUCCESS} when a pending setup was cancelled,
+     *         {@link Result#NO_PENDING_SETUP} when nothing was pending and
+     *         {@link Result#BUSY} while a confirmation or recovery runs concurrently
+     */
+    public Result cancelEnrollment(UUID uuid) {
+        if (!busy.add(uuid)) return Result.BUSY;
+        try {
+            Pending setup = pending.remove(uuid);
+            if (setup == null) return Result.NO_PENDING_SETUP;
+            Arrays.fill(setup.secret(), (byte) 0);
+            return Result.SUCCESS;
+        } finally {
+            busy.remove(uuid);
+        }
+    }
+
+    /** Reports whether an enrollment is still waiting for confirmation. */
+    public boolean hasPendingEnrollment(UUID uuid) {
+        Pending setup = pending.get(uuid);
+        return setup != null && setup.expiresAt() > clock.millis();
+    }
+
     public Result recover(UUID uuid, char[] code, char[] newPassword, char[] confirmation, String address)
             throws SQLException, GeneralSecurityException {
         UUID accountUuid = sessions.accountUuid(uuid).orElse(null);

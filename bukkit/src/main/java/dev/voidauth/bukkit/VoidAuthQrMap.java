@@ -1,7 +1,10 @@
 package dev.voidauth.bukkit;
 
+import dev.voidauth.core.VoidAuthEnrollmentMapTracker;
 import dev.voidauth.core.VoidAuthQrCode;
+import dev.voidauth.core.VoidAuthRecoveryService;
 import java.util.Arrays;
+import java.util.UUID;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -17,6 +20,11 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 /** Private authenticator QR maps issued during enrollment and removed after confirmation. */
 final class VoidAuthQrMap {
+    /** Players holding an enrollment map; protects it until the setup ends one way or another. */
+    private static final VoidAuthEnrollmentMapTracker ISSUED = new VoidAuthEnrollmentMapTracker();
+    /** Matches the five-minute enrollment TTL of the recovery service plus a small grace. */
+    private static final long ENROLLMENT_TTL_TICKS = 20L * 310L;
+
     private VoidAuthQrMap() { }
 
     static int give(JavaPlugin plugin, Player player, String uri, VoidAuthMessages messages) {
@@ -40,10 +48,14 @@ final class VoidAuthQrMap {
         map.setItemMeta(meta);
         player.getInventory().setItemInMainHand(map);
         player.updateInventory();
+        ISSUED.issued(player.getUniqueId());
+        Bukkit.getScheduler().runTaskLater(plugin,
+                () -> expire(plugin, player, messages, view.getId()), ENROLLMENT_TTL_TICKS);
         return view.getId();
     }
 
     static int remove(JavaPlugin plugin, Player player) {
+        ISSUED.end(player.getUniqueId());
         NamespacedKey marker = marker(plugin);
         int removed = 0;
         for (int slot = 0; slot < player.getInventory().getSize(); slot++) {
@@ -52,8 +64,70 @@ final class VoidAuthQrMap {
             player.getInventory().setItem(slot, null);
             removed++;
         }
+        ItemStack cursor = player.getItemOnCursor();
+        if (isQrMap(plugin, cursor)) {
+            player.setItemOnCursor(null);
+            removed++;
+        }
         player.updateInventory();
         return removed;
+    }
+
+    /**
+     * Reports whether the stack is a protected enrollment map held by this player.
+     *
+     * <p>Only the map of a setup that is still pending is protected; once the setup was
+     * cancelled, confirmed or expired, the same map may be dropped like any other item.</p>
+     */
+    static boolean isProtectedEnrollment(JavaPlugin plugin, UUID playerId, ItemStack item) {
+        return ISSUED.isProtected(playerId) && isQrMap(plugin, item);
+    }
+
+    /**
+     * Cancels the player's pending enrollment and removes its QR map.
+     *
+     * <p>The service answers first, so a confirmation that is running concurrently keeps
+     * the map; otherwise the map is removed from the whole inventory, including the
+     * cursor, and nothing is registered. Stacks that are not VoidAuth QR maps are never
+     * touched.</p>
+     *
+     * @return the service outcome for the caller's message
+     */
+    static VoidAuthRecoveryService.Result cancelEnrollment(JavaPlugin plugin, Player player,
+            VoidAuthRecoveryService recovery) {
+        VoidAuthRecoveryService.Result result = VoidAuthRecoveryService.Result.NO_PENDING_SETUP;
+        if (recovery != null) {
+            try {
+                result = recovery.cancelEnrollment(player.getUniqueId());
+            } catch (Exception ex) {
+                result = VoidAuthRecoveryService.Result.NO_PENDING_SETUP;
+            }
+        }
+        if (result == VoidAuthRecoveryService.Result.BUSY) return result;
+        int removed = remove(plugin, player);
+        if (removed > 0) plugin.getLogger().info("Removed " + removed + " authenticator QR map(s) from "
+                + player.getName() + " after the enrollment was cancelled.");
+        return result;
+    }
+
+    /**
+     * Removes the enrollment map without conditions and cancels the pending core setup.
+     *
+     * <p>Used when the setup can no longer complete: the player disconnected or the
+     * enrollment expired. A confirmation that is still running is never interrupted; its
+     * own outcome decides whether the map stays.</p>
+     */
+    static void discardEnrollment(JavaPlugin plugin, Player player, VoidAuthRecoveryService recovery) {
+        int removed = remove(plugin, player);
+        if (recovery != null) {
+            try {
+                recovery.cancelEnrollment(player.getUniqueId());
+            } catch (Exception ignored) {
+                // The pending secret is destroyed here or expires inside the service.
+            }
+        }
+        if (removed > 0) plugin.getLogger().info("Removed " + removed + " authenticator QR map(s) from "
+                + player.getName() + " because the enrollment ended without confirmation.");
     }
 
     /** Reports whether the stack is an authenticator QR map issued by this plugin. */
@@ -79,6 +153,31 @@ final class VoidAuthQrMap {
             removed++;
         }
         return removed;
+    }
+
+    /**
+     * Removes the map when the setup was never confirmed within the enrollment TTL.
+     *
+     * <p>The map id ties the task to one issuance, so a later enrollment keeps its own
+     * map even when an older task is still scheduled.</p>
+     */
+    private static void expire(JavaPlugin plugin, Player player, VoidAuthMessages messages, int mapId) {
+        if (!player.isOnline() || !ISSUED.isProtected(player.getUniqueId())) return;
+        if (!holdsMap(plugin, player, mapId)) return;
+        discardEnrollment(plugin, player, null);
+        player.sendMessage(messages.get("2fa-setup-expired"));
+    }
+
+    /** Reports whether the player still holds the enrollment map with this map id. */
+    private static boolean holdsMap(JavaPlugin plugin, Player player, int mapId) {
+        for (int slot = 0; slot < player.getInventory().getSize(); slot++) {
+            ItemStack item = player.getInventory().getItem(slot);
+            if (!isQrMap(plugin, item)) continue;
+            MapMeta meta = (MapMeta) item.getItemMeta();
+            MapView view = meta.getMapView();
+            if (view != null && view.getId() == mapId) return true;
+        }
+        return false;
     }
 
     private static NamespacedKey marker(JavaPlugin plugin) {
