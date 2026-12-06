@@ -94,21 +94,34 @@ public final class VoidAuthConfigMigrator {
      */
     public static Result migrate(Path dataFolder, String pluginVersion, TemplateSupplier template,
             System.Logger logger) {
+        return migrate(dataFolder, pluginVersion, template, logger, VoidAuthMessageResolver.englishOnly());
+    }
+
+    /**
+     * Migrates with translated console lines.
+     *
+     * @param console resolves the translated log lines; fail-safe, never null
+     * @return a summary; never null
+     */
+    public static Result migrate(Path dataFolder, String pluginVersion, TemplateSupplier template,
+            System.Logger logger, VoidAuthMessageResolver console) {
         Objects.requireNonNull(dataFolder, "dataFolder");
+        Objects.requireNonNull(console, "console");
         System.Logger log = logger != null ? logger : System.getLogger("VoidAuth");
         try {
-            return run(dataFolder, pluginVersion, template, log);
+            return run(dataFolder, pluginVersion, template, log, console);
         } catch (Exception ex) {
-            log.log(System.Logger.Level.WARNING,
-                    "Config migration failed; keeping the existing config.yml unchanged: " + ex);
+            log.log(System.Logger.Level.WARNING, console.resolve("console.migration.failed",
+                    java.util.Map.of("error", String.valueOf(ex)),
+                    "Config migration failed; keeping the existing config.yml unchanged: {error}"));
             return new Result(Outcome.FAILED, 0, 0, null);
         }
     }
 
     private static Result run(Path dataFolder, String pluginVersion, TemplateSupplier template,
-            System.Logger log) throws IOException {
+            System.Logger log, VoidAuthMessageResolver console) throws IOException {
         Files.createDirectories(dataFolder);
-        byte[] templateBytes = readTemplate(template, log);
+        byte[] templateBytes = readTemplate(template, log, console);
         if (templateBytes == null) return new Result(Outcome.FAILED, 0, 0, null);
         String hash = sha256(templateBytes);
         String version = sanitizeVersion(pluginVersion);
@@ -130,14 +143,14 @@ public final class VoidAuthConfigMigrator {
         JsonNode userTree = YAML.readTree(userText);
         JsonNode templateTree = YAML.readTree(new String(templateBytes, StandardCharsets.UTF_8));
         if (templateTree == null || !templateTree.isObject()) {
-            log.log(System.Logger.Level.WARNING,
+            log.log(System.Logger.Level.WARNING, console.resolve("console.migration.template-invalid",
                     "Config migration skipped: the bundled config.yml template is invalid; "
-                            + "keeping the installed config.yml unchanged.");
+                            + "keeping the installed config.yml unchanged."));
             return new Result(Outcome.FAILED, 0, 0, null);
         }
         if (userTree == null || !userTree.isObject()) {
-            log.log(System.Logger.Level.WARNING,
-                    "Config migration skipped: config.yml is not a valid YAML mapping; keeping it unchanged.");
+            log.log(System.Logger.Level.WARNING, console.resolve("console.migration.user-invalid",
+                    "Config migration skipped: config.yml is not a valid YAML mapping; keeping it unchanged."));
             return new Result(Outcome.FAILED, 0, 0, null);
         }
 
@@ -153,17 +166,21 @@ public final class VoidAuthConfigMigrator {
         Path backup = backup(config, previousVersion(recorded));
         writeAtomic(config, merged.text().getBytes(StandardCharsets.UTF_8));
         writeMarker(marker, hash, version);
-        log.log(System.Logger.Level.INFO, "Config migration: " + merged.added() + " key(s) added, "
-                + merged.kept() + " user value(s) kept, backup " + backup.getFileName() + " written.");
+        log.log(System.Logger.Level.INFO, console.resolve("console.migration.summary",
+                java.util.Map.of("added", String.valueOf(merged.added()),
+                        "kept", String.valueOf(merged.kept()),
+                        "backup", backup.getFileName().toString()),
+                "Config migration: {added} key(s) added, {kept} user value(s) kept, backup {backup} written."));
         return new Result(Outcome.MIGRATED, merged.added(), merged.kept(), backup);
     }
 
-    private static byte[] readTemplate(TemplateSupplier template, System.Logger log) throws IOException {
+    private static byte[] readTemplate(TemplateSupplier template, System.Logger log,
+            VoidAuthMessageResolver console) throws IOException {
         try (InputStream in = template.open()) {
             if (in == null) {
-                log.log(System.Logger.Level.WARNING,
+                log.log(System.Logger.Level.WARNING, console.resolve("console.migration.template-missing",
                         "Config migration skipped: the bundled config.yml template is missing; "
-                                + "keeping the installed config.yml unchanged.");
+                                + "keeping the installed config.yml unchanged."));
                 return null;
             }
             return in.readAllBytes();

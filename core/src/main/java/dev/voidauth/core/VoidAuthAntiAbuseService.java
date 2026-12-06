@@ -59,6 +59,7 @@ public final class VoidAuthAntiAbuseService {
     private final Clock clock;
     private final byte[] key;
     private final System.Logger logger;
+    private final VoidAuthMessageResolver console;
 
     public VoidAuthAntiAbuseService(VoidAuthAntiAbuseStore store, VoidAuthAntiAbuseConfig config,
             Clock clock, byte[] serverKey) {
@@ -67,6 +68,12 @@ public final class VoidAuthAntiAbuseService {
 
     public VoidAuthAntiAbuseService(VoidAuthAntiAbuseStore store, VoidAuthAntiAbuseConfig config,
             Clock clock, byte[] serverKey, System.Logger logger) {
+        this(store, config, clock, serverKey, logger, VoidAuthMessageResolver.englishOnly());
+    }
+
+    /** @param console resolves the translated console lines; fail-safe, never null */
+    public VoidAuthAntiAbuseService(VoidAuthAntiAbuseStore store, VoidAuthAntiAbuseConfig config,
+            Clock clock, byte[] serverKey, System.Logger logger, VoidAuthMessageResolver console) {
         if (store == null || config == null || clock == null || serverKey == null || serverKey.length != 32) {
             throw new IllegalArgumentException("Invalid anti-abuse configuration");
         }
@@ -75,6 +82,7 @@ public final class VoidAuthAntiAbuseService {
         this.clock = clock;
         this.key = serverKey.clone();
         this.logger = Objects.requireNonNull(logger, "logger");
+        this.console = Objects.requireNonNull(console, "console");
     }
 
     /** The active configuration snapshot. */
@@ -125,10 +133,12 @@ public final class VoidAuthAntiAbuseService {
 
             if (config.burstDetectionEnabled() && burst >= config.burstAccounts()) {
                 String reason = "burst";
-                logger.log(System.Logger.Level.WARNING,
-                        "VoidAuth: possible automated account creation detected (" + burst
-                                + " new accounts from the same address in "
-                                + config.burstWindowSeconds() + " seconds, tag " + shortTag(tag) + ").");
+                logger.log(System.Logger.Level.WARNING, console.resolve("console.antabuse.burst",
+                        java.util.Map.of("burst", String.valueOf(burst),
+                                "window", String.valueOf(config.burstWindowSeconds()),
+                                "tag", shortTag(tag)),
+                        "VoidAuth: possible automated account creation detected ({burst} new accounts from"
+                                + " the same address in {window} seconds, tag {tag})."));
                 return decision(config.burstPolicy(), reason, accounts, burst);
             }
             if (config.accountLimitEnabled() && !existingAccount && accounts >= config.accountsPerIp()) {
@@ -136,8 +146,9 @@ public final class VoidAuthAntiAbuseService {
             }
             return new Decision(Action.ALLOW, "ok", accounts, burst);
         } catch (SQLException ex) {
-            logger.log(System.Logger.Level.WARNING,
-                    "VoidAuth: anti-abuse check failed, the connection is allowed: " + ex.getMessage());
+            logger.log(System.Logger.Level.WARNING, console.resolve("console.antabuse.check-failed",
+                    java.util.Map.of("error", String.valueOf(ex.getMessage())),
+                    "VoidAuth: anti-abuse check failed, the connection is allowed: {error}"));
             return new Decision(Action.ALLOW, "unavailable", 0, 0);
         }
     }
@@ -155,8 +166,9 @@ public final class VoidAuthAntiAbuseService {
         try {
             return store.recordAccount(tag(address), accountUuid, clock.millis());
         } catch (SQLException ex) {
-            logger.log(System.Logger.Level.WARNING,
-                    "VoidAuth: could not record the new account in the anti-abuse counters: " + ex.getMessage());
+            logger.log(System.Logger.Level.WARNING, console.resolve("console.antabuse.record-failed",
+                    java.util.Map.of("error", String.valueOf(ex.getMessage())),
+                    "VoidAuth: could not record the new account in the anti-abuse counters: {error}"));
             return false;
         }
     }
@@ -166,8 +178,9 @@ public final class VoidAuthAntiAbuseService {
         try {
             return store.countAccounts(tag(address));
         } catch (SQLException ex) {
-            logger.log(System.Logger.Level.WARNING,
-                    "VoidAuth: could not read the anti-abuse counters: " + ex.getMessage());
+            logger.log(System.Logger.Level.WARNING, console.resolve("console.antabuse.read-failed",
+                    java.util.Map.of("error", String.valueOf(ex.getMessage())),
+                    "VoidAuth: could not read the anti-abuse counters: {error}"));
             return 0;
         }
     }
@@ -175,8 +188,10 @@ public final class VoidAuthAntiAbuseService {
     private Decision decision(VoidAuthAntiAbuseConfig.Policy policy, String reason, int accounts, int burst) {
         Action action = policy == VoidAuthAntiAbuseConfig.Policy.BLOQUEAR ? Action.BLOCK : Action.WARN;
         if (action == Action.WARN) {
-            logger.log(System.Logger.Level.WARNING, "VoidAuth: anti-abuse rule " + reason
-                    + " triggered (accounts: " + accounts + ", recent: " + burst + ").");
+            logger.log(System.Logger.Level.WARNING, console.resolve("console.antabuse.rule-warn",
+                    java.util.Map.of("reason", reason, "accounts", String.valueOf(accounts),
+                            "burst", String.valueOf(burst)),
+                    "VoidAuth: anti-abuse rule {reason} triggered (accounts: {accounts}, recent: {burst})."));
         }
         return new Decision(action, reason, accounts, burst);
     }
