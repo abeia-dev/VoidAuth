@@ -1,5 +1,6 @@
 package dev.voidauth.velocity;
 
+import dev.voidauth.core.VoidAuthMessageResolver;
 import dev.voidauth.core.VoidAuthUpdateChecker;
 import dev.voidauth.core.VoidAuthUpdateConfig;
 import dev.voidauth.core.VoidAuthUpdateManager;
@@ -30,14 +31,16 @@ public final class VoidAuthVelocityUpdater implements AutoCloseable {
     private final System.Logger logger;
     private final VoidAuthUpdateConfig.Holder config;
     private final VoidAuthUpdateManager manager;
+    private final VoidAuthMessageResolver console;
     private final ScheduledExecutorService executor;
     private ScheduledFuture<?> task;
 
     private VoidAuthVelocityUpdater(System.Logger logger, VoidAuthUpdateConfig.Holder config,
-            VoidAuthUpdateManager manager) {
+            VoidAuthUpdateManager manager, VoidAuthMessageResolver console) {
         this.logger = logger;
         this.config = config;
         this.manager = manager;
+        this.console = console;
         this.executor = Executors.newSingleThreadScheduledExecutor(runnable -> {
             Thread thread = new Thread(runnable, "voidauth-velocity-update");
             thread.setDaemon(true);
@@ -56,34 +59,46 @@ public final class VoidAuthVelocityUpdater implements AutoCloseable {
      */
     public static VoidAuthVelocityUpdater start(Path dataFolder, Path pluginsDir, String currentVersion,
             System.Logger logger) {
+        return start(dataFolder, pluginsDir, currentVersion, logger, VoidAuthMessageResolver.englishOnly());
+    }
+
+    /**
+     * Creates and starts an updater with translated console lines.
+     *
+     * @param console resolves the translated console lines; fail-safe, never null
+     */
+    public static VoidAuthVelocityUpdater start(Path dataFolder, Path pluginsDir, String currentVersion,
+            System.Logger logger, VoidAuthMessageResolver console) {
         VoidAuthUpdateConfig.Holder holder = new VoidAuthUpdateConfig.Holder();
         holder.reload(dataFolder.resolve("config.yml"));
         VoidAuthUpdateChecker checker = new VoidAuthUpdateChecker(VoidAuthUpdateChecker.DEFAULT_API_URL,
                 VoidAuthUpdateChecker.DEFAULT_CONNECT_TIMEOUT,
                 VoidAuthUpdateChecker.DEFAULT_REQUEST_TIMEOUT,
                 VoidAuthUpdateChecker.DEFAULT_CACHE_TTL, logger, Clock.systemUTC(),
-                VoidAuthUpdateChecker::isAllowedUrl);
+                VoidAuthUpdateChecker::isAllowedUrl, console);
         VoidAuthUpdateManager manager = new VoidAuthUpdateManager(checker, holder, dataFolder,
                 pluginsDir, null, VoidAuthUpdateChecker.Module.VELOCITY, currentVersion, logger,
-                Clock.systemUTC());
-        VoidAuthVelocityUpdater updater = new VoidAuthVelocityUpdater(logger, holder, manager);
+                Clock.systemUTC(), console);
+        VoidAuthVelocityUpdater updater = new VoidAuthVelocityUpdater(logger, holder, manager, console);
         updater.start();
         return updater;
     }
 
     private synchronized void start() {
         if (!config.current().enabled()) {
-            logger.log(System.Logger.Level.INFO,
-                    "[VoidAuth] Update checks are disabled (atualizacao.habilitado=false).");
+            logger.log(System.Logger.Level.INFO, console.resolve("console.update.checks-disabled",
+                    "[VoidAuth] Update checks are disabled (atualizacao.habilitado=false)."));
             return;
         }
         if (config.current().mode() == VoidAuthUpdateConfig.Mode.ATUALIZAR) {
-            logger.log(System.Logger.Level.WARNING, "[VoidAuth] atualizacao.modo=ATUALIZAR is active: new"
-                    + " releases are downloaded and SHA-256 verified automatically with no authorization."
-                    + " Velocity cannot apply them itself: swap the jar in plugins/ and restart manually.");
-            logger.log(System.Logger.Level.WARNING, "[VoidAuth] WARNING: ATUALIZAR is recommended ONLY for"
-                    + " Pterodactyl-style panels that restart the server automatically. A server started"
-                    + " from a normal terminal will stay offline until someone starts it again.");
+            logger.log(System.Logger.Level.WARNING, console.resolve("console.update.atualizar-active-velocity",
+                    "[VoidAuth] atualizacao.modo=ATUALIZAR is active: new releases are downloaded and"
+                            + " SHA-256 verified automatically with no authorization. Velocity cannot apply"
+                            + " them itself: swap the jar in plugins/ and restart manually."));
+            logger.log(System.Logger.Level.WARNING, console.resolve("console.update.atualizar-warning",
+                    "[VoidAuth] WARNING: ATUALIZAR is recommended ONLY for Pterodactyl-style panels that"
+                            + " restart the server automatically. A server started from a normal terminal will"
+                            + " stay offline until someone starts it again."));
         }
         task = executor.scheduleWithFixedDelay(this::safePeriodicCheck, INITIAL_DELAY_SECONDS,
                 config.current().interval().toSeconds(), TimeUnit.SECONDS);
@@ -93,8 +108,9 @@ public final class VoidAuthVelocityUpdater implements AutoCloseable {
         try {
             manager.runPeriodicCheck();
         } catch (Throwable t) {
-            logger.log(System.Logger.Level.WARNING,
-                    "[VoidAuth] Update check failed (ignored, proxy auth unaffected): " + t);
+            logger.log(System.Logger.Level.WARNING, console.resolve("console.update.check-failed-ignored-velocity",
+                    java.util.Map.of("error", String.valueOf(t)),
+                    "[VoidAuth] Update check failed (ignored, proxy auth unaffected): {error}"));
         }
     }
 
