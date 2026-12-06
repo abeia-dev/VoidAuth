@@ -90,6 +90,11 @@ final class VoidAuthUpdateManagerTest {
     }
 
     private VoidAuthUpdateManager manager(String apiPath, Module module, Path current) {
+        return manager(apiPath, module, current, VoidAuthMessageResolver.englishOnly());
+    }
+
+    private VoidAuthUpdateManager manager(String apiPath, Module module, Path current,
+            VoidAuthMessageResolver console) {
         var checker = new VoidAuthUpdateChecker(base + apiPath, Duration.ofSeconds(2),
                 Duration.ofSeconds(2), Duration.ofHours(1), logger, Clock.systemUTC(), url -> {
                     try {
@@ -98,9 +103,9 @@ final class VoidAuthUpdateManagerTest {
                     } catch (Exception ex) {
                         return false;
                     }
-                });
+                }, console);
         return new VoidAuthUpdateManager(checker, configHolder, dataFolder, targetFolder, current,
-                module, "0.1.1", logger, FIXED);
+                module, "0.1.1", logger, FIXED, console);
     }
 
     private static void respond(HttpExchange ex, int code, String body, String contentType) throws IOException {
@@ -410,6 +415,36 @@ final class VoidAuthUpdateManagerTest {
         manager.runPeriodicCheck();
         assertTrue(logger.has("Update check skipped"));
         assertFalse(logger.has("Update available"));
+    }
+
+    // ---- i18n plumbing: console lines and command results go through the resolver ----
+
+    @Test void consoleLinesAndCommandResultsGoThroughTheResolver() {
+        VoidAuthMessageResolver resolver = (key, placeholders, fallback) -> key + placeholders;
+        var manager = manager("/api/current", Module.BUKKIT, currentJar, resolver);
+        CommandResult result = manager.status();
+        assertTrue(result.success());
+        assertTrue(result.lines().stream().anyMatch(l -> l.startsWith("console.update.status-installed")));
+        assertTrue(result.lines().stream().anyMatch(l -> l.startsWith("console.update.status-up-to-date")));
+        manager.runPeriodicCheck();
+        assertTrue(logger.has("console.update.up-to-date"));
+    }
+
+    @Test void disabledCheckDetailGoesThroughTheResolver() {
+        configHolder.update(new VoidAuthUpdateConfig(false, VoidAuthUpdateConfig.Mode.BAIXAR, 360));
+        VoidAuthMessageResolver resolver = (key, placeholders, fallback) -> key;
+        var manager = manager("/api/latest", Module.BUKKIT, currentJar, resolver);
+        CheckResult result = manager.check(false);
+        assertEquals("console.update.disabled-detail", result.detail());
+    }
+
+    @Test void fallbackResolverKeepsTheEnglishTextWhenNoBundleProvidesTheKey() {
+        // englishOnly() formats the supplied English fallback for the console.* keys (the bundles
+        // receive them in a separate change), so the default output stays exactly as before.
+        var manager = manager("/api/current", Module.BUKKIT, currentJar);
+        CommandResult result = manager.status();
+        assertTrue(result.lines().stream().anyMatch(l -> l.contains("Installed version: 0.1.1")));
+        assertTrue(result.lines().stream().anyMatch(l -> l.contains("VoidAuth is up to date.")));
     }
 
     private static byte[] read(Path path) {

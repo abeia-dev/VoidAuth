@@ -283,6 +283,26 @@ final class VoidAuthConfigMigratorTest {
         assertTrue(Files.exists(result.backup()));
     }
 
+    @Test void consoleSummaryGoesThroughTheResolver() throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        Files.writeString(directory.resolve("config.yml"), OLD_CONFIG);
+        VoidAuthConfigMigrator.Result result = VoidAuthConfigMigrator.migrate(directory, "0.1.0",
+                template(TEMPLATE), logger, (key, placeholders, fallback) -> key + placeholders);
+        assertEquals(VoidAuthConfigMigrator.Outcome.MIGRATED, result.outcome());
+        assertEquals(1, logger.info.size());
+        assertTrue(logger.info.get(0).startsWith("console.migration.summary"));
+        assertTrue(logger.info.get(0).contains("added=1"));
+    }
+
+    @Test void fallbackResolverKeepsTheEnglishSummaryLine() throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        Files.writeString(directory.resolve("config.yml"), OLD_CONFIG);
+        VoidAuthConfigMigrator.Result result = migrate(directory, TEMPLATE, OLD_CONFIG, logger);
+        assertEquals(VoidAuthConfigMigrator.Outcome.MIGRATED, result.outcome());
+        assertTrue(logger.info.get(0).contains("1 key(s) added"));
+        assertTrue(logger.info.get(0).contains("6 user value(s) kept"));
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private static long count(String text, String needle) {

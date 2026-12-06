@@ -34,6 +34,19 @@ final class VoidAuthIpBlocklistLoaderTest {
                 Duration.ofHours(6), clock, System.getLogger("VoidAuth.Blocklist.Test"), fetcher);
     }
 
+    /** Minimal recording logger. */
+    private static final class RecordingLogger implements System.Logger {
+        final java.util.List<String> messages = new java.util.concurrent.CopyOnWriteArrayList<>();
+        @Override public String getName() { return "test"; }
+        @Override public boolean isLoggable(Level level) { return true; }
+        @Override public void log(Level level, java.util.ResourceBundle bundle, String msg, Throwable thrown) {
+            messages.add(level.getName() + ": " + msg);
+        }
+        @Override public void log(Level level, java.util.ResourceBundle bundle, String format, Object... params) {
+            messages.add(level.getName() + ": " + format);
+        }
+    }
+
     @Test void loadsAListAndBlocksTheAddress() {
         MovableClock clock = new MovableClock();
         AtomicInteger calls = new AtomicInteger();
@@ -115,5 +128,34 @@ final class VoidAuthIpBlocklistLoaderTest {
         loader.refreshNow();
         assertTrue(loader.snapshot().isEmpty());
         assertFalse(loader.snapshot().blocks("45.33.32.9"));
+    }
+
+    @Test void consoleLinesGoThroughTheResolver() throws Exception {
+        MovableClock clock = new MovableClock();
+        Path list = directory.resolve("local.txt");
+        Files.writeString(list, "45.33.32.0/24\n10.0.0.0/8\n");
+        RecordingLogger logger = new RecordingLogger();
+        VoidAuthMessageResolver resolver = (key, placeholders, fallback) -> key + placeholders;
+        var loader = new VoidAuthIpBlocklistLoader(directory.resolve("cache"), directory,
+                List.of(list.toString()), Duration.ofMinutes(30), Duration.ofHours(6), clock, logger,
+                uri -> { throw new IOException("the network must not be used"); }, resolver);
+        loader.refreshNow();
+        assertTrue(loader.snapshot().blocks("45.33.32.9"));
+        assertTrue(logger.messages.stream().anyMatch(m -> m.startsWith("INFO: console.blocklist.loaded")
+                && m.contains("count=2") && m.contains("sources=1")));
+    }
+
+    @Test void fallbackResolverKeepsTheEnglishLoadedLine() throws Exception {
+        MovableClock clock = new MovableClock();
+        Path list = directory.resolve("local.txt");
+        Files.writeString(list, "45.33.32.0/24\n");
+        RecordingLogger logger = new RecordingLogger();
+        var loader = new VoidAuthIpBlocklistLoader(directory.resolve("cache"), directory,
+                List.of(list.toString()), Duration.ofMinutes(30), Duration.ofHours(6), clock, logger,
+                uri -> { throw new IOException("the network must not be used"); },
+                VoidAuthMessageResolver.englishOnly());
+        loader.refreshNow();
+        assertTrue(logger.messages.stream().anyMatch(m -> m.contains(
+                "VoidAuth: IP blocklist loaded with 1 networks from 1 source(s).")));
     }
 }
