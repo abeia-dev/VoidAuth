@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
-import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -25,9 +24,9 @@ final class VoidAuthI18nTest {
                 assertFalse(translated.getProperty(key).isBlank(), language + "/" + key);
                 if (key.startsWith("console.")) {
                     assertEquals(MESSAGE_FIELDS.matcher(english.getProperty(key)).results()
-                                    .map(MatchResult::group).sorted().toList(),
+                                    .map(match -> match.group()).sorted().toList(),
                             MESSAGE_FIELDS.matcher(translated.getProperty(key)).results()
-                                    .map(MatchResult::group).sorted().toList(),
+                                    .map(match -> match.group()).sorted().toList(),
                             language + "/" + key + " placeholders");
                 }
             }

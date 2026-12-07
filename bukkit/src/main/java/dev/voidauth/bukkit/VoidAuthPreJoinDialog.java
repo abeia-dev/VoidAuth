@@ -101,7 +101,10 @@ final class VoidAuthPreJoinDialog {
             @Nullable NamedTextColor color) {
         var body = new java.util.ArrayList<DialogBody>();
         body.add(DialogBody.plainMessage(Component.text(messages.get("dialog-warning"))));
-        if (message != null) body.add(DialogBody.plainMessage(Component.text(message, color)));
+        if (message != null) {
+            var component = color == null ? Component.text(message) : Component.text(message, color);
+            body.add(DialogBody.plainMessage(component));
+        }
         return body;
     }
 
