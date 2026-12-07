@@ -468,6 +468,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                         ? List.of("pirata", "original", "bedrock")
                 : args.length == 2 && args[0].equalsIgnoreCase("import")
                         ? List.of("voidauth", "nlogin", "openlogin", "authme", "fastlogin", "librelogin")
+                : args.length == 3 && args[0].equalsIgnoreCase("admin")
+                        && args[1].equalsIgnoreCase("info")
+                        ? Bukkit.getOnlinePlayers().stream().map(Player::getName).toList()
                 : List.of();
         String prefix = args.length == 0 ? "" : args[args.length - 1].toLowerCase(Locale.ROOT);
         return options.stream().filter(option -> option.startsWith(prefix)).toList();
@@ -698,29 +701,54 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             return true;
         }
         if (args.length == 3 && args[0].equalsIgnoreCase("admin") && args[1].equalsIgnoreCase("info")) {
-            UUID accountId;
+            UUID directId = null;
             try {
-                accountId = UUID.fromString(args[2]);
-                if (!accountId.toString().equalsIgnoreCase(args[2])) throw new IllegalArgumentException();
-            } catch (IllegalArgumentException ex) {
-                sender.sendMessage("VoidAuth: enter a valid account UUID.");
+                UUID parsed = UUID.fromString(args[2]);
+                if (parsed.toString().equalsIgnoreCase(args[2])) directId = parsed;
+            } catch (IllegalArgumentException ignored) {
+                // Not a UUID: fall through to the nickname lookup below.
+            }
+            final UUID requestedId = directId;
+            final String requestedName = requestedId == null ? args[2] : null;
+            if (requestedName != null && !requestedName.matches("[A-Za-z0-9_]{3,16}")) {
+                sender.sendMessage("VoidAuth: enter a valid account UUID or nickname.");
                 return true;
             }
-            var api = Bukkit.getServicesManager().load(VoidAuthApi.class);
-            if (api == null) { sender.sendMessage("VoidAuth: authentication is unavailable."); return true; }
+            if (accounts == null) { sender.sendMessage("VoidAuth: storage is unavailable."); return true; }
             Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
-                String response;
+                List<String> lines = new ArrayList<>();
                 try {
-                    var account = api.getAccount(accountId);
-                    response = account.map(info -> "VoidAuth account: " + info.name() + " (" + info.uuid()
-                            + "), created: " + Instant.ofEpochMilli(info.createdAt()))
-                            .orElse("VoidAuth: account not found.");
+                    UUID lookupId = requestedId == null ? null
+                            : sessions == null ? requestedId
+                            : sessions.accountUuid(requestedId).orElse(requestedId);
+                    var account = requestedId == null ? accounts.findByName(requestedName)
+                            : accounts.find(lookupId);
+                    if (account.isEmpty()) lines.add("VoidAuth: account not found.");
+                    else {
+                        var info = account.get();
+                        lines.add("VoidAuth account: " + info.name() + " (" + info.uuid()
+                                + "), created: " + Instant.ofEpochMilli(info.createdAt()));
+                        lines.add("password: "
+                                + (info.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH)
+                                        ? "not registered" : "registered")
+                                + ", 2FA: " + (recoveryEnrolled(info.uuid()) ? "enabled" : "disabled"));
+                        int bound = 0;
+                        for (var kind : VoidAuthAccountStore.IdentityKind.values()) {
+                            var external = accounts.findIdentity(kind, info.uuid());
+                            if (external.isPresent()) {
+                                bound++;
+                                lines.add("identity " + kind + ": " + external.get());
+                            }
+                        }
+                        if (bound == 0) lines.add("identities: none bound");
+                    }
                 } catch (Exception ex) {
-                    response = "VoidAuth: storage is unavailable.";
+                    lines.clear();
+                    lines.add("VoidAuth: storage is unavailable.");
                 }
-                String message = response;
+                List<String> output = List.copyOf(lines);
                 if (isEnabled()) Bukkit.getScheduler().runTask(this, () -> {
-                    if (sender.hasPermission("voidauth.admin")) sender.sendMessage(message);
+                    if (sender.hasPermission("voidauth.admin")) output.forEach(sender::sendMessage);
                 });
             });
             return true;
