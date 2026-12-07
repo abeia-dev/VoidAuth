@@ -1,0 +1,7 @@
+core/src/main/resources/config.yml -text
+core/src/main/resources/messages.yml -text
+core/src/main/resources/i18n/*.properties -text
+fabric/src/main/resources/voidauth.mixins.json -text
+LICENSE -text
+THIRD_PARTY.md -text
+licenses/openlogin-MIT.txt -text
