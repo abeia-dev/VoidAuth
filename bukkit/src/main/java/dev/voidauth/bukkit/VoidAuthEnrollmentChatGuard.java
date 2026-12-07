@@ -2,7 +2,6 @@ package dev.voidauth.bukkit;
 
 import dev.voidauth.core.VoidAuthPendingCodeGuard;
 import dev.voidauth.core.VoidAuthRecoveryService;
-import io.papermc.paper.event.player.AsyncChatEvent;
 import java.util.Objects;
 import java.util.function.Supplier;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -10,6 +9,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import io.papermc.paper.event.player.AsyncChatEvent;
 
 /**
  * Cancels chat that could leak the TOTP code of a pending 2FA enrollment.
@@ -32,7 +32,7 @@ final class VoidAuthEnrollmentChatGuard implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onChat(AsyncChatEvent event) {
-        String message = PlainTextComponentSerializer.plainText().serialize(event.message());
+        String message = PlainTextComponentSerializer.plainText().serialize(event.originalMessage());
         if (guard(event.getPlayer(), message, recovery.get(), messages.get()))
             event.setCancelled(true);
     }
