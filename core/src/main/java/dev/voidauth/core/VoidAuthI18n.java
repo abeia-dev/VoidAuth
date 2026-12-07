@@ -1,5 +1,8 @@
 package dev.voidauth.core;
 
+import org.jspecify.annotations.NonNull;
+import java.util.Objects;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
@@ -57,35 +60,39 @@ public final class VoidAuthI18n {
     /** Server display name configured in config.yml ({@code server-name}). */
     public String serverName() { return serverName; }
 
-    public String get(String key) {
+    public @NonNull String get(String key) {
         JsonNode translated = overrides == null ? null : overrides.at("/translations/" + language + "/" + key);
-        if (translated != null && translated.isTextual()) return translated.asText().replace("%server_name%", serverName);
+        if (translated != null && translated.isTextual()) return expandServerName(translated.asText());
         JsonNode legacy = overrides == null ? null : overrides.get(key);
-        if (legacy != null && legacy.isTextual()) return legacy.asText().replace("%server_name%", serverName);
+        if (legacy != null && legacy.isTextual()) return expandServerName(legacy.asText());
         String value = defaults.getProperty(key);
         if (value == null) value = english.getProperty(key);
         if (value == null) throw new IllegalArgumentException("Unknown message key: " + key);
-        return value.replace("%server_name%", serverName);
+        return expandServerName(value);
     }
 
-    public String get(String key, String playerName) {
-        return get(key).replace("{player}", java.util.Objects.requireNonNull(playerName));
+    private @NonNull String expandServerName(String text) {
+        return Objects.requireNonNull(text.replace("%server_name%", serverName));
+    }
+
+    public @NonNull String get(String key, String playerName) {
+        return Objects.requireNonNull(get(key).replace("{player}", Objects.requireNonNull(playerName)));
     }
 
     /** Resolves {@code key} and substitutes every {@code {name}} placeholder afterwards. */
-    public String get(String key, java.util.Map<String, String> placeholders) {
+    public @NonNull String get(String key, java.util.Map<String, String> placeholders) {
         return substitute(get(key), placeholders);
     }
 
     /** Replaces every {@code {name}} placeholder in {@code text} with its value. */
-    static String substitute(String text, java.util.Map<String, String> placeholders) {
-        if (text == null) return null;
+    static @NonNull String substitute(String text, java.util.Map<String, String> placeholders) {
+        Objects.requireNonNull(text);
         if (placeholders == null || placeholders.isEmpty()) return text;
         String result = text;
         for (java.util.Map.Entry<String, String> entry : placeholders.entrySet()) {
             result = result.replace("{" + entry.getKey() + "}", entry.getValue());
         }
-        return result;
+        return Objects.requireNonNull(result);
     }
 
     /** The bundled English messages ({@code /i18n/en.properties}); the fail-safe fallback. Never null. */

@@ -170,7 +170,6 @@ final class VoidAuthAccountExporterTest {
         }
 
         try (var target = VoidAuthAccountStore.sqlite(directory.resolve("identity-target.db"), 1)) {
-            UUID existing = UUID.randomUUID();
             assertTrue(target.insert(new VoidAuthAccount(shared, "ExistingAccount",
                     passwords.hash("Existing-secret".toCharArray()), 2L)));
             assertTrue(target.bindVerifiedIdentity(shared,

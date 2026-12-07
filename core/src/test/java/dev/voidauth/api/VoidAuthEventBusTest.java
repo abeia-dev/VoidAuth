@@ -12,7 +12,8 @@ final class VoidAuthEventBusTest {
     @Test void dispatchReachesMatchingListenerAndReturnsSameEvent() {
         var bus = new VoidAuthEventBus();
         var seen = new ArrayList<VoidAuthPreLoginEvent>();
-        try (var ignored = bus.register(VoidAuthPreLoginEvent.class, seen::add)) {
+        var registration = bus.register(VoidAuthPreLoginEvent.class, seen::add);
+        try (registration) {
             var event = new VoidAuthPreLoginEvent(UUID.randomUUID(), "Player");
             assertSame(event, bus.dispatch(event));
             assertEquals(List.of(event), seen);

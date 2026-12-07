@@ -15,25 +15,37 @@ import org.junit.jupiter.api.io.TempDir;
 final class VoidAuthMessageResolverTest {
     @TempDir Path directory;
 
-    @Test void englishOnlyFormatsTheSuppliedFallbackForKeysMissingFromTheBundle() {
-        // The console.* keys are added to the bundles by a separate change; until then the
-        // resolver must format the supplied English text with its placeholders.
+    @Test void englishOnlyUsesTheBundledEnglishTextAndExpandsTheServerName() {
+        // console.* keys live in the bundles with a %server_name% prefix; the English-only
+        // resolver expands it to the default server name "VoidAuth".
         VoidAuthMessageResolver resolver = VoidAuthMessageResolver.englishOnly();
         assertEquals("Update available: 0.1.2 - https://example.invalid/rel",
                 resolver.resolve("console.update.available",
                         Map.of("version", "0.1.2", "url", "https://example.invalid/rel"),
-                        "Update available: {version} - {url}"));
+                        "not the bundled update message"));
         assertEquals("VoidAuth: IP blocklist loaded with 68886 networks from 5 source(s).",
                 resolver.resolve("console.blocklist.loaded",
                         Map.of("count", "68886", "sources", "5"),
-                        "VoidAuth: IP blocklist loaded with {count} networks from {sources} source(s)."));
+                        "not the bundled blocklist message"));
     }
 
-    @Test void englishOnlyUsesTheBundledEnglishTextWhenTheKeyExists() {
+    @Test void englishOnlyFormatsTheSuppliedFallbackForKeysMissingFromTheBundle() {
+        VoidAuthMessageResolver resolver = VoidAuthMessageResolver.englishOnly();
+        assertEquals("Custom: 7",
+                resolver.resolve("console.key.absent.from.bundles", Map.of("n", "7"), "Custom: {n}"));
+    }
+
+    @Test void englishOnlyUsesTheBundledEnglishTextWhenTheKeyExists() throws Exception {
         // "authenticated" is an existing bundled key: en.properties wins over the fallback.
         assertEquals("VoidAuth: authenticated.",
                 VoidAuthMessageResolver.englishOnly().resolve("authenticated",
                         "some fallback that must be ignored"));
+        // a configured server name replaces %server_name% in the bundled English text
+        Files.writeString(directory.resolve("config.yml"), "language: en\nserver-name: VoidCraft\n", StandardCharsets.UTF_8);
+        Files.writeString(directory.resolve("messages.yml"), "language: en\n", StandardCharsets.UTF_8);
+        assertEquals("VoidCraft: authenticated.",
+                VoidAuthMessageResolver.from(VoidAuthI18n.load(directory))
+                        .resolve("authenticated", "some fallback that must be ignored"));
     }
 
     @Test void fromI18nResolvesThroughTheConfiguredLanguageAndReordersPlaceholders() throws Exception {
@@ -61,9 +73,18 @@ final class VoidAuthMessageResolverTest {
         Files.writeString(directory.resolve("messages.yml"), "language: pt-BR\n", StandardCharsets.UTF_8);
         VoidAuthMessageResolver resolver = VoidAuthMessageResolver.from(VoidAuthI18n.load(directory));
         assertEquals("Update available: 0.1.2 - https://example.invalid/rel",
-                resolver.resolve("console.update.available",
+                resolver.resolve("console.key.absent.from.bundles",
                         Map.of("version", "0.1.2", "url", "https://example.invalid/rel"),
                         "Update available: {version} - {url}"));
+    }
+
+    @Test void fromI18nUsesTheBundledPortugueseConsoleMessage() throws Exception {
+        Files.writeString(directory.resolve("config.yml"), "language: pt-BR\nserver-name: VoidCraft\n",
+                StandardCharsets.UTF_8);
+        VoidAuthMessageResolver resolver = VoidAuthMessageResolver.from(VoidAuthI18n.load(directory));
+        assertEquals("VoidCraft: lista de bloqueio de IP carregada com 12 redes de 3 fontes.",
+                resolver.resolve("console.blocklist.loaded", Map.of("count", "12", "sources", "3"),
+                        "not the bundled blocklist message"));
     }
 
     @Test void resolverNeverThrowsEvenWithoutABundle() {
@@ -89,6 +110,6 @@ final class VoidAuthMessageResolverTest {
 
     @Test void englishPropertiesIsNeverNullAndCarriesTheBundledEnglish() {
         assertNotNull(VoidAuthI18n.englishProperties());
-        assertEquals("VoidAuth: authenticated.", VoidAuthI18n.englishProperties().getProperty("authenticated"));
+        assertEquals("%server_name%: authenticated.", VoidAuthI18n.englishProperties().getProperty("authenticated"));
     }
 }

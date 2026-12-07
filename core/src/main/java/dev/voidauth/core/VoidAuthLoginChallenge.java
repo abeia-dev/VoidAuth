@@ -64,7 +64,7 @@ public final class VoidAuthLoginChallenge {
             String hash = VoidAuthServerIdHash.compute("", secret, keys.getPublic());
             byte[] openedSecret = secret;
             secret = null;
-            return Optional.of(new OpenedResponse(openedSecret, hash));
+            return Optional.<OpenedResponse>of(new OpenedResponse(openedSecret, hash));
         } catch (GeneralSecurityException ex) {
             return Optional.empty();
         } finally {

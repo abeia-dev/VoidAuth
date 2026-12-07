@@ -26,5 +26,9 @@ dependencies {
 }
 
 tasks.withType<JavaCompile>().configureEach { options.release = 25 }
-tasks.processResources { filesMatching("fabric.mod.json") { expand("version" to project.version) } }
+val pluginVersion = project.version.toString()
+tasks.processResources {
+    inputs.property("pluginVersion", pluginVersion)
+    filesMatching("fabric.mod.json") { expand("version" to pluginVersion) }
+}
 tasks.jar { archiveFileName = "VoidAuthFabric-${project.version}.jar" }

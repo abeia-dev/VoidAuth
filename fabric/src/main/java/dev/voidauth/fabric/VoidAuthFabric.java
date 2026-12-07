@@ -17,6 +17,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -27,6 +29,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -46,6 +49,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerLoginConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
+import org.jspecify.annotations.NonNull;
 
 /** Server lifecycle foundation. Not registered as a loadable mod until login protection is ready. */
 public final class VoidAuthFabric implements ModInitializer {
@@ -90,7 +94,7 @@ public final class VoidAuthFabric implements ModInitializer {
     private final Set<UUID> forcedPreJoin = ConcurrentHashMap.newKeySet();
     private final java.util.Map<UUID, PreJoinAttempt> preJoinAttempts = new ConcurrentHashMap<>();
     private final class PreJoinAttempt implements ConfigurationTask {
-        private static final ConfigurationTask.Type TYPE = new ConfigurationTask.Type("voidauth:prejoin");
+        private static final ConfigurationTask.@NonNull Type TYPE = new ConfigurationTask.Type("voidauth:prejoin");
         final ServerConfigurationPacketListenerImpl handler;
         final UUID uuid;
         final String name;
@@ -110,9 +114,9 @@ public final class VoidAuthFabric implements ModInitializer {
             this.address = address;
         }
 
-        @Override public ConfigurationTask.Type type() { return TYPE; }
+        @Override public ConfigurationTask.@NonNull Type type() { return TYPE; }
 
-        @Override public void start(java.util.function.Consumer<Packet<?>> sender) {
+        @Override public void start(@NonNull Consumer<Packet<?>> sender) {
             deadline = System.currentTimeMillis() + runtimeConfig.current().loginTimeoutSeconds() * 1000L;
             startPreJoin(this);
         }
@@ -129,25 +133,26 @@ public final class VoidAuthFabric implements ModInitializer {
 
     @Override public void onInitialize() {
         instance = this;
+        VoidAuthFabricChatGuard.register(() -> recovery, () -> messages);
         net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback.EVENT.register((dispatcher, registry, environment) -> {
             // Client command tree entries; packets are intercepted before the dispatcher sees the password.
             dispatcher.register(net.minecraft.commands.Commands.literal("login")
-                    .then(net.minecraft.commands.Commands.argument("password", StringArgumentType.greedyString())
+                    .then(net.minecraft.commands.Commands.argument("password", greedyString())
                             .executes(context -> 0)));
             dispatcher.register(net.minecraft.commands.Commands.literal("register")
-                    .then(net.minecraft.commands.Commands.argument("passwords", StringArgumentType.greedyString())
+                    .then(net.minecraft.commands.Commands.argument("passwords", greedyString())
                             .executes(context -> 0)));
             dispatcher.register(net.minecraft.commands.Commands.literal("changepassword")
-                    .then(net.minecraft.commands.Commands.argument("passwords", StringArgumentType.greedyString())
+                    .then(net.minecraft.commands.Commands.argument("passwords", greedyString())
                             .executes(context -> 0)));
             dispatcher.register(net.minecraft.commands.Commands.literal("unregister")
-                    .then(net.minecraft.commands.Commands.argument("passwords", StringArgumentType.greedyString())
+                    .then(net.minecraft.commands.Commands.argument("passwords", greedyString())
                             .executes(context -> 0)));
             dispatcher.register(net.minecraft.commands.Commands.literal("2fa")
-                    .then(net.minecraft.commands.Commands.argument("action", StringArgumentType.greedyString())
+                    .then(net.minecraft.commands.Commands.argument("action", greedyString())
                             .executes(context -> 0)));
             dispatcher.register(net.minecraft.commands.Commands.literal("recovery")
-                    .then(net.minecraft.commands.Commands.argument("action", StringArgumentType.greedyString())
+                    .then(net.minecraft.commands.Commands.argument("action", greedyString())
                             .executes(context -> 0)));
             dispatcher.register(net.minecraft.commands.Commands.literal("premium")
                     .executes(context -> activatePremium(context.getSource()))
@@ -156,7 +161,7 @@ public final class VoidAuthFabric implements ModInitializer {
             dispatcher.register(net.minecraft.commands.Commands.literal("forcelogin")
                     .requires(source -> source.getEntity() == null || source.permissions().hasPermission(
                             net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN))
-                    .then(net.minecraft.commands.Commands.argument("player", StringArgumentType.word())
+                    .then(net.minecraft.commands.Commands.argument("player", word())
                             .executes(context -> forceLogin(context.getSource(),
                                     StringArgumentType.getString(context, "player"))))
                     // Typed variants are Paper-only (ticket impersonation); explain instead of
@@ -169,15 +174,15 @@ public final class VoidAuthFabric implements ModInitializer {
                     .then(net.minecraft.commands.Commands.literal("status").executes(context -> {
                         String status = accounts == null ? "unavailable" : accounts.status().toString();
                         context.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
-                                messages.get("command-status").replace("{status}", status)), false);
+                            Objects.requireNonNull(messages.get("command-status").replace("{status}", status))), false);
                         return accounts == null ? 0 : 1;
                     }))
                     .then(net.minecraft.commands.Commands.literal("export")
-                            .then(net.minecraft.commands.Commands.argument("file", StringArgumentType.word())
+                          .then(net.minecraft.commands.Commands.argument("file", word())
                                     .executes(context -> exportAccounts(context.getSource(),
                                             StringArgumentType.getString(context, "file")))))
                     .then(net.minecraft.commands.Commands.literal("import")
-                            .then(net.minecraft.commands.Commands.argument("file", StringArgumentType.word())
+                          .then(net.minecraft.commands.Commands.argument("file", word())
                                     .executes(context -> importAccounts(context.getSource(),
                                             StringArgumentType.getString(context, "file"))))));
         });
@@ -273,7 +278,7 @@ public final class VoidAuthFabric implements ModInitializer {
                             default -> messages.get("disconnect-verification-unavailable");
                         }));
                 }, currentServer);
-                sync.waitFor(check);
+                sync.waitFor(Objects.requireNonNull(check));
             } catch (java.util.concurrent.RejectedExecutionException ex) {
                 handler.disconnect(Component.literal(messages.get("authentication-busy")));
             }
@@ -462,7 +467,7 @@ public final class VoidAuthFabric implements ModInitializer {
      * Never throws: when the messages are not loaded yet (or the key is unknown) the key itself
      * is returned so authentication logic is never affected by a translation problem.
      */
-    public static String voidauth$translate(String key) {
+    public static @NonNull String voidauth$translate(@NonNull String key) {
         VoidAuthFabric current = instance;
         if (current == null) return key;
         VoidAuthI18n i18n = current.messages;
@@ -472,6 +477,18 @@ public final class VoidAuthFabric implements ModInitializer {
         } catch (RuntimeException ex) {
             return key;
         }
+    }
+
+    private static @NonNull StringArgumentType greedyString() {
+        return Objects.requireNonNull(StringArgumentType.greedyString());
+    }
+
+    private static @NonNull StringArgumentType word() {
+        return Objects.requireNonNull(StringArgumentType.word());
+    }
+
+    private @NonNull VoidAuthI18n currentMessages() {
+        return Objects.requireNonNull(messages);
     }
 
     private void startPreJoin(PreJoinAttempt attempt) {
@@ -520,7 +537,7 @@ public final class VoidAuthFabric implements ModInitializer {
                                     attempt.address, false, true, System.currentTimeMillis() + 30000));
                         attempt.finished = true;
                     } else attempt.handler.send(VoidAuthFabricPreJoinDialog.packet(
-                            hasAccount, !isOriginal && hasAccount, messages));
+                            hasAccount, !isOriginal && hasAccount, currentMessages()));
                 });
             });
         } catch (java.util.concurrent.RejectedExecutionException ex) {
@@ -556,13 +573,13 @@ public final class VoidAuthFabric implements ModInitializer {
         if (packet.id().equals(VoidAuthFabricPreJoinDialog.RECOVERY)
                 && attempt.registered && !attempt.original) {
             attempt.recoveryMode = true;
-            handler.send(VoidAuthFabricPreJoinDialog.recovery(null, messages));
+            handler.send(VoidAuthFabricPreJoinDialog.recovery(null, currentMessages()));
             return;
         }
         if (packet.id().equals(VoidAuthFabricPreJoinDialog.BACK)) {
             attempt.recoveryMode = false;
             handler.send(VoidAuthFabricPreJoinDialog.packet(
-                    attempt.registered, !attempt.original && attempt.registered, messages));
+                    attempt.registered, !attempt.original && attempt.registered, currentMessages()));
             return;
         }
         if (packet.id().equals(VoidAuthFabricPreJoinDialog.RECOVERY_SUBMIT)) {
@@ -584,7 +601,8 @@ public final class VoidAuthFabric implements ModInitializer {
                 if (preJoinAttempts.get(attempt.uuid) == attempt && handler.isAcceptingMessages())
                     handler.send(VoidAuthFabricPreJoinDialog.error(attempt.registered,
                             cancellationMessage(cancellation,
-                                    register ? "event-registration-cancelled" : "event-login-cancelled"), messages));
+                                    register ? "event-registration-cancelled" : "event-login-cancelled"),
+                            currentMessages()));
             });
             return;
         }
@@ -594,18 +612,18 @@ public final class VoidAuthFabric implements ModInitializer {
                     ? tag.getString(VoidAuthFabricPreJoinDialog.CONFIRMATION).orElse(null) : null;
             if (rawPassword != null && rawPassword.length() <= 128
                     && (!register || rawConfirmation != null && rawConfirmation.length() <= 128)) {
-                if (rawPassword.isBlank() || (register && rawConfirmation.isBlank())) {
+            if (rawPassword.isBlank() || (rawConfirmation != null && rawConfirmation.isBlank())) {
                     attempt.processing.set(false);
                     server.execute(() -> {
                         if (preJoinAttempts.get(attempt.uuid) == attempt && handler.isAcceptingMessages())
                             handler.send(VoidAuthFabricPreJoinDialog.error(attempt.registered,
                                     messages.get(register ? "dialog-confirmation-required" : "dialog-password-required"),
-                                    messages));
+                                    currentMessages()));
                     });
                     return;
                 }
                 char[] password = rawPassword.toCharArray();
-                char[] confirmation = register ? rawConfirmation.toCharArray() : null;
+            char[] confirmation = rawConfirmation == null ? null : rawConfirmation.toCharArray();
                 try {
                     passwordWorkers.execute(() -> {
                         VoidAuthAuthService.Result result;
@@ -641,7 +659,7 @@ public final class VoidAuthFabric implements ModInitializer {
             if (!limiter.retryAfter(attempt.name, attempt.address).isZero())
                 handler.disconnect(Component.literal(messages.get("disconnect-too-many-attempts")));
             else handler.send(VoidAuthFabricPreJoinDialog.packet(
-                    attempt.registered, !attempt.original && attempt.registered, messages));
+                    attempt.registered, !attempt.original && attempt.registered, currentMessages()));
         });
     }
 
@@ -656,7 +674,8 @@ public final class VoidAuthFabric implements ModInitializer {
         if (rawCode == null || rawCode.isBlank() || rawPassword == null || rawPassword.isBlank()
                 || rawConfirmation == null || rawConfirmation.isBlank()) {
             attempt.processing.set(false);
-            handler.send(VoidAuthFabricPreJoinDialog.recovery(messages.get("dialog-recovery-required"), messages));
+            handler.send(VoidAuthFabricPreJoinDialog.recovery(
+                    messages.get("dialog-recovery-required"), currentMessages()));
             return;
         }
         char[] code = rawCode.toCharArray();
@@ -684,9 +703,9 @@ public final class VoidAuthFabric implements ModInitializer {
                     attempt.recoveryMode = outcome != VoidAuthRecoveryService.Result.SUCCESS;
                     if (outcome == VoidAuthRecoveryService.Result.SUCCESS)
                         handler.send(VoidAuthFabricPreJoinDialog.success(
-                                messages.get("dialog-recovery-success"), messages));
+                                messages.get("dialog-recovery-success"), currentMessages()));
                     else handler.send(VoidAuthFabricPreJoinDialog.recovery(
-                            messages.get("dialog-recovery-failed"), messages));
+                            messages.get("dialog-recovery-failed"), currentMessages()));
                     attempt.processing.set(false);
                 });
                 else attempt.processing.set(false);
@@ -696,7 +715,8 @@ public final class VoidAuthFabric implements ModInitializer {
             Arrays.fill(password, '\0');
             Arrays.fill(confirmation, '\0');
             attempt.processing.set(false);
-            handler.send(VoidAuthFabricPreJoinDialog.recovery(messages.get("dialog-recovery-failed"), messages));
+            handler.send(VoidAuthFabricPreJoinDialog.recovery(
+                    messages.get("dialog-recovery-failed"), currentMessages()));
         }
     }
 
@@ -715,7 +735,7 @@ public final class VoidAuthFabric implements ModInitializer {
                 if (result == null || !limiter.retryAfter(attempt.name, attempt.address).isZero())
                     attempt.handler.disconnect(Component.literal(messages.get("disconnect-auth-limited")));
                 else attempt.handler.send(VoidAuthFabricPreJoinDialog.packet(
-                        attempt.registered, !attempt.original && attempt.registered, messages));
+                        attempt.registered, !attempt.original && attempt.registered, currentMessages()));
             }
         } finally {
             attempt.processing.set(false);
@@ -739,10 +759,9 @@ public final class VoidAuthFabric implements ModInitializer {
         return event.isCancelled() ? Optional.of(event.getCancelReason().orElse("")) : Optional.empty();
     }
 
-    private String cancellationMessage(Optional<String> cancellation, String actionKey) {
-        return cancellation.map(String::trim).filter(reason -> !reason.isEmpty())
-                .map(reason -> "VoidAuth: " + reason)
-                .orElseGet(() -> messages.get(actionKey));
+    private @NonNull String cancellationMessage(Optional<String> cancellation, String actionKey) {
+        String reason = cancellation.map(value -> value.trim()).orElse("");
+        return reason.isEmpty() ? messages.get(actionKey) : "VoidAuth: " + reason;
     }
 
     private void recordLoginIpAsync(UUID uuid, String address) {
@@ -772,18 +791,18 @@ public final class VoidAuthFabric implements ModInitializer {
                 case RENAMED -> System.getLogger("VoidAuth").log(System.Logger.Level.INFO, console.resolve(
                         "console.rename.renamed",
                         java.util.Map.of("uuid", premiumUuid.toString(), "name", verifiedName),
-                        "VoidAuth: original account {uuid} renamed to {name} after Mojang verification."));
+                        "%server_name%: original account {uuid} renamed to {name} after Mojang verification."));
                 case NAME_TAKEN -> System.getLogger("VoidAuth").log(System.Logger.Level.WARNING, console.resolve(
                         "console.rename.name-taken",
                         java.util.Map.of("uuid", premiumUuid.toString(), "name", verifiedName),
-                        "VoidAuth: original account rename skipped for {uuid}: the name {name} already belongs"
+                        "%server_name%: original account rename skipped for {uuid}: the name {name} already belongs"
                                 + " to another account. No account was modified."));
                 default -> { }
             }
         } catch (RuntimeException ex) {
             System.getLogger("VoidAuth").log(System.Logger.Level.WARNING, console.resolve(
                     "console.rename.failed",
-                    "VoidAuth: original account rename could not be applied; the login continues."), ex);
+                    "%server_name%: original account rename could not be applied; the login continues."), ex);
         }
     }
 
@@ -973,8 +992,8 @@ public final class VoidAuthFabric implements ModInitializer {
     /** Branch of {@code /forcelogin <tipo> <nick>} that rejects Paper-only typed variants. */
     private com.mojang.brigadier.builder.LiteralArgumentBuilder<net.minecraft.commands.CommandSourceStack>
             typedForceloginBranch(String kind) {
-        return net.minecraft.commands.Commands.literal(kind)
-                .then(net.minecraft.commands.Commands.argument("player", StringArgumentType.word())
+        return net.minecraft.commands.Commands.literal(Objects.requireNonNull(kind))
+                .then(net.minecraft.commands.Commands.argument("player", word())
                         .executes(context -> {
                             context.getSource().sendFailure(Component.literal(
                                     messages.get("forcelogin-typed-unsupported")));
@@ -988,7 +1007,7 @@ public final class VoidAuthFabric implements ModInitializer {
             source.sendFailure(Component.literal(messages.get("auth-unavailable")));
             return 0;
         }
-        var player = currentServer.getPlayerList().getPlayerByName(name);
+        var player = currentServer.getPlayerList().getPlayerByName(Objects.requireNonNull(name));
         if (player == null) {
             PreJoinAttempt attempt = null;
             for (PreJoinAttempt candidate : preJoinAttempts.values()) {
@@ -1047,7 +1066,7 @@ public final class VoidAuthFabric implements ModInitializer {
                             "admin-authenticated-player", player.getName().getString())), false);
                     System.getLogger("VoidAuth").log(System.Logger.Level.WARNING, console.resolve(
                             "console.admin.forcelogin",
-                            java.util.Map.of("admin", source.getTextName(),
+                            Map.<String, String>of("admin", source.getTextName(),
                                     "player", player.getName().getString(), "uuid", uuid.toString()),
                             "Administrative force login by {admin} for {player} ({uuid})."));
                 });
@@ -1099,7 +1118,7 @@ public final class VoidAuthFabric implements ModInitializer {
                             "admin-authenticated-player", attempt.name)), false);
                     System.getLogger("VoidAuth").log(System.Logger.Level.WARNING, console.resolve(
                             "console.admin.forcelogin",
-                            java.util.Map.of("admin", source.getTextName(),
+                            Map.<String, String>of("admin", source.getTextName(),
                                     "player", attempt.name, "uuid", String.valueOf(attempt.accountUuid)),
                             "Administrative force login by {admin} for {player} ({uuid})."));
                 });
@@ -1147,9 +1166,8 @@ public final class VoidAuthFabric implements ModInitializer {
                 }
                 int total = exported;
                 currentServer.execute(() -> source.sendSuccess(() -> Component.literal(
-                        messages.get("command-export-success")
-                                .replace("{count}", String.valueOf(total))
-                                .replace("{file}", fileName)), false));
+                        messages.get("command-export-success",
+                                Map.of("count", String.valueOf(total), "file", fileName))), false));
             });
         } catch (java.util.concurrent.RejectedExecutionException ex) {
             source.sendFailure(Component.literal(messages.get("authentication-busy")));
@@ -1204,11 +1222,11 @@ public final class VoidAuthFabric implements ModInitializer {
                 }
                 VoidAuthAccountExporter.ImportResult outcome = result;
                 currentServer.execute(() -> source.sendSuccess(() -> Component.literal(
-                        messages.get("command-import-success")
-                                .replace("{accounts}", String.valueOf(outcome.accountsImported()))
-                                .replace("{identities}", String.valueOf(outcome.identitiesImported()))
-                                .replace("{recoveries}", String.valueOf(outcome.recoveriesImported()))
-                                .replace("{premium}", String.valueOf(outcome.premiumAutoImported()))), false));
+                        messages.get("command-import-success", Map.of(
+                                "accounts", String.valueOf(outcome.accountsImported()),
+                                "identities", String.valueOf(outcome.identitiesImported()),
+                                "recoveries", String.valueOf(outcome.recoveriesImported()),
+                                "premium", String.valueOf(outcome.premiumAutoImported())))), false));
             });
         } catch (java.util.concurrent.RejectedExecutionException ex) {
             source.sendFailure(Component.literal(messages.get("authentication-busy")));
@@ -1332,10 +1350,10 @@ public final class VoidAuthFabric implements ModInitializer {
                                 handler.player.sendSystemMessage(Component.literal(messages.get("2fa-map-hand-not-empty")));
                                 return;
                             }
-                            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-setup-secret")
-                                    .replace("{secret}", enrollment.secret())));
-                            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-setup-uri")
-                                    .replace("{uri}", enrollment.uri())));
+                            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-setup-secret",
+                                    Map.of("secret", enrollment.secret()))));
+                            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-setup-uri",
+                                    Map.of("uri", enrollment.uri()))));
                             handler.player.sendSystemMessage(Component.literal(messages.get("2fa-setup-map")));
                             handler.player.sendSystemMessage(Component.literal(messages.get("2fa-setup-confirm")));
                             System.getLogger("VoidAuth").log(System.Logger.Level.INFO, console.resolve(
@@ -1402,8 +1420,8 @@ public final class VoidAuthFabric implements ModInitializer {
                 VoidAuthFabricQrMap.cancelEnrollment(target, recovery);
         if (result == VoidAuthRecoveryService.Result.SUCCESS) {
             target.sendSystemMessage(Component.literal(messages.get("2fa-cancelled")));
-            requester.sendSystemMessage(Component.literal(messages.get("2fa-cancelled-other")
-                    .replace("{player}", target.getGameProfile().name())));
+            requester.sendSystemMessage(Component.literal(messages.get("2fa-cancelled-other",
+                    target.getGameProfile().name())));
             System.getLogger("VoidAuth").log(System.Logger.Level.INFO, console.resolve(
                     "console.qrmap.cancelled-other",
                     java.util.Map.of("admin", requester.getGameProfile().name(),
@@ -1412,8 +1430,8 @@ public final class VoidAuthFabric implements ModInitializer {
         } else if (result == VoidAuthRecoveryService.Result.BUSY) {
             requester.sendSystemMessage(Component.literal(messages.get("2fa-operation-busy")));
         } else {
-            requester.sendSystemMessage(Component.literal(messages.get("2fa-cancel-other-nothing")
-                    .replace("{player}", target.getGameProfile().name())));
+            requester.sendSystemMessage(Component.literal(messages.get("2fa-cancel-other-nothing",
+                    target.getGameProfile().name())));
         }
     }
 
@@ -1514,8 +1532,8 @@ public final class VoidAuthFabric implements ModInitializer {
                             }
                             else handler.disconnect(Component.literal(messages.get("session-expired-kick")));
                         } else handler.player.sendSystemMessage(Component.literal(outcome == null
-                                ? messages.get("auth-storage-unavailable") : messages.get("auth-failed")
-                                .replace("{reason}", outcome.name().toLowerCase(Locale.ROOT).replace('_', ' '))));
+                                ? messages.get("auth-storage-unavailable") : messages.get("auth-failed",
+                                Map.of("reason", outcome.name().toLowerCase(Locale.ROOT).replace('_', ' ')))));
                     } finally {
                         busy.remove(uuid);
                     }

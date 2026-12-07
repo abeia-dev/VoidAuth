@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -80,7 +81,7 @@ public final class VoidAuthAntiAbuseListener implements Listener {
         try {
             VoidAuthIpBlocklist lists = blocklist.get();
             if (lists != null && lists.blocks(address)) {
-                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, VPN_MESSAGE);
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, Component.text(VPN_MESSAGE));
                 return;
             }
             VoidAuthAntiAbuseService antiAbuse = service.get();
@@ -90,18 +91,18 @@ public final class VoidAuthAntiAbuseListener implements Listener {
             boolean premiumOrOriginal = isPremiumOrOriginal(event.getUniqueId(), name);
             var decision = antiAbuse.evaluate(address, existingAccount, premiumOrOriginal);
             if (decision.blocked()) {
-                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
-                        "account-limit".equals(decision.reason()) ? ACCOUNT_LIMIT_MESSAGE : BURST_MESSAGE);
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, Component.text(
+                        "account-limit".equals(decision.reason()) ? ACCOUNT_LIMIT_MESSAGE : BURST_MESSAGE));
             } else if (decision.warned()) {
                 plugin.getLogger().warning(console.resolve("console.antabuse.warn-connection",
                         java.util.Map.of("reason", decision.reason()),
-                        "VoidAuth: anti-abuse warning ({reason}) for a connection from a known address."));
+                        "%server_name%: anti-abuse warning ({reason}) for a connection from a known address."));
             }
         } catch (Throwable error) {
             // Fail-open: an anti-abuse problem must never stop a player from joining.
             plugin.getLogger().warning(console.resolve("console.antabuse.check-failed",
                     java.util.Map.of("error", String.valueOf(error)),
-                    "VoidAuth: anti-abuse check failed, the connection is allowed: {error}"));
+                    "%server_name%: anti-abuse check failed, the connection is allowed: {error}"));
         }
     }
 

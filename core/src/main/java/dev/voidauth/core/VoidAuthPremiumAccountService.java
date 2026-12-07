@@ -19,26 +19,39 @@ public final class VoidAuthPremiumAccountService {
     }
 
     public Resolution resolve(UUID verifiedUuid, String name) throws SQLException {
+        return resolve(verifiedUuid, name, VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM.name());
+    }
+
+    /**
+     * Same as {@link #resolve(UUID, String)} but records the proven identity under the given
+     * kind: {@code JAVA_PREMIUM} for Mojang proofs, {@link VoidAuthAccountStore#KIND_ELYBY} for
+     * proofs verified against the Ely.by session server. Call only after the platform has
+     * cryptographically verified the external identity in the login handshake.
+     */
+    public Resolution resolve(UUID verifiedUuid, String name, String identityKind) throws SQLException {
         if (verifiedUuid == null || name == null) throw new IllegalArgumentException("Verified profile required");
-        accounts.completeVerifiedPremiumClaim(verifiedUuid, name, clock.millis());
-        var linked = accounts.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, verifiedUuid);
+        if (identityKind == null || identityKind.isBlank()) throw new IllegalArgumentException("Identity kind required");
+        if (VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM.name().equals(identityKind))
+            // Staged /premium claims are a Mojang-only linking flow; Ely.by accounts are proven
+            // directly in the handshake and have no staged claim to complete.
+            accounts.completeVerifiedPremiumClaim(verifiedUuid, name, clock.millis());
+        var linked = accounts.resolveIdentity(identityKind, verifiedUuid);
         if (linked.isPresent()) return new Resolution(linked.get(), true);
 
         var existing = accounts.findByName(name);
         if (existing.isPresent()) {
             if (existing.get().uuid().equals(verifiedUuid)
-                    && accounts.bindVerifiedIdentity(verifiedUuid,
-                            VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, verifiedUuid))
+                    && accounts.bindVerifiedIdentity(verifiedUuid, identityKind, verifiedUuid))
                 return new Resolution(verifiedUuid, true);
             // An offline account with this name needs its password before /premium may link it.
             return new Resolution(existing.get().uuid(), false);
         }
 
         var created = new VoidAuthAccount(verifiedUuid, name, NO_PASSWORD, clock.millis());
-        if (accounts.insert(created, VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, verifiedUuid))
+        if (accounts.insert(created, identityKind, verifiedUuid))
             return new Resolution(verifiedUuid, true);
         // Concurrent joins may have created the same profile; never authorize an unrelated account.
-        var concurrent = accounts.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, verifiedUuid);
+        var concurrent = accounts.resolveIdentity(identityKind, verifiedUuid);
         if (concurrent.isPresent()) return new Resolution(concurrent.get(), true);
         throw new SQLException("Verified account could not be created");
     }

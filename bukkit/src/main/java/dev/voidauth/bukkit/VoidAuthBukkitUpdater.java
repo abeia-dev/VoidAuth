@@ -86,11 +86,11 @@ public final class VoidAuthBukkitUpdater {
         }
         if (config.mode() == VoidAuthUpdateConfig.Mode.ATUALIZAR) {
             plugin.getLogger().warning(console.resolve("console.update.atualizar-active-bukkit",
-                    "VoidAuth: atualizacao.modo=ATUALIZAR is active: new releases are"
+                    "%server_name%: atualizacao.modo=ATUALIZAR is active: new releases are"
                             + " downloaded, SHA-256 verified and staged automatically with no authorization,"
                             + " and the server restarts itself to apply them."));
             plugin.getLogger().warning(console.resolve("console.update.atualizar-warning-bukkit",
-                    "VoidAuth: WARNING: ATUALIZAR is recommended ONLY for Pterodactyl-style"
+                    "%server_name%: WARNING: ATUALIZAR is recommended ONLY for Pterodactyl-style"
                             + " panels that restart the server automatically. A server started from a normal"
                             + " terminal will stay offline until someone starts it again."));
         }
@@ -151,7 +151,7 @@ public final class VoidAuthBukkitUpdater {
         String version = staged.get().version();
         plugin.getLogger().warning(console.resolve("console.update.restarting",
                 java.util.Map.of("version", version),
-                "VoidAuth: update {version} staged; restarting the server now."));
+                "%server_name%: update {version} staged; restarting the server now."));
         try {
             Bukkit.getScheduler().runTask(plugin, () -> {
                 if (plugin.isEnabled()) Bukkit.shutdown();
@@ -160,7 +160,7 @@ public final class VoidAuthBukkitUpdater {
             // fail-safe: the staged update stays in plugins/update/ and applies on the next start
             plugin.getLogger().warning(console.resolve("console.update.restart-schedule-failed",
                     java.util.Map.of("error", String.valueOf(t.getMessage())),
-                    "VoidAuth: could not schedule the automatic restart ({error});"
+                    "%server_name%: could not schedule the automatic restart ({error});"
                             + " the staged update will apply on the next start."));
         }
     }

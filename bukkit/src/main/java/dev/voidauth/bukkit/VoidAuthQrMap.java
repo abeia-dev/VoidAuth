@@ -4,7 +4,10 @@ import dev.voidauth.core.VoidAuthEnrollmentMapTracker;
 import dev.voidauth.core.VoidAuthMessageResolver;
 import dev.voidauth.core.VoidAuthQrCode;
 import dev.voidauth.core.VoidAuthRecoveryService;
-import java.util.Arrays;
+import java.awt.Color;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -13,11 +16,11 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.MapMeta;
 import org.bukkit.map.MapCanvas;
-import org.bukkit.map.MapPalette;
 import org.bukkit.map.MapRenderer;
 import org.bukkit.map.MapView;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.jspecify.annotations.NonNull;
 
 /** Private authenticator QR maps issued during enrollment and removed after confirmation. */
 final class VoidAuthQrMap {
@@ -42,8 +45,8 @@ final class VoidAuthQrMap {
         ItemStack map = new ItemStack(Material.FILLED_MAP);
         MapMeta meta = (MapMeta) map.getItemMeta();
         meta.setMapView(view);
-        meta.setDisplayName(messages.get("2fa-map-title"));
-        meta.setLore(java.util.List.of(messages.get("2fa-map-lore")));
+        meta.customName(messages.component("2fa-map-title"));
+        meta.lore(List.of(messages.component("2fa-map-lore")));
         meta.getPersistentDataContainer().set(new NamespacedKey(plugin, "2fa_qr"),
                 PersistentDataType.BYTE, (byte) 1);
         map.setItemMeta(meta);
@@ -57,7 +60,6 @@ final class VoidAuthQrMap {
 
     static int remove(JavaPlugin plugin, Player player) {
         ISSUED.end(player.getUniqueId());
-        NamespacedKey marker = marker(plugin);
         int removed = 0;
         for (int slot = 0; slot < player.getInventory().getSize(); slot++) {
             ItemStack item = player.getInventory().getItem(slot);
@@ -113,7 +115,7 @@ final class VoidAuthQrMap {
         if (result == VoidAuthRecoveryService.Result.BUSY) return result;
         int removed = remove(plugin, player);
         if (removed > 0) plugin.getLogger().info(console.resolve("console.qrmap.removed-cancelled",
-                java.util.Map.of("count", String.valueOf(removed), "player", player.getName()),
+                Map.<String, String>of("count", Integer.toString(removed), "player", player.getName()),
                 "Removed {count} authenticator QR map(s) from {player} after the enrollment was cancelled."));
         return result;
     }
@@ -141,7 +143,7 @@ final class VoidAuthQrMap {
             }
         }
         if (removed > 0) plugin.getLogger().info(console.resolve("console.qrmap.removed-ended",
-                java.util.Map.of("count", String.valueOf(removed), "player", player.getName()),
+                Map.<String, String>of("count", Integer.toString(removed), "player", player.getName()),
                 "Removed {count} authenticator QR map(s) from {player} because the enrollment ended without"
                         + " confirmation."));
     }
@@ -150,7 +152,7 @@ final class VoidAuthQrMap {
     static boolean isQrMap(JavaPlugin plugin, ItemStack item) {
         if (item == null) return false;
         if (!(item.getItemMeta() instanceof MapMeta meta)) return false;
-        return meta.getPersistentDataContainer().has(marker(plugin), PersistentDataType.BYTE);
+        return meta.getPersistentDataContainer().has(marker(plugin), Objects.requireNonNull(PersistentDataType.BYTE));
     }
 
     /**
@@ -196,7 +198,7 @@ final class VoidAuthQrMap {
         return false;
     }
 
-    private static NamespacedKey marker(JavaPlugin plugin) {
+    private static @NonNull NamespacedKey marker(JavaPlugin plugin) {
         return new NamespacedKey(plugin, "2fa_qr");
     }
 
@@ -205,15 +207,15 @@ final class VoidAuthQrMap {
         private boolean rendered;
 
         private QrRenderer(boolean[][] modules) {
-            this.modules = Arrays.stream(modules).map(boolean[]::clone).toArray(boolean[][]::new);
+            this.modules = new boolean[modules.length][];
+            for (int i = 0; i < modules.length; i++) this.modules[i] = modules[i].clone();
         }
 
         @Override public void render(MapView view, MapCanvas canvas, Player player) {
             if (rendered) return;
             rendered = true;
-            byte black = MapPalette.matchColor(0, 0, 0);
             for (int y = 0; y < 128; y++)
-                for (int x = 0; x < 128; x++) canvas.setPixel(x, y, MapPalette.WHITE);
+                for (int x = 0; x < 128; x++) canvas.setPixelColor(x, y, Color.WHITE);
             int scale = Math.max(1, 128 / (modules.length + 8));
             int offset = (128 - modules.length * scale) / 2;
             for (int y = 0; y < modules.length; y++) {
@@ -221,7 +223,7 @@ final class VoidAuthQrMap {
                     if (!modules[y][x]) continue;
                     for (int dy = 0; dy < scale; dy++)
                         for (int dx = 0; dx < scale; dx++)
-                            canvas.setPixel(offset + x * scale + dx, offset + y * scale + dy, black);
+                            canvas.setPixelColor(offset + x * scale + dx, offset + y * scale + dy, Color.BLACK);
                 }
             }
         }

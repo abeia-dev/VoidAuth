@@ -2,7 +2,15 @@ plugins { `java-library` }
 
 tasks.withType<JavaCompile>().configureEach { options.release = 17 }
 
+tasks.processResources {
+    from(rootProject.layout.projectDirectory) {
+        include("LICENSE", "THIRD_PARTY.md", "licenses/openlogin-MIT.txt")
+        into("META-INF/voidauth")
+    }
+}
+
 dependencies {
+    compileOnly("org.jspecify:jspecify:1.0.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     implementation("com.zaxxer:HikariCP:7.1.0")
     implementation("com.fasterxml.jackson.core:jackson-databind:2.22.4")
@@ -18,4 +26,8 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.1")
 }
 
-tasks.test { useJUnitPlatform() }
+tasks.test {
+    useJUnitPlatform()
+    // SQLite JDBC loads its native driver from the test classpath.
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+}

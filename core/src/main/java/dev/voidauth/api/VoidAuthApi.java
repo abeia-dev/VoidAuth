@@ -25,7 +25,7 @@ public final class VoidAuthApi {
 
     public Optional<VoidAuthAccountInfo> getAccount(UUID uuid) throws SQLException {
         UUID accountUuid = sessions.accountUuid(Objects.requireNonNull(uuid)).orElse(uuid);
-        return accounts.find(accountUuid).map(account ->
+        return accounts.find(accountUuid).<VoidAuthAccountInfo>map(account ->
                 new VoidAuthAccountInfo(account.uuid(), account.name(), account.createdAt()));
     }
 

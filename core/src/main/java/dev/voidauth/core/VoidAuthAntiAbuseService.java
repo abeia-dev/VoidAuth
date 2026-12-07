@@ -137,7 +137,7 @@ public final class VoidAuthAntiAbuseService {
                         java.util.Map.of("burst", String.valueOf(burst),
                                 "window", String.valueOf(config.burstWindowSeconds()),
                                 "tag", shortTag(tag)),
-                        "VoidAuth: possible automated account creation detected ({burst} new accounts from"
+                        "%server_name%: possible automated account creation detected ({burst} new accounts from"
                                 + " the same address in {window} seconds, tag {tag})."));
                 return decision(config.burstPolicy(), reason, accounts, burst);
             }
@@ -148,7 +148,7 @@ public final class VoidAuthAntiAbuseService {
         } catch (SQLException ex) {
             logger.log(System.Logger.Level.WARNING, console.resolve("console.antabuse.check-failed",
                     java.util.Map.of("error", String.valueOf(ex.getMessage())),
-                    "VoidAuth: anti-abuse check failed, the connection is allowed: {error}"));
+                    "%server_name%: anti-abuse check failed, the connection is allowed: {error}"));
             return new Decision(Action.ALLOW, "unavailable", 0, 0);
         }
     }
@@ -168,7 +168,7 @@ public final class VoidAuthAntiAbuseService {
         } catch (SQLException ex) {
             logger.log(System.Logger.Level.WARNING, console.resolve("console.antabuse.record-failed",
                     java.util.Map.of("error", String.valueOf(ex.getMessage())),
-                    "VoidAuth: could not record the new account in the anti-abuse counters: {error}"));
+                    "%server_name%: could not record the new account in the anti-abuse counters: {error}"));
             return false;
         }
     }
@@ -180,7 +180,7 @@ public final class VoidAuthAntiAbuseService {
         } catch (SQLException ex) {
             logger.log(System.Logger.Level.WARNING, console.resolve("console.antabuse.read-failed",
                     java.util.Map.of("error", String.valueOf(ex.getMessage())),
-                    "VoidAuth: could not read the anti-abuse counters: {error}"));
+                    "%server_name%: could not read the anti-abuse counters: {error}"));
             return 0;
         }
     }
@@ -191,7 +191,7 @@ public final class VoidAuthAntiAbuseService {
             logger.log(System.Logger.Level.WARNING, console.resolve("console.antabuse.rule-warn",
                     java.util.Map.of("reason", reason, "accounts", String.valueOf(accounts),
                             "burst", String.valueOf(burst)),
-                    "VoidAuth: anti-abuse rule {reason} triggered (accounts: {accounts}, recent: {burst})."));
+                    "%server_name%: anti-abuse rule {reason} triggered (accounts: {accounts}, recent: {burst})."));
         }
         return new Decision(action, reason, accounts, burst);
     }

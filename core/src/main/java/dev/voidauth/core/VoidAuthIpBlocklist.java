@@ -180,7 +180,7 @@ public final class VoidAuthIpBlocklist {
         if (length < 0 || length > maximum) return Optional.empty();
         byte[] network = address.clone();
         mask(network, length);
-        return Optional.of(new Network(network, length));
+        return Optional.<Network>of(new Network(network, length));
     }
 
     private static Integer parsePrefix(String suffix) {

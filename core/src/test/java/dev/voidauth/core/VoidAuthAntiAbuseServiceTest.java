@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
@@ -175,10 +176,7 @@ final class VoidAuthAntiAbuseServiceTest {
 
         @Override public Connection getConnection() throws SQLException {
             if (calls.incrementAndGet() == 1) {
-                var config = new com.zaxxer.hikari.HikariConfig();
-                config.setJdbcUrl("jdbc:sqlite::memory:");
-                config.setMaximumPoolSize(1);
-                return new com.zaxxer.hikari.HikariDataSource(config).getConnection();
+                return DriverManager.getConnection("jdbc:sqlite::memory:");
             }
             throw new SQLException("simulated storage failure");
         }

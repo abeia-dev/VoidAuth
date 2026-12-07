@@ -103,7 +103,7 @@ public final class VoidAuthPremiumNameService {
         try {
             JsonNode root = new ObjectMapper(new YAMLFactory()).readTree(configFile.toFile());
             JsonNode value = root == null ? null : root.path("authentication").path("rename-original-nick");
-            return !value.isBoolean() || value.booleanValue();
+            return value == null || !value.isBoolean() || value.booleanValue();
         } catch (IOException | RuntimeException ex) {
             return true;
         }

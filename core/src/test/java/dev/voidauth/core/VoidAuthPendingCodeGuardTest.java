@@ -17,54 +17,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The chat guard must catch every shape a leaked TOTP code can take, and only while pending. */
+/** The chat restriction follows only the player's pending enrollment. */
 final class VoidAuthPendingCodeGuardTest {
     @TempDir Path directory;
     private VoidAuthAccountStore accounts;
 
     @AfterEach void closeAccounts() {
         if (accounts != null) accounts.close();
-    }
-
-    @Test void plainSixDigitCodeIsDetected() {
-        assertTrue(VoidAuthPendingCodeGuard.containsTotpLikeCode("482913"));
-    }
-
-    @Test void spaceGroupedCodeIsDetected() {
-        assertTrue(VoidAuthPendingCodeGuard.containsTotpLikeCode("482 913"));
-        assertTrue(VoidAuthPendingCodeGuard.containsTotpLikeCode("48 29 13"));
-        assertTrue(VoidAuthPendingCodeGuard.containsTotpLikeCode("1 2 3 4 5 6"));
-    }
-
-    @Test void codeEmbeddedInTextIsDetected() {
-        assertTrue(VoidAuthPendingCodeGuard.containsTotpLikeCode("meu código é482913"));
-        assertTrue(VoidAuthPendingCodeGuard.containsTotpLikeCode("código482913 ok"));
-        assertTrue(VoidAuthPendingCodeGuard.containsTotpLikeCode("o código é 482 913, confirma"));
-        assertTrue(VoidAuthPendingCodeGuard.containsTotpLikeCode("  482913  "));
-    }
-
-    @Test void longerDigitRunsAreDetected() {
-        assertTrue(VoidAuthPendingCodeGuard.containsTotpLikeCode("1234567890"));
-        assertTrue(VoidAuthPendingCodeGuard.containsTotpLikeCode("1234567"));
-        assertTrue(VoidAuthPendingCodeGuard.containsTotpLikeCode("123456 789012"));
-        assertTrue(VoidAuthPendingCodeGuard.containsTotpLikeCode("call 11 99999 9999"));
-    }
-
-    @Test void ordinaryChatIsNotDetected() {
-        assertFalse(VoidAuthPendingCodeGuard.containsTotpLikeCode("hello"));
-        assertFalse(VoidAuthPendingCodeGuard.containsTotpLikeCode("2fa"));
-        assertFalse(VoidAuthPendingCodeGuard.containsTotpLikeCode("/2fa"));
-        assertFalse(VoidAuthPendingCodeGuard.containsTotpLikeCode("12345"));
-        assertFalse(VoidAuthPendingCodeGuard.containsTotpLikeCode("12 345"));
-        assertFalse(VoidAuthPendingCodeGuard.containsTotpLikeCode("12 x 34 = 408"));
-        assertFalse(VoidAuthPendingCodeGuard.containsTotpLikeCode("2020-12-07"));
-        assertFalse(VoidAuthPendingCodeGuard.containsTotpLikeCode("score was 3-2, then 5-1"));
-    }
-
-    @Test void emptyBlankAndNullAreNotDetected() {
-        assertFalse(VoidAuthPendingCodeGuard.containsTotpLikeCode(""));
-        assertFalse(VoidAuthPendingCodeGuard.containsTotpLikeCode("   "));
-        assertFalse(VoidAuthPendingCodeGuard.containsTotpLikeCode(null));
     }
 
     private static Clock movableClock(AtomicReference<Instant> now) {
@@ -93,16 +52,21 @@ final class VoidAuthPendingCodeGuardTest {
                 clock, new SecureRandom());
     }
 
-    @Test void pendingEnrollmentBlocksCodeLikeChatOnly() throws Exception {
+    @Test void pendingEnrollmentBlocksChatUntilTheCodeIsConfirmed() throws Exception {
         var now = new AtomicReference<>(Instant.parse("2026-12-01T00:00:00Z"));
         UUID uuid = UUID.randomUUID();
         VoidAuthRecoveryService recovery = recoveryService(now, uuid);
-        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid, "482913"));
-        assertNotNull(recovery.beginEnrollment(uuid).orElse(null));
-        assertTrue(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid, "482913"));
-        assertTrue(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid, "meu código é 482 913"));
-        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid, "hello world"));
-        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid, null));
+        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid));
+        var enrollment = recovery.beginEnrollment(uuid).orElseThrow();
+        assertTrue(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid));
+        String code = VoidAuthTotp.code(VoidAuthTotp.decodeSecret(enrollment.secret()), now.get().getEpochSecond());
+        String wrongCode = code.equals("000000") ? "000001" : "000000";
+        assertEquals(VoidAuthRecoveryService.Result.INVALID_CODE,
+                recovery.confirmEnrollment(uuid, wrongCode.toCharArray(), "192.0.2.7"));
+        assertTrue(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid));
+        assertEquals(VoidAuthRecoveryService.Result.SUCCESS,
+                recovery.confirmEnrollment(uuid, code.toCharArray(), "192.0.2.7"));
+        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid));
     }
 
     @Test void otherPlayersAreNeverBlockedWhileOneEnrolls() throws Exception {
@@ -111,7 +75,7 @@ final class VoidAuthPendingCodeGuardTest {
         VoidAuthRecoveryService recovery = recoveryService(now, enrolling);
         assertNotNull(recovery.beginEnrollment(enrolling).orElse(null));
         UUID bystander = UUID.randomUUID();
-        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, bystander, "482913"));
+        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, bystander));
     }
 
     @Test void cancelLiftsTheRestriction() throws Exception {
@@ -120,7 +84,7 @@ final class VoidAuthPendingCodeGuardTest {
         VoidAuthRecoveryService recovery = recoveryService(now, uuid);
         assertNotNull(recovery.beginEnrollment(uuid).orElse(null));
         assertEquals(VoidAuthRecoveryService.Result.SUCCESS, recovery.cancelEnrollment(uuid));
-        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid, "482913"));
+        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid));
     }
 
     @Test void expiryLiftsTheRestriction() throws Exception {
@@ -128,9 +92,9 @@ final class VoidAuthPendingCodeGuardTest {
         UUID uuid = UUID.randomUUID();
         VoidAuthRecoveryService recovery = recoveryService(now, uuid);
         assertNotNull(recovery.beginEnrollment(uuid).orElse(null));
-        assertTrue(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid, "482913"));
+        assertTrue(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid));
         now.set(now.get().plus(Duration.ofMinutes(6)));
-        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid, "482913"));
+        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, uuid));
     }
 
     @Test void nullRecoveryOrNullPlayerNeverBlocks() throws Exception {
@@ -138,7 +102,7 @@ final class VoidAuthPendingCodeGuardTest {
         UUID uuid = UUID.randomUUID();
         VoidAuthRecoveryService recovery = recoveryService(now, uuid);
         assertNotNull(recovery.beginEnrollment(uuid).orElse(null));
-        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(null, uuid, "482913"));
-        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, null, "482913"));
+        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(null, uuid));
+        assertFalse(VoidAuthPendingCodeGuard.shouldBlockChat(recovery, null));
     }
 }

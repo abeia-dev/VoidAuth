@@ -108,7 +108,7 @@ public final class VoidAuthAutoLoginService {
 
     /** Captures a successful session before the player can disconnect. */
     public java.util.Optional<LoginProof> capture(UUID uuid, String address) {
-        return sessions.authenticatedSession(uuid, address).map(session ->
+        return sessions.authenticatedSession(uuid, address).<LoginProof>map(session ->
                 new LoginProof(session.accountUuid(), normalize(address),
                         session.identity() == VoidAuthSessionStore.Identity.JAVA_OFFLINE));
     }

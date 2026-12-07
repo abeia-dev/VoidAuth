@@ -16,13 +16,19 @@ dependencies {
 }
 
 tasks.withType<JavaCompile>().configureEach { options.release = 25 }
-tasks.processResources { filesMatching("plugin.yml") { expand("version" to project.version) } }
+val pluginVersion = project.version.toString()
+tasks.processResources {
+    inputs.property("pluginVersion", pluginVersion)
+    filesMatching("plugin.yml") { expand("version" to pluginVersion) }
+}
 tasks.shadowJar {
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
     filesMatching(listOf("plugin.yml", "paper-plugin.yml")) {
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     }
     mergeServiceFiles()
+    append("META-INF/LICENSE")
+    append("META-INF/NOTICE")
     exclude("META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA")
     archiveFileName = "VoidAuth-${project.version}.jar"
     relocate("com.github.retrooper.packetevents", "dev.voidauth.libs.packetevents.api")

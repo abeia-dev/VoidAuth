@@ -55,7 +55,7 @@ public final class VoidAuthRecoveryService {
         String encoded = VoidAuthTotp.encodeSecret(secret);
         String name = account.get().name();
         String label = "VoidAuth:" + name;
-        return Optional.of(new Enrollment(encoded,
+        return Optional.<Enrollment>of(new Enrollment(encoded,
                 "otpauth://totp/" + label + "?secret=" + encoded + "&issuer=VoidAuth&algorithm=SHA1&digits=6&period=30"));
     }
 

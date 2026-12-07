@@ -46,7 +46,13 @@ public interface VoidAuthMessageResolver {
      * text, then to {@code englishFallback}.
      */
     static VoidAuthMessageResolver from(VoidAuthI18n i18n) {
-        VoidAuthMessageResolver english = englishOnly();
+        String serverName;
+        try {
+            serverName = i18n == null || i18n.serverName() == null ? "VoidAuth" : i18n.serverName();
+        } catch (Throwable ignored) {
+            serverName = "VoidAuth";
+        }
+        VoidAuthMessageResolver english = englishOnly(serverName);
         return (key, placeholders, fallback) -> {
             if (i18n == null) return english.resolve(key, placeholders, fallback);
             try {
@@ -60,13 +66,19 @@ public interface VoidAuthMessageResolver {
     /**
      * English-only resolver: reads the bundled {@code /i18n/en.properties}. Keys missing there
      * (for example while the bundles are being updated) are formatted from {@code englishFallback}.
+     * {@code %server_name%} expands to the default server name {@code "VoidAuth"}.
      */
     static VoidAuthMessageResolver englishOnly() {
+        return englishOnly("VoidAuth");
+    }
+
+    /** English-only resolver that expands {@code %server_name%} to the given server name. */
+    private static VoidAuthMessageResolver englishOnly(String serverName) {
         Properties english = VoidAuthI18n.englishProperties();
         return (key, placeholders, fallback) -> {
             String text = english.getProperty(key);
             if (text == null) text = fallback;
-            return VoidAuthI18n.substitute(text, placeholders);
+            return VoidAuthI18n.substitute(text.replace("%server_name%", serverName), placeholders);
         };
     }
 }

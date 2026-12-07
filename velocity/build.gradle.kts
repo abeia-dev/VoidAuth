@@ -20,7 +20,7 @@ tasks.withType<JavaCompile>().configureEach { options.release = 25 }
 // Velocity's @Plugin annotation only accepts a compile-time constant, which left the
 // runtime version (and the update checker) pinned at a hardcoded literal. Generate the
 // constant from the Gradle project version so it can never drift again.
-val generatePluginVersion by tasks.registering {
+val generatePluginVersion = tasks.register("generatePluginVersion") {
     val version = project.version.toString()
     val outputDir = layout.buildDirectory.dir("generated/pluginVersion")
     inputs.property("version", version)
@@ -49,6 +49,8 @@ tasks.shadowJar {
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
     archiveFileName = "VoidAuthVelocity-${project.version}.jar"
     mergeServiceFiles()
+    append("META-INF/LICENSE")
+    append("META-INF/NOTICE")
     exclude("META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA")
     relocate("org.bouncycastle", "dev.voidauth.libs.bouncycastle")
     relocate("com.zaxxer.hikari", "dev.voidauth.libs.hikari")

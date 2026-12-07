@@ -37,7 +37,6 @@ import org.bukkit.plugin.java.JavaPlugin;
  */
 public final class VoidAuthAntiAbuseBukkit implements AutoCloseable {
     private final JavaPlugin plugin;
-    private final VoidAuthAccountStore accounts;
     private final byte[] key;
     private final VoidAuthAntiAbuseStore store;
     private final VoidAuthMessageResolver console;
@@ -80,7 +79,6 @@ public final class VoidAuthAntiAbuseBukkit implements AutoCloseable {
     private VoidAuthAntiAbuseBukkit(JavaPlugin plugin, VoidAuthAccountStore accounts, byte[] serverKey,
             VoidAuthMessageResolver console) throws IOException {
         this.plugin = plugin;
-        this.accounts = accounts;
         this.console = java.util.Objects.requireNonNull(console, "console");
         Path dataFolder = plugin.getDataFolder().toPath();
         this.key = serverKey != null ? serverKey.clone() : VoidAuthAntiAbuseKey.loadOrCreate(dataFolder);
@@ -124,7 +122,7 @@ public final class VoidAuthAntiAbuseBukkit implements AutoCloseable {
                         "state", console.resolve(loaded.vpnEnabled()
                                 ? "console.antabuse.state-on" : "console.antabuse.state-off",
                                 loaded.vpnEnabled() ? "on" : "off")),
-                "VoidAuth: anti-abuse configuration reloaded (accounts per address: {accounts},"
+                "%server_name%: anti-abuse configuration reloaded (accounts per address: {accounts},"
                         + " blocklist: {state})."));
     }
 
@@ -155,7 +153,7 @@ public final class VoidAuthAntiAbuseBukkit implements AutoCloseable {
         if (previous != null) previous.close();
         if (!loaded.vpnEnabled()) {
             plugin.getLogger().info(console.resolve("console.blocklist.disabled",
-                    "VoidAuth: the IP blocklist is disabled."));
+                    "%server_name%: the IP blocklist is disabled."));
             return;
         }
         List<String> sources = new ArrayList<>(loaded.vpnLists());

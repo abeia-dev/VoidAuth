@@ -334,6 +334,7 @@ public final class VoidAuthUpdateChecker {
                 }
                 break;
             }
+            if (response == null) throw new DownloadException("download did not return a response");
             int code = response.statusCode();
             if (code != 200) {
                 response.body().close();

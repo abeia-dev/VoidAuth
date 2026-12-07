@@ -2,8 +2,10 @@ package dev.voidauth.fabric;
 
 import dev.voidauth.core.VoidAuthI18n;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import net.minecraft.core.Holder;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.common.ClientboundShowDialogPacket;
 import net.minecraft.resources.Identifier;
@@ -15,12 +17,16 @@ import net.minecraft.server.dialog.Dialog;
 import net.minecraft.server.dialog.DialogAction;
 import net.minecraft.server.dialog.Input;
 import net.minecraft.server.dialog.MultiActionDialog;
+import net.minecraft.server.dialog.action.Action;
 import net.minecraft.server.dialog.action.CustomAll;
 import net.minecraft.server.dialog.body.DialogBody;
 import net.minecraft.server.dialog.body.PlainMessage;
 import net.minecraft.server.dialog.input.TextInput;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 /** Localized vanilla configuration-phase forms for Fabric 26.3. */
+@NullMarked
 final class VoidAuthFabricPreJoinDialog {
     static final Identifier LOGIN = Identifier.fromNamespaceAndPath("voidauth", "prejoin_login");
     static final Identifier REGISTER = Identifier.fromNamespaceAndPath("voidauth", "prejoin_register");
@@ -48,41 +54,48 @@ final class VoidAuthFabricPreJoinDialog {
         return packet(true, message, 0x55FF55, true, messages);
     }
 
-    static ClientboundShowDialogPacket recovery(String error, VoidAuthI18n messages) {
-        var inputs = List.of(input(CODE, messages.get("dialog-code-label"), 6),
+    static ClientboundShowDialogPacket recovery(@Nullable String error, VoidAuthI18n messages) {
+        List<Input> inputs = List.<Input>of(input(CODE, messages.get("dialog-code-label"), 6),
                 input(NEW_PASSWORD, messages.get("dialog-new-password-label"), 128),
                 input(CONFIRMATION, messages.get("dialog-confirmation-label"), 128));
-        var common = common(messages.get("dialog-recovery-title"), inputs, body(messages, error, 0xFF5555));
+        var common = common(messages.get("dialog-recovery-title"), Objects.requireNonNull(inputs),
+                body(messages, error, 0xFF5555));
         var submit = button(messages.get("dialog-recovery-button"), RECOVERY_SUBMIT);
         var back = button(messages.get("dialog-back-button"), BACK);
         var disconnect = button(messages.get("dialog-disconnect-button"), DISCONNECT);
-        Dialog dialog = new MultiActionDialog(common, List.of(submit, back), Optional.of(disconnect), 1);
+        Dialog dialog = multiAction(common, submit, back, disconnect);
         return new ClientboundShowDialogPacket(Holder.direct(dialog));
     }
 
-    private static ClientboundShowDialogPacket packet(boolean registered, String message, int color,
+    private static ClientboundShowDialogPacket packet(boolean registered, @Nullable String message, int color,
             boolean recoveryAvailable, VoidAuthI18n messages) {
-        var inputs = registered ? List.of(input(PASSWORD, messages.get("dialog-password-label"), 128))
-                : List.of(input(PASSWORD, messages.get("dialog-password-label"), 128),
+        List<Input> inputs = registered ? List.<Input>of(input(PASSWORD, messages.get("dialog-password-label"), 128))
+                : List.<Input>of(input(PASSWORD, messages.get("dialog-password-label"), 128),
                         input(CONFIRMATION, messages.get("dialog-confirmation-label"), 128));
         var common = common(messages.get(registered ? "dialog-login-title" : "dialog-register-title"),
-                inputs, body(messages, message, color));
+                Objects.requireNonNull(inputs), body(messages, message, color));
         var submit = button(messages.get(registered ? "dialog-login-button" : "dialog-register-button"),
                 registered ? LOGIN : REGISTER);
         var disconnect = button(messages.get("dialog-disconnect-button"), DISCONNECT);
         Dialog dialog = recoveryAvailable
-                ? new MultiActionDialog(common, List.of(submit,
-                        button(messages.get("dialog-recovery-button"), RECOVERY)), Optional.of(disconnect), 1)
+                ? multiAction(common, submit, button(messages.get("dialog-recovery-button"), RECOVERY), disconnect)
                 : new ConfirmationDialog(common, submit, disconnect);
         return new ClientboundShowDialogPacket(Holder.direct(dialog));
     }
 
+    private static MultiActionDialog multiAction(CommonDialogData common, ActionButton submit,
+            ActionButton back, ActionButton disconnect) {
+        return new MultiActionDialog(common, Objects.requireNonNull(List.<ActionButton>of(submit, back)),
+                Objects.requireNonNull(Optional.<ActionButton>of(disconnect)), 1);
+    }
+
     private static CommonDialogData common(String title, List<Input> inputs, List<DialogBody> body) {
-        return new CommonDialogData(Component.literal(title), Optional.empty(), false, false,
+        return new CommonDialogData(Component.literal(title), Objects.requireNonNull(Optional.<Component>empty()),
+                false, false,
                 DialogAction.CLOSE, body, inputs);
     }
 
-    private static List<DialogBody> body(VoidAuthI18n messages, String message, int color) {
+    private static List<DialogBody> body(VoidAuthI18n messages, @Nullable String message, int color) {
         var body = new java.util.ArrayList<DialogBody>();
         body.add(new PlainMessage(Component.literal(messages.get("dialog-warning")), 250));
         if (message != null) body.add(new PlainMessage(Component.literal(message).withColor(color), 250));
@@ -90,11 +103,13 @@ final class VoidAuthFabricPreJoinDialog {
     }
 
     private static ActionButton button(String label, Identifier action) {
+        var click = new CustomAll(action, Objects.requireNonNull(Optional.<CompoundTag>empty()));
         return new ActionButton(new CommonButtonData(Component.literal(label), 150),
-                Optional.of(new CustomAll(action, Optional.empty())));
+                Objects.requireNonNull(Optional.<Action>of(click)));
     }
 
     private static Input input(String key, String label, int maximum) {
-        return new Input(key, new TextInput(250, Component.literal(label), true, "", maximum, Optional.empty()));
+        return new Input(key, new TextInput(250, Component.literal(label), true, "", maximum,
+                Objects.requireNonNull(Optional.<TextInput.MultilineOptions>empty())));
     }
 }

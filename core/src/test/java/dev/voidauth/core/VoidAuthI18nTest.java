@@ -6,10 +6,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 final class VoidAuthI18nTest {
+    private static final Pattern MESSAGE_FIELDS = Pattern.compile("%server_name%|\\{[a-zA-Z0-9_-]+\\}");
     @TempDir Path directory;
 
     @Test void allTwentyLanguagesHaveTheSameKeys() throws Exception {
@@ -18,8 +21,16 @@ final class VoidAuthI18nTest {
         for (String language : VoidAuthI18n.LANGUAGES) {
             Properties translated = resource(language);
             assertEquals(english.keySet(), translated.keySet(), language);
-            for (String key : english.stringPropertyNames())
+            for (String key : english.stringPropertyNames()) {
                 assertFalse(translated.getProperty(key).isBlank(), language + "/" + key);
+                if (key.startsWith("console.")) {
+                    assertEquals(MESSAGE_FIELDS.matcher(english.getProperty(key)).results()
+                                    .map(MatchResult::group).sorted().toList(),
+                            MESSAGE_FIELDS.matcher(translated.getProperty(key)).results()
+                                    .map(MatchResult::group).sorted().toList(),
+                            language + "/" + key + " placeholders");
+                }
+            }
         }
     }
 

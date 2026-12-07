@@ -142,7 +142,7 @@ public final class VoidAuthIpBlocklistLoader implements AutoCloseable {
         } catch (Throwable error) {
             logger.log(System.Logger.Level.WARNING, console.resolve("console.blocklist.refresh-failed",
                     java.util.Map.of("error", String.valueOf(error)),
-                    "VoidAuth: the IP blocklist could not be refreshed, no address is blocked because of"
+                    "%server_name%: the IP blocklist could not be refreshed, no address is blocked because of"
                             + " it: {error}"));
         }
     }
@@ -162,7 +162,7 @@ public final class VoidAuthIpBlocklistLoader implements AutoCloseable {
                 if (parsed.isEmpty()) {
                     logger.log(System.Logger.Level.WARNING, console.resolve("console.blocklist.source-empty",
                             java.util.Map.of("source", source),
-                            "VoidAuth: the blocklist source holds no valid address: {source}"));
+                            "%server_name%: the blocklist source holds no valid address: {source}"));
                     continue;
                 }
                 networks.addAll(parsed);
@@ -170,17 +170,17 @@ public final class VoidAuthIpBlocklistLoader implements AutoCloseable {
             } catch (Exception ex) {
                 logger.log(System.Logger.Level.WARNING, console.resolve("console.blocklist.source-skipped",
                         java.util.Map.of("source", source, "error", String.valueOf(ex.getMessage())),
-                        "VoidAuth: the blocklist source was skipped ({source}): {error}"));
+                        "%server_name%: the blocklist source was skipped ({source}): {error}"));
             }
         }
         if (networks.isEmpty()) {
             logger.log(System.Logger.Level.WARNING, console.resolve("console.blocklist.none-loaded",
-                    "VoidAuth: no IP blocklist could be loaded, every address is allowed (fail-open)."));
+                    "%server_name%: no IP blocklist could be loaded, every address is allowed (fail-open)."));
         } else {
             logger.log(System.Logger.Level.INFO, console.resolve("console.blocklist.loaded",
                     java.util.Map.of("count", String.valueOf(networks.size()),
                             "sources", String.valueOf(loaded)),
-                    "VoidAuth: IP blocklist loaded with {count} networks from {sources} source(s)."));
+                    "%server_name%: IP blocklist loaded with {count} networks from {sources} source(s)."));
         }
         snapshot.set(VoidAuthIpBlocklist.of(networks));
     }
@@ -266,7 +266,7 @@ public final class VoidAuthIpBlocklistLoader implements AutoCloseable {
         } catch (IOException | NoSuchAlgorithmException ex) {
             logger.log(System.Logger.Level.WARNING, console.resolve("console.blocklist.cache-dir-unusable",
                     java.util.Map.of("error", String.valueOf(ex.getMessage())),
-                    "VoidAuth: the blocklist cache folder is not usable, the lists are downloaded every"
+                    "%server_name%: the blocklist cache folder is not usable, the lists are downloaded every"
                             + " time: {error}"));
             return null;
         }
@@ -285,7 +285,7 @@ public final class VoidAuthIpBlocklistLoader implements AutoCloseable {
         } catch (IOException ex) {
             logger.log(System.Logger.Level.WARNING, console.resolve("console.blocklist.cache-write-failed",
                     java.util.Map.of("error", String.valueOf(ex.getMessage())),
-                    "VoidAuth: the blocklist cache could not be written: {error}"));
+                    "%server_name%: the blocklist cache could not be written: {error}"));
         }
     }
 

@@ -51,8 +51,7 @@ public final class VoidAuthVelocityPlugin {
                 "VoidAuth mixed identity selection active; proxy online-mode={onlineMode}"));
         try {
             Path pluginsDir = dataDirectory.getParent() != null ? dataDirectory.getParent() : dataDirectory;
-            String version = VoidAuthVelocityPlugin.class.getAnnotation(Plugin.class).version();
-            updater = VoidAuthVelocityUpdater.start(dataDirectory, pluginsDir, version, slf4jLogger(),
+            updater = VoidAuthVelocityUpdater.start(dataDirectory, pluginsDir, PluginVersion.VERSION, slf4jLogger(),
                     console);
         } catch (Throwable t) {
             updater = null;

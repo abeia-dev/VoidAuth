@@ -1,5 +1,7 @@
 package dev.voidauth.bukkit;
 
+import org.jspecify.annotations.NonNull;
+
 import com.github.retrooper.packetevents.event.PacketListenerAbstract;
 import com.github.retrooper.packetevents.event.PacketListenerPriority;
 import com.github.retrooper.packetevents.event.PacketReceiveEvent;
@@ -11,12 +13,13 @@ import com.github.retrooper.packetevents.wrapper.login.client.WrapperLoginClient
 import com.github.retrooper.packetevents.wrapper.login.client.WrapperLoginClientLoginStart;
 import com.github.retrooper.packetevents.wrapper.login.server.WrapperLoginServerDisconnect;
 import com.github.retrooper.packetevents.wrapper.login.server.WrapperLoginServerEncryptionRequest;
+import dev.voidauth.core.VoidAuthAccountStore;
 import dev.voidauth.core.VoidAuthLoginChallenge;
 import dev.voidauth.core.VoidAuthProfileVerifier;
+import dev.voidauth.core.VoidAuthProviderVerifier;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
-import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPipeline;
 import io.netty.handler.codec.MessageToByteEncoder;
@@ -43,6 +46,8 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
     /** Fallback disconnect texts used until the localized message snapshot is installed. */
     private static final String MSG_PREMIUM_PROOF = "VoidAuth: this original account requires a valid Microsoft "
             + "session. Connect with your original account.";
+    private static final String MSG_ELYBY_PROOF = "VoidAuth: this Ely.by account requires a valid Ely.by "
+            + "session. Connect with your Ely.by account.";
     private static final String MSG_UNAVAILABLE = "VoidAuth: account verification is temporarily unavailable. "
             + "Please try again in a moment.";
     private static final String MSG_REJECTED = "VoidAuth: login rejected.";
@@ -50,7 +55,10 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
 
     private record Pending(String name, UUID clientUuid, UUID mojangUuid, ClientVersion version,
             VoidAuthLoginChallenge challenge) { }
-    private record Ticket(UUID mojangUuid, long expiresAt) { }
+    private record Ticket(UUID mojangUuid, String identityKind, long expiresAt) { }
+
+    /** A proven premium login: the verified external UUID plus the account-store kind to bind. */
+    record VerifiedAdmission(UUID uuid, String identityKind) { }
 
     private final Map<Object, Boolean> inflight = new ConcurrentHashMap<>();
     private final Map<Object, Pending> challenges = new ConcurrentHashMap<>();
@@ -64,7 +72,7 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
     void messages(VoidAuthMessages messages) { this.messages = messages; }
 
     /** Localized disconnect reason; falls back to the bundled English literal before the snapshot loads. */
-    private String msg(String key, String fallback) {
+    private @NonNull String msg(String key, @NonNull String fallback) {
         VoidAuthMessages snapshot = messages;
         return snapshot == null ? fallback : snapshot.get(key);
     }
@@ -87,10 +95,20 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
         verified.clear();
     }
 
-    Optional<UUID> takeVerified(String name, String ip) {
+    Optional<VerifiedAdmission> takeVerified(String name, String ip) {
         Ticket ticket = verified.remove(key(name, ip));
         return ticket != null && ticket.expiresAt() > clock.millis()
-                ? Optional.of(ticket.mojangUuid()) : Optional.empty();
+                ? Optional.<VerifiedAdmission>of(new VerifiedAdmission(ticket.mojangUuid(), ticket.identityKind()))
+                : Optional.empty();
+    }
+
+    /** Disconnect reason for a failed premium proof, provider-aware (Mojang vs Ely.by). */
+    private @NonNull String proofMessage(String name) {
+        var currentVerifier = verifier;
+        boolean ely = currentVerifier instanceof VoidAuthProviderVerifier providerVerifier
+                && providerVerifier.providerOf(name) == VoidAuthProviderVerifier.Provider.ELYBY;
+        return msg(ely ? "disconnect-elyby-proof" : "disconnect-premium-proof",
+                ely ? MSG_ELYBY_PROOF : MSG_PREMIUM_PROOF);
     }
 
     @Override public void onPacketReceive(PacketReceiveEvent event) {
@@ -148,7 +166,7 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
                         disconnect(user, msg("disconnect-login-rejected", MSG_REJECTED));
                     }
                 } else disconnect(user, result.status() == VoidAuthProfileVerifier.Status.PREMIUM
-                        ? msg("disconnect-premium-proof", MSG_PREMIUM_PROOF)
+                        ? proofMessage(name)
                         : msg("disconnect-login-rejected", MSG_REJECTED));
             });
         } catch (RejectedExecutionException ex) {
@@ -164,9 +182,9 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
         event.setCancelled(true);
         var packet = new WrapperLoginClientEncryptionResponse(event);
         var token = packet.getEncryptedVerifyToken();
-        if (token.isEmpty()) { disconnect(user, msg("disconnect-premium-proof", MSG_PREMIUM_PROOF)); return; }
+        if (token.isEmpty()) { disconnect(user, proofMessage(pending.name())); return; }
         var opened = pending.challenge().openResponse(packet.getEncryptedSharedSecret(), token.get());
-        if (opened.isEmpty()) { disconnect(user, msg("disconnect-premium-proof", MSG_PREMIUM_PROOF)); return; }
+        if (opened.isEmpty()) { disconnect(user, proofMessage(pending.name())); return; }
         try (var proof = opened.get()) {
             byte[] secret = proof.sharedSecret();
             try {
@@ -192,12 +210,16 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
                     if (result.status() != VoidAuthProfileVerifier.Status.VERIFIED
                             || !pending.mojangUuid().equals(result.uuid()) || result.name() == null
                             || !pending.name().equalsIgnoreCase(result.name())) {
-                        disconnect(user, msg("disconnect-premium-proof", MSG_PREMIUM_PROOF));
+                        disconnect(user, proofMessage(pending.name()));
                         return;
                     }
                     String ip = ip(user);
                     if (ip == null) { disconnect(user, msg("disconnect-login-rejected", MSG_REJECTED)); return; }
-                    verified.put(key(pending.name(), ip), new Ticket(result.uuid(), clock.millis() + 30000));
+                    String identityKind = currentVerifier instanceof VoidAuthProviderVerifier providerVerifier
+                            ? providerVerifier.identityKindOf(pending.name())
+                            : VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM.name();
+                    verified.put(key(pending.name(), ip),
+                            new Ticket(result.uuid(), identityKind, clock.millis() + 30000));
                     inflight.remove(channel);
                     resume(user, pending.name(), pending.version(), pending.clientUuid());
                 });
@@ -236,7 +258,7 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
         return name.toLowerCase(Locale.ROOT) + '@' + ip;
     }
 
-    private void disconnect(User user, String reason) {
+    private void disconnect(User user, @NonNull String reason) {
         Object channel = user.getChannel();
         inflight.remove(channel);
         challenges.remove(channel);

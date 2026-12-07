@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.EnumSet;
+import org.jspecify.annotations.NonNull;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -389,8 +390,7 @@ public final class VoidAuthAccountExporter {
             if (identityNodes != null && !identityNodes.isNull()) {
                 if (!identityNodes.isArray())
                     throw new InvalidFormatException("Identities must be a list");
-                Set<VoidAuthAccountStore.IdentityKind> kinds =
-                        EnumSet.noneOf(VoidAuthAccountStore.IdentityKind.class);
+                var kinds = EnumSet.noneOf(VoidAuthAccountStore.IdentityKind.class);
                 for (JsonNode identityNode : identityNodes) {
                     if (!identityNode.isObject())
                         throw new InvalidFormatException("Identity entry must be an object");
@@ -541,7 +541,7 @@ public final class VoidAuthAccountExporter {
         }
     }
 
-    private static VoidAuthAccountStore.IdentityKind identityKind(JsonNode node)
+    private static VoidAuthAccountStore.@NonNull IdentityKind identityKind(JsonNode node)
             throws InvalidFormatException {
         String value = text(node, "identity kind");
         try {

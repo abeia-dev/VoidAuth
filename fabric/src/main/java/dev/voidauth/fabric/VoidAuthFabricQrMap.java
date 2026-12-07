@@ -1,11 +1,14 @@
 package dev.voidauth.fabric;
 
+import org.jspecify.annotations.NonNull;
+
 import dev.voidauth.core.VoidAuthEnrollmentMapTracker;
 import dev.voidauth.core.VoidAuthI18n;
 import dev.voidauth.core.VoidAuthQrCode;
 import dev.voidauth.core.VoidAuthRecoveryService;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
@@ -36,11 +39,13 @@ final class VoidAuthFabricQrMap {
         boolean[][] modules = VoidAuthQrCode.create(uri);
         ItemStack stack = MapItem.create(player.level(), 0, 0, (byte) 0, false, false);
         MapId id = stack.get(DataComponents.MAP_ID);
+        if (id == null) return -1;
         MapItemSavedData data = MapItem.getSavedData(id, player.level());
+        if (data == null) return -1;
         data.colors = colors(modules);
-        stack.set(DataComponents.CUSTOM_NAME, Component.literal(messages.get("2fa-map-title")));
-        stack.set(DataComponents.LORE, new ItemLore(List.of(
-                Component.literal(messages.get("2fa-map-lore")))));
+        stack.<Component>set(DataComponents.CUSTOM_NAME, Component.literal(messages.get("2fa-map-title")));
+        List<Component> lore = List.<Component>of(Component.literal(messages.get("2fa-map-lore")));
+        stack.<ItemLore>set(DataComponents.LORE, new ItemLore(Objects.requireNonNull(lore)));
         CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putBoolean(MARKER, true));
         player.getInventory().setSelectedItem(stack);
         player.inventoryMenu.broadcastChanges();
@@ -133,12 +138,12 @@ final class VoidAuthFabricQrMap {
             ItemStack item = player.getInventory().getItem(slot);
             if (!item.is(Items.FILLED_MAP)) continue;
             MapId held = item.get(DataComponents.MAP_ID);
-            if (mapId.equals(held)) return true;
+            if (held != null && mapId.equals(held)) return true;
         }
         return false;
     }
 
-    private static byte[] colors(boolean[][] modules) {
+    private static byte @NonNull [] colors(boolean[][] modules) {
         byte[] colors = new byte[128 * 128];
         Arrays.fill(colors, WHITE);
         int scale = Math.max(1, 128 / (modules.length + 8));

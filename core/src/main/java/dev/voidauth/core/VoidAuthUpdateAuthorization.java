@@ -57,7 +57,7 @@ public final class VoidAuthUpdateAuthorization {
                 }
             }
             if (at == null || version == null || version.isBlank()) return Optional.empty();
-            return Optional.of(new Grant(at, version));
+            return Optional.<Grant>of(new Grant(at, version));
         } catch (IOException | RuntimeException ex) {
             return Optional.empty();
         }
