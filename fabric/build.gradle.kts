@@ -19,6 +19,7 @@ dependencies {
         "org.yaml:snakeyaml:2.5",
         "org.xerial:sqlite-jdbc:3.54.1.0",
         "com.h2database:h2:2.5.252",
+        "org.jetbrains.kotlin:kotlin-stdlib:2.3.21",
         "com.mysql:mysql-connector-j:26.10.0",
         "com.google.protobuf:protobuf-java:4.36.1",
         "com.google.zxing:core:3.5.4"

@@ -56,6 +56,10 @@ final class VoidAuthElyByVerifierTest {
             String username = query == null || !query.contains("username=") ? ""
                     : query.replaceAll(".*username=([^&]*).*", "$1");
             if ("Boom".equals(username)) respond(ex, 500, "{}");
+            else if ("Tokenless".equals(username)) respond(ex, 401,
+                    "{\"error\":\"ForbiddenOperationException\",\"errorMessage\":\"Invalid token.\"}");
+            else if ("Forbidden".equals(username)) respond(ex, 403,
+                    "{\"error\":\"ForbiddenOperationException\",\"errorMessage\":\"Invalid token.\"}");
             else if ("ElyPlayer".equals(username) && query != null && query.contains("serverId="))
                 respond(ex, 200, ELY_PROFILE);
             else respond(ex, 204, "");
@@ -153,6 +157,26 @@ final class VoidAuthElyByVerifierTest {
                 v.hasJoined("Boom", UUID.fromString(ELY_UUID), "deadbeef").status());
         assertEquals(VoidAuthProfileVerifier.Status.INVALID,
                 v.hasJoined("Nobody", UUID.randomUUID(), "deadbeef").status());
+    }
+
+    /**
+     * Ely.by answers 401 with {@code ForbiddenOperationException "Invalid token."} when the caller
+     * has no live session for that server id. That is a definitive negative (the same meaning as
+     * the 204 of the Yggdrasil specification), not a provider failure: counting it as a failure
+     * opened the circuit breaker after three rejected logins and took every player offline.
+     */
+    @Test void hasJoinedInvalidTokenIsRejectedButDoesNotOpenTheCircuitBreaker() {
+        var v = verifier();
+        UUID expected = UUID.fromString(ELY_UUID);
+        assertEquals(VoidAuthProfileVerifier.Status.INVALID,
+                v.hasJoined("Tokenless", expected, "deadbeef").status());
+        assertEquals(VoidAuthProfileVerifier.Status.INVALID,
+                v.hasJoined("Forbidden", expected, "deadbeef").status());
+        // The provider is still reachable: a real Ely.by account still proves its session.
+        assertEquals(VoidAuthProfileVerifier.Status.VERIFIED,
+                v.hasJoined("ElyPlayer", expected, "-1b988b0a2e5112da1d9a92c57184716e20b82820").status());
+        // And the profile lookup was not poisoned either.
+        assertEquals(VoidAuthProfileVerifier.Status.PREMIUM, v.lookup("ElyPlayer").status());
     }
 
     @Test void parsesOnlyExpectedProfile() {

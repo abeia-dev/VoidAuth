@@ -23,7 +23,10 @@ public final class VoidAuthOfflineAdmission {
         if (profile.status() == VoidAuthProfileVerifier.Status.PREMIUM) return Decision.PREMIUM_NAME;
         if (profile.status() != VoidAuthProfileVerifier.Status.OFFLINE) return Decision.UNAVAILABLE;
         var existing = accounts.findByName(name);
-        return existing.isPresent() && (!existing.get().name().equals(name)
-                || !existing.get().uuid().equals(offlineUuid)) ? Decision.NAME_RESERVED : Decision.ALLOW;
+        if (existing.isEmpty()) return Decision.ALLOW;
+        var account = existing.get();
+        if (!account.name().equals(name)) return Decision.NAME_RESERVED;
+        var boundId = accounts.findIdentity(VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, account.uuid());
+        return boundId.orElse(account.uuid()).equals(offlineUuid) ? Decision.ALLOW : Decision.NAME_RESERVED;
     }
 }

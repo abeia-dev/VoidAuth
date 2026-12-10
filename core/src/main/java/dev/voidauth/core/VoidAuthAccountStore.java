@@ -41,7 +41,12 @@ public final class VoidAuthAccountStore implements AutoCloseable {
     public enum IdentityKind {
         JAVA_PREMIUM,
         JAVA_OFFLINE,
-        BEDROCK
+        BEDROCK,
+        /**
+         * Verified against the Ely.by session server. The constant name matches
+         * {@link #KIND_ELYBY}, so {@code name()} is the kind stored in the database.
+         */
+        ELYBY
     }
 
     public enum RenameResult {
@@ -1204,6 +1209,134 @@ public final class VoidAuthAccountStore implements AutoCloseable {
 
             throw ex;
         }
+    }
+
+    /** One verified external identity bound to an account during a bulk import. */
+    public record IdentityBinding(String kind, UUID externalUuid) {
+
+        public IdentityBinding {
+
+            Objects.requireNonNull(kind, "kind");
+            Objects.requireNonNull(externalUuid, "externalUuid");
+            validateKind(kind);
+        }
+    }
+
+    /** One account plus its identity bindings, applied together by {@link #insertAll(List)}. */
+    public record BulkAccount(VoidAuthAccount account, List<IdentityBinding> identities) {
+
+        public BulkAccount {
+
+            Objects.requireNonNull(account, "account");
+            identities = identities == null ? List.of() : List.copyOf(identities);
+        }
+    }
+
+    /**
+     * Inserts many accounts inside a single database transaction, so an import either commits
+     * completely or leaves the store untouched (unlike per-row compensating rollback).
+     *
+     * <p>Every account is validated exactly like {@link #insert(VoidAuthAccount, String, UUID)}.
+     * An account, name key or identity that already exists is skipped (never overwritten) and
+     * does not fail the transaction; any other error rolls the whole batch back.</p>
+     *
+     * @return the number of accounts actually inserted
+     */
+    public int insertAll(List<BulkAccount> accounts) throws SQLException {
+
+        Objects.requireNonNull(accounts, "accounts");
+
+        for (BulkAccount bulk : accounts) {
+
+            if (!validName(bulk.account().name())) {
+                throw new IllegalArgumentException("Invalid account name");
+            }
+
+            validateHash(bulk.account().passwordHash());
+        }
+
+        return transaction(connection -> {
+
+            int inserted = 0;
+
+            for (BulkAccount bulk : accounts) {
+
+                VoidAuthAccount account = bulk.account();
+
+                try {
+                    execute(
+                            connection,
+                            """
+                            INSERT INTO accounts (
+                                uuid, name, password_hash, created_at
+                            )
+                            VALUES (?, ?, ?, ?)
+                            """,
+                            account.uuid(),
+                            account.name(),
+                            account.passwordHash(),
+                            account.createdAt()
+                    );
+                } catch (SQLException ex) {
+
+                    if (isDuplicate(ex)) {
+                        continue;
+                    }
+
+                    throw ex;
+                }
+
+                try {
+                    execute(
+                            connection,
+                            """
+                            INSERT INTO account_name_keys (
+                                name_key, account_uuid
+                            )
+                            VALUES (?, ?)
+                            """,
+                            nameKey(account.name()),
+                            account.uuid()
+                    );
+                } catch (SQLException ex) {
+
+                    if (isDuplicate(ex)) {
+                        continue;
+                    }
+
+                    throw ex;
+                }
+
+                for (IdentityBinding binding : bulk.identities()) {
+
+                    try {
+                        execute(
+                                connection,
+                                """
+                                INSERT INTO account_identities (
+                                    kind, external_uuid, account_uuid
+                                )
+                                VALUES (?, ?, ?)
+                                """,
+                                binding.kind(),
+                                binding.externalUuid(),
+                                account.uuid()
+                        );
+                    } catch (SQLException ex) {
+
+                        if (isDuplicate(ex)) {
+                            continue;
+                        }
+
+                        throw ex;
+                    }
+                }
+
+                inserted++;
+            }
+
+            return inserted;
+        });
     }
 
     // =========================================================

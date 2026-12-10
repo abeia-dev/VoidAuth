@@ -1,9 +1,11 @@
 package dev.voidauth.fabric;
 
 import dev.voidauth.core.VoidAuthMessageResolver;
+import dev.voidauth.core.VoidAuthUpdateActions;
 import dev.voidauth.core.VoidAuthUpdateChecker;
 import dev.voidauth.core.VoidAuthUpdateConfig;
 import dev.voidauth.core.VoidAuthUpdateManager;
+import dev.voidauth.core.VoidAuthUpdateTarget;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.concurrent.Executors;
@@ -37,15 +39,17 @@ public final class VoidAuthFabricUpdater implements AutoCloseable {
     private final System.Logger logger;
     private final VoidAuthUpdateConfig.Holder config;
     private final VoidAuthUpdateManager manager;
+    private final VoidAuthUpdateActions actions;
     private final VoidAuthMessageResolver console;
     private final ScheduledExecutorService executor;
     private ScheduledFuture<?> task;
 
     private VoidAuthFabricUpdater(System.Logger logger, VoidAuthUpdateConfig.Holder config,
-            VoidAuthUpdateManager manager, VoidAuthMessageResolver console) {
+            VoidAuthUpdateManager manager, VoidAuthUpdateActions actions, VoidAuthMessageResolver console) {
         this.logger = logger;
         this.config = config;
         this.manager = manager;
+        this.actions = actions;
         this.console = console;
         this.executor = Executors.newSingleThreadScheduledExecutor(runnable -> {
             Thread thread = new Thread(runnable, "voidauth-fabric-update");
@@ -84,9 +88,56 @@ public final class VoidAuthFabricUpdater implements AutoCloseable {
                 VoidAuthUpdateChecker::isAllowedUrl, console);
         VoidAuthUpdateManager manager = new VoidAuthUpdateManager(checker, holder, configDir, modsDir,
                 null, VoidAuthUpdateChecker.Module.FABRIC, currentVersion, logger, Clock.systemUTC(), console);
-        VoidAuthFabricUpdater updater = new VoidAuthFabricUpdater(logger, holder, manager, console);
+        // The command side lives in the core so Paper, Fabric and Velocity behave the same way.
+        // Fabric has no update-folder staging, so the target jar is null and the actions answer
+        // with the manual swap instructions.
+        VoidAuthUpdateActions actions = new VoidAuthUpdateActions(checker,
+                new VoidAuthUpdateTarget(VoidAuthUpdateChecker.Module.FABRIC, configDir, modsDir,
+                        null, currentVersion),
+                holder, console, Clock.systemUTC());
+        VoidAuthFabricUpdater updater = new VoidAuthFabricUpdater(logger, holder, manager, actions, console);
         updater.start();
         return updater;
+    }
+
+    /**
+     * Runs one {@code /voidauth update} option off the server thread.
+     *
+     * <p>{@code confirm} performs the whole chain (check, download with SHA-256 verification,
+     * owner authorization and preparation) in one step; {@code status} always names the active
+     * mode and the next command to run, and an unknown option is refused with the list of the
+     * valid ones. The caller receives the finished lines and sends them on the server thread.</p>
+     *
+     * @param option the option typed by the administrator (may be empty)
+     * @return the command result, completed on the updater thread
+     */
+    public java.util.concurrent.CompletableFuture<VoidAuthUpdateManager.CommandResult> runUpdateAsync(
+            String option) {
+        java.util.concurrent.CompletableFuture<VoidAuthUpdateManager.CommandResult> future =
+                new java.util.concurrent.CompletableFuture<>();
+        try {
+            executor.execute(() -> {
+                try {
+                    future.complete(actions.run(option));
+                } catch (Throwable t) {
+                    future.complete(new VoidAuthUpdateManager.CommandResult(false,
+                            java.util.List.of(console.resolve("console.update.command-failed",
+                                    java.util.Map.of("error", String.valueOf(t)),
+                                    "update command failed: {error}"))));
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            future.complete(new VoidAuthUpdateManager.CommandResult(false,
+                    java.util.List.of(console.resolve("console.update.command-failed",
+                            java.util.Map.of("error", String.valueOf(ex)),
+                            "update command failed: {error}"))));
+        }
+        return future;
+    }
+
+    /** The options accepted by {@code /voidauth update}, in the order the help lists them. */
+    public static java.util.List<String> updateOptions() {
+        return java.util.List.of("status", "confirm", "download", "authorize", "revoke", "apply", "help");
     }
 
     private synchronized void start() {

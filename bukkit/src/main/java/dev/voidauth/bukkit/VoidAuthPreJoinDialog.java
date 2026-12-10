@@ -7,6 +7,7 @@ import io.papermc.paper.registry.data.dialog.action.DialogAction;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import net.kyori.adventure.key.Key;
@@ -24,6 +25,8 @@ final class VoidAuthPreJoinDialog {
     static final Key RECOVERY_SUBMIT = Key.key("voidauth:prejoin_recovery_submit");
     static final Key BACK = Key.key("voidauth:prejoin_back");
     static final Key DISCONNECT = Key.key("voidauth:prejoin_disconnect");
+    /** Closes the form and continues authentication in chat for this connection only. */
+    static final Key CLOSE = Key.key("voidauth:prejoin_close");
     static final String PASSWORD = "password";
     static final String CONFIRMATION = "confirmation";
     static final String CODE = "code";
@@ -31,20 +34,17 @@ final class VoidAuthPreJoinDialog {
 
     private VoidAuthPreJoinDialog() { }
 
-    static Dialog create(boolean registered, boolean recoveryAvailable, VoidAuthMessages messages) {
-        return create(registered, null, null, recoveryAvailable, messages);
+    static Dialog create(boolean registered, boolean recoveryAvailable, boolean canClose, VoidAuthMessages messages) {
+        return create(registered, null, null, recoveryAvailable, canClose, messages);
     }
 
-    static Dialog error(boolean registered, String error, VoidAuthMessages messages) {
-        return error(registered, false, error, messages);
-    }
-
-    static Dialog error(boolean registered, boolean recoveryAvailable, String error, VoidAuthMessages messages) {
-        return create(registered, error, NamedTextColor.RED, recoveryAvailable, messages);
+    static Dialog error(boolean registered, boolean recoveryAvailable, boolean canClose, String error,
+            VoidAuthMessages messages) {
+        return create(registered, error, NamedTextColor.RED, recoveryAvailable, canClose, messages);
     }
 
     static Dialog success(String message, VoidAuthMessages messages) {
-        return create(true, message, NamedTextColor.GREEN, true, messages);
+        return create(true, message, NamedTextColor.GREEN, true, true, messages);
     }
 
     static Dialog recovery(@Nullable String error, VoidAuthMessages messages) {
@@ -57,11 +57,11 @@ final class VoidAuthPreJoinDialog {
         var disconnect = button(messages.get("dialog-disconnect-button"), DISCONNECT);
         return createDialog(base(messages.get("dialog-recovery-title"), Objects.requireNonNull(inputs),
                         body(messages, error, NamedTextColor.RED)),
-                multiAction(submit, back, disconnect));
+                DialogType.multiAction(List.of(submit, back, close(messages)), disconnect, 1));
     }
 
     private static Dialog create(boolean registered, @Nullable String message, @Nullable NamedTextColor color,
-            boolean recoveryAvailable, VoidAuthMessages messages) {
+            boolean recoveryAvailable, boolean canClose, VoidAuthMessages messages) {
         String action = messages.get(registered ? "dialog-login-button" : "dialog-register-button");
         List<DialogInput> inputs = registered
                 ? List.<DialogInput>of(password(PASSWORD, messages.get("dialog-password-label")))
@@ -69,15 +69,18 @@ final class VoidAuthPreJoinDialog {
                         password(CONFIRMATION, messages.get("dialog-confirmation-label")));
         var submit = button(action, registered ? SUBMIT_LOGIN : SUBMIT_REGISTER);
         var disconnect = button(messages.get("dialog-disconnect-button"), DISCONNECT);
-        var type = recoveryAvailable
-                ? multiAction(submit, button(messages.get("dialog-recovery-button"), RECOVERY), disconnect)
-                : DialogType.confirmation(submit, disconnect);
+        var actions = new ArrayList<ActionButton>();
+        actions.add(submit);
+        if (recoveryAvailable) actions.add(button(messages.get("dialog-recovery-button"), RECOVERY));
+        if (canClose) actions.add(close(messages));
+        var type = actions.size() == 1 ? DialogType.confirmation(submit, disconnect)
+                : DialogType.multiAction(actions, disconnect, 1);
         return createDialog(base(messages.get(registered ? "dialog-login-title" : "dialog-register-title"),
                 Objects.requireNonNull(inputs), body(messages, message, color)), type);
     }
 
-    private static DialogType multiAction(ActionButton submit, ActionButton back, ActionButton disconnect) {
-        return DialogType.multiAction(Objects.requireNonNull(List.<ActionButton>of(submit, back)), disconnect, 1);
+    private static ActionButton close(VoidAuthMessages messages) {
+        return button(messages.get("dialog-close-button"), CLOSE);
     }
 
     private static Dialog createDialog(DialogBase base, DialogType type) {
@@ -99,7 +102,7 @@ final class VoidAuthPreJoinDialog {
 
     private static List<DialogBody> body(VoidAuthMessages messages, @Nullable String message,
             @Nullable NamedTextColor color) {
-        var body = new java.util.ArrayList<DialogBody>();
+        var body = new ArrayList<DialogBody>();
         body.add(DialogBody.plainMessage(Component.text(messages.get("dialog-warning"))));
         if (message != null) {
             var component = color == null ? Component.text(message) : Component.text(message, color);

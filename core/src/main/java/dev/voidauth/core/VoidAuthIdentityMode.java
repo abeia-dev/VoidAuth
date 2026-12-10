@@ -18,8 +18,12 @@ public enum VoidAuthIdentityMode {
         var value = authentication.path("identity-mode");
         if (!value.isMissingNode() && !value.isTextual()) throw new IOException("Invalid identity mode");
         try {
-            String selected = value.asText("AUTO").toUpperCase(Locale.ROOT);
-            return selected.equals("AUTO") ? MIXED : valueOf(selected);
+            String selected = value.asText("AUTO").trim().toUpperCase(Locale.ROOT);
+            return switch (selected) {
+                case "AUTO" -> MIXED;
+                case "NETWORK" -> PROXY;
+                default -> valueOf(selected);
+            };
         } catch (IllegalArgumentException ex) {
             throw new IOException("Unsupported identity mode", ex);
         }

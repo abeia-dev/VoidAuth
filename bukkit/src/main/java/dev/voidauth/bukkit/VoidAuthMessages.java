@@ -1,6 +1,7 @@
 package dev.voidauth.bukkit;
 
 import dev.voidauth.core.VoidAuthI18n;
+import dev.voidauth.core.VoidAuthMessageResolver;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -21,6 +22,15 @@ final class VoidAuthMessages {
     }
 
     String language() { return messages.language(); }
+
+    /**
+     * Resolver for the console and administrative lines, backed by the same bundle snapshot as
+     * the player messages. The updater and the help use it so the console speaks the language
+     * configured in {@code config.yml} instead of always English.
+     */
+    VoidAuthMessageResolver console() {
+        return VoidAuthMessageResolver.from(messages);
+    }
 
     @NonNull String get(String key) {
         return Objects.requireNonNull(LEGACY_COLOR.matcher(messages.get(key))

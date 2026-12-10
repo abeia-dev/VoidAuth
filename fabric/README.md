@@ -1,6 +1,8 @@
 # Fabric 26.3 adapter
 
-The optional `PROXY` path compiles. It requires FabricProxy-Lite, a nonempty modern-forwarding secret, and `hackEarlySend=false`. It validates the forwarded profile (UUID compared against Mojang) before completing login.
+The `NETWORK` mode (`PROXY` is an equivalent alias) is required when FabricProxy-Lite is loaded. It requires a nonempty modern-forwarding secret and `hackEarlySend=false`. It validates the forwarded profile (UUID compared against Mojang) before completing login. Configuration mismatch stops startup with an actionable error; it is never silently rewritten.
+
+Fabric does not yet implement the Velocity-to-backend authentication bridge used to unlock transfers. Do not assume that NETWORK identity validation alone prevents an unauthenticated player from using a proxy transfer command.
 
 ## Tested integration
 

@@ -1,13 +1,14 @@
 package dev.voidauth.bukkit;
 
 import dev.voidauth.core.VoidAuthMessageResolver;
+import dev.voidauth.core.VoidAuthUpdateActions;
 import dev.voidauth.core.VoidAuthUpdateChecker;
 import dev.voidauth.core.VoidAuthUpdateConfig;
 import dev.voidauth.core.VoidAuthUpdateManager;
+import dev.voidauth.core.VoidAuthUpdateTarget;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -38,6 +39,8 @@ public final class VoidAuthBukkitUpdater {
 
     private final JavaPlugin plugin;
     private final VoidAuthUpdateManager manager;
+    private final VoidAuthUpdateChecker checker;
+    private final VoidAuthUpdateActions actions;
     private final VoidAuthUpdateConfig.Holder updateConfig;
     private final VoidAuthMessageResolver console;
     private final ScheduledExecutorService executor;
@@ -60,15 +63,23 @@ public final class VoidAuthBukkitUpdater {
         this.updateConfig = new VoidAuthUpdateConfig.Holder();
         updateConfig.reload(dataFolder.resolve("config.yml"));
         Path targetFolder = pluginsFolder != null ? pluginsFolder : dataFolder;
+        this.checker = new VoidAuthUpdateChecker(VoidAuthUpdateChecker.DEFAULT_API_URL,
+                VoidAuthUpdateChecker.DEFAULT_CONNECT_TIMEOUT,
+                VoidAuthUpdateChecker.DEFAULT_REQUEST_TIMEOUT,
+                VoidAuthUpdateChecker.DEFAULT_CACHE_TTL, pluginLogger(plugin),
+                Clock.systemUTC(), VoidAuthUpdateChecker::isAllowedUrl, console);
         this.manager = new VoidAuthUpdateManager(
-                new VoidAuthUpdateChecker(VoidAuthUpdateChecker.DEFAULT_API_URL,
-                        VoidAuthUpdateChecker.DEFAULT_CONNECT_TIMEOUT,
-                        VoidAuthUpdateChecker.DEFAULT_REQUEST_TIMEOUT,
-                        VoidAuthUpdateChecker.DEFAULT_CACHE_TTL, pluginLogger(plugin),
-                        Clock.systemUTC(), VoidAuthUpdateChecker::isAllowedUrl, console),
+                checker,
                 updateConfig, dataFolder, targetFolder, currentJar,
                 VoidAuthUpdateChecker.Module.BUKKIT, currentVersion, pluginLogger(plugin),
                 Clock.systemUTC(), console);
+        // The command side lives in the core so Paper, Fabric and Velocity behave the same way:
+        // one action per option, the owner's own command is the authorization, and an invalid
+        // option lists the valid ones instead of silently repeating the status.
+        this.actions = new VoidAuthUpdateActions(checker,
+                new VoidAuthUpdateTarget(VoidAuthUpdateChecker.Module.BUKKIT, dataFolder,
+                        targetFolder, currentJar, currentVersion),
+                updateConfig, console, Clock.systemUTC());
         this.executor = Executors.newSingleThreadScheduledExecutor(runnable -> {
             Thread thread = new Thread(runnable, "voidauth-update");
             thread.setDaemon(true);
@@ -166,22 +177,21 @@ public final class VoidAuthBukkitUpdater {
     }
 
     /**
-     * Handles {@code /voidauth update [download|authorize|revoke|apply]} asynchronously and
-     * answers the sender on the main thread. Permission {@code voidauth.command.update} is
-     * checked by the caller.
+     * Handles {@code /voidauth update [status|confirm|download|authorize|revoke|apply|help]}
+     * asynchronously and answers the sender on the main thread. Permission
+     * {@code voidauth.command.update} is checked by the caller.
+     *
+     * <p>{@code confirm} performs the whole chain (check, download with SHA-256 verification,
+     * owner authorization and staging) in one step; {@code status} always names the active mode
+     * and the next command to run, and an unknown option is refused with the list of the valid
+     * ones.</p>
      */
     public void handleCommand(CommandSender sender, String[] args) {
-        String sub = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "";
+        String sub = args.length >= 2 ? args[1] : "";
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             VoidAuthUpdateManager.CommandResult result;
             try {
-                result = switch (sub) {
-                    case "download" -> manager.download();
-                    case "authorize" -> manager.authorize();
-                    case "revoke" -> manager.revoke();
-                    case "apply" -> manager.apply();
-                    default -> manager.status();
-                };
+                result = actions.run(sub);
             } catch (Throwable t) {
                 result = new VoidAuthUpdateManager.CommandResult(false,
                         List.of(console.resolve("console.update.command-failed",

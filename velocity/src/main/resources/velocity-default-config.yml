@@ -1,0 +1,49 @@
+# ============================================================
+# VoidAuth Velocity - arquivo de configuração
+# ============================================================
+# Este arquivo é criado automaticamente na primeira inicialização
+# do proxy. /voidauth reload recarrega mensagens e atualização.
+# Alterações na ponte precisam de reinício do proxy.
+# ============================================================
+
+# Idioma das mensagens do console do proxy.
+# Idiomas disponíveis: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+language: pt-BR
+
+# Nome do servidor exibido nas mensagens do proxy (%server_name%).
+server-name: VoidAuth
+
+proxy:
+  # Nome registrado na seção [servers] do velocity.toml. Até o Paper
+  # confirmar a sessão, o jogador só pode acessar este servidor.
+  # Precisa reiniciar.
+  login-server: login
+
+  # Ponte proxy <-> login do VoidAuth: trava as transferências de
+  # servidor até o backend de login confirmar a autenticação.
+  # O backend Paper precisa rodar com identity-mode: PROXY.
+  ponte:
+    # false deixa a ponte desligada; as transferências de servidor
+    # não são travadas pelo VoidAuth no proxy.
+    habilitado: false
+    # Segredo compartilhado com o Paper, em Base64 (no mínimo 32 bytes
+    # aleatórios). Não é o forwarding-secret do Velocity. Configure o
+    # mesmo nome e segredo no config.yml do VoidAuth no Paper.
+    segredo: ''
+    # Alternativa: caminho de um arquivo que contém o segredo em uma
+    # linha. Se definido, tem prioridade sobre "segredo". Caminho
+    # relativo é resolvido dentro da pasta de dados do plugin.
+    segredo-arquivo: ''
+
+atualizacao:
+  # Verificação de atualização no GitHub.
+  # false desliga a checagem.
+  habilitado: true
+  # AVISAR = só avisa no console quando existe versão nova.
+  # BAIXAR = baixa o jar verificado (SHA-256) depois de uma autorização
+  #          registrada em update-authorized.txt.
+  # ATUALIZAR = baixa o jar verificado a cada checagem, sem autorização.
+  modo: AVISAR
+  # Intervalo entre checagens, em minutos.
+  intervalo-minutos: 60

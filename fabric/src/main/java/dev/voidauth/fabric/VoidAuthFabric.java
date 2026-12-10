@@ -8,18 +8,22 @@ import dev.voidauth.core.VoidAuthAccountExporter;
 import dev.voidauth.core.VoidAuthAccountStore;
 import dev.voidauth.core.VoidAuthAuthService;
 import dev.voidauth.core.VoidAuthAutoLoginService;
+import dev.voidauth.core.VoidAuthCommandLabel;
 import dev.voidauth.core.VoidAuthConfigMigrator;
 import dev.voidauth.core.VoidAuthConnectionLimiter;
 import dev.voidauth.core.VoidAuthI18n;
 import dev.voidauth.core.VoidAuthIdentityMode;
+import dev.voidauth.core.VoidAuthNetworkConfigurationException;
+import dev.voidauth.core.VoidAuthNetworkPolicy;
+import dev.voidauth.core.VoidAuthSetupWizard;
 import dev.voidauth.core.VoidAuthMessageResolver;
-import dev.voidauth.core.VoidAuthMojangDirectVerifier;
 import dev.voidauth.core.VoidAuthOfflineAdmission;
 import dev.voidauth.core.VoidAuthPasswordPolicy;
 import dev.voidauth.core.VoidAuthPasswordStorage;
 import dev.voidauth.core.VoidAuthPremiumAccountService;
 import dev.voidauth.core.VoidAuthPremiumNameService;
 import dev.voidauth.core.VoidAuthProfileVerifier;
+import dev.voidauth.core.VoidAuthMojangDirectVerifier;
 import dev.voidauth.core.VoidAuthRateLimiter;
 import dev.voidauth.core.VoidAuthRecoveryCrypto;
 import dev.voidauth.core.VoidAuthRecoveryKey;
@@ -87,6 +91,8 @@ public final class VoidAuthFabric implements ModInitializer {
     private volatile VoidAuthApi api;
     private volatile MinecraftServer server;
     private VoidAuthIdentityMode identityMode = VoidAuthIdentityMode.ONLINE;
+    /** Chat login mode from authentication.auth-method; the pre-join form is skipped when true. */
+    private volatile boolean chatAuthentication;
     private VoidAuthOfflineAdmission offlineAdmission;
     private VoidAuthProfileVerifier mixedVerifier;
     private final Set<UUID> verifiedMixed = ConcurrentHashMap.newKeySet();
@@ -138,6 +144,9 @@ public final class VoidAuthFabric implements ModInitializer {
 
         @Override public ConfigurationTask.@NonNull Type type() { return TYPE; }
 
+        // Mojang's mappings annotate ConfigurationTask.start's parameter as @NonNull
+        // (JSpecify), so the override must repeat the annotation; dropping it makes ECJ
+        // report a missing non-null annotation instead.
         @Override public void start(@NonNull Consumer<Packet<?>> sender) {
             deadline = System.currentTimeMillis() + runtimeConfig.current().loginTimeoutSeconds() * 1000L;
             startPreJoin(this);
@@ -206,7 +215,28 @@ public final class VoidAuthFabric implements ModInitializer {
                     .then(net.minecraft.commands.Commands.literal("import")
                           .then(net.minecraft.commands.Commands.argument("file", word())
                                     .executes(context -> importAccounts(context.getSource(),
-                                            StringArgumentType.getString(context, "file"))))));
+                                            StringArgumentType.getString(context, "file")))))
+                    // The detailed help: one line per command, translated in the configured language.
+                    .then(net.minecraft.commands.Commands.literal("help")
+                          .executes(context -> {
+                              new dev.voidauth.core.VoidAuthCommandHelp(console).fabric().forEach(line ->
+                                      context.getSource().sendSuccess(
+                                              () -> Component.literal(Objects.requireNonNull(line)), false));
+                              return 1;
+                          }))
+                    // The update command: one option per action, the owner command is the authorization.
+                    .then(net.minecraft.commands.Commands.literal("update")
+                          .executes(context -> runUpdate(context.getSource(), "status"))
+                          .then(net.minecraft.commands.Commands.argument("option",
+                                          greedyString())
+                                    .suggests((context, builder) -> {
+                                        for (String option : VoidAuthFabricUpdater.updateOptions()) {
+                                            builder.suggest(option);
+                                        }
+                                        return builder.buildFuture();
+                                    })
+                                    .executes(context -> runUpdate(context.getSource(),
+                                            StringArgumentType.getString(context, "option"))))));
         });
         ServerLifecycleEvents.SERVER_STARTING.register(server -> {
             Path folder = FabricLoader.getInstance().getConfigDir().resolve("voidauth");
@@ -215,20 +245,33 @@ public final class VoidAuthFabric implements ModInitializer {
                 VoidAuthConfigMigrator.migrate(folder,
                         FabricLoader.getInstance().getModContainer("voidauth")
                                 .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("0.0.0"));
-                var config = VoidAuthStorageConfig.load(folder);
-                accounts = config.open(folder, System.getenv());
                 identityMode = VoidAuthIdentityMode.load(folder.resolve("config.yml"));
-                if (identityMode == VoidAuthIdentityMode.PROXY) requireFabricProxy();
+                VoidAuthNetworkPolicy.validateFabric(identityMode,
+                        FabricLoader.getInstance().isModLoaded("fabricproxy-lite"));
+                if (identityMode == VoidAuthIdentityMode.PROXY) {
+                    try {
+                        requireFabricProxy();
+                    } catch (ReflectiveOperationException | RuntimeException ex) {
+                        throw new VoidAuthNetworkConfigurationException(
+                                "Fabric NETWORK mode requires FabricProxy-Lite with a nonempty secret "
+                                        + "and hackEarlySend=false. Check its configuration and restart.");
+                    }
+                }
                 if (server.usesAuthentication() != (identityMode == VoidAuthIdentityMode.ONLINE))
                     throw new IllegalArgumentException("Minecraft online-mode and VoidAuth identity-mode disagree");
+                var config = VoidAuthStorageConfig.load(folder);
+                accounts = config.open(folder, System.getenv());
+                // Vanilla Fabric session verification still uses Mojang; do not classify
+                // Ely.by profiles until their session proof is supported end to end.
+                VoidAuthProfileVerifier providerVerifier = new VoidAuthMojangDirectVerifier(Clock.systemUTC());
                 if (identityMode != VoidAuthIdentityMode.ONLINE)
-                    offlineAdmission = new VoidAuthOfflineAdmission(accounts,
-                            new VoidAuthMojangDirectVerifier(Clock.systemUTC()));
+                    offlineAdmission = new VoidAuthOfflineAdmission(accounts, providerVerifier);
                 if (identityMode == VoidAuthIdentityMode.MIXED || identityMode == VoidAuthIdentityMode.PROXY)
-                    mixedVerifier = new VoidAuthMojangDirectVerifier(Clock.systemUTC());
+                    mixedVerifier = providerVerifier;
                 sessions = new VoidAuthSessionStore(Clock.systemUTC(), Duration.ofMinutes(5));
                 runtimeConfig = new VoidAuthRuntimeConfig.Holder();
                 var runtime = runtimeConfig.reload(folder.resolve("config.yml"));
+                chatAuthentication = VoidAuthSetupWizard.usesChat(folder.resolve("config.yml"));
                 try {
                     updater = VoidAuthFabricUpdater.start(folder,
                             FabricLoader.getInstance().getGameDir().resolve("mods"),
@@ -263,6 +306,9 @@ public final class VoidAuthFabric implements ModInitializer {
                             return thread;
                         }, new ThreadPoolExecutor.AbortPolicy());
                 this.server = server;
+            } catch (VoidAuthNetworkConfigurationException ex) {
+                close();
+                throw new IllegalStateException(ex.getMessage(), ex);
             } catch (Exception ex) {
                 close();
                 throw new IllegalStateException("VoidAuth storage could not start");
@@ -558,6 +604,11 @@ public final class VoidAuthFabric implements ModInitializer {
                             preJoinTickets.put(attempt.uuid, new PreJoinTicket(accountUuid, attempt.name,
                                     attempt.address, false, true, System.currentTimeMillis() + 30000));
                         attempt.finished = true;
+                    } else if (chatAuthentication && !isOriginal) {
+                        // Chat mode: skip the form for this connection only; the play-phase guard
+                        // lets the player use /login or /register in chat. Reconnecting shows the
+                        // form again when the configured mode is form. Closing never authenticates.
+                        attempt.finished = true;
                     } else attempt.handler.send(VoidAuthFabricPreJoinDialog.packet(
                             hasAccount, !isOriginal && hasAccount, currentMessages()));
                 });
@@ -575,6 +626,7 @@ public final class VoidAuthFabric implements ModInitializer {
                         && !packet.id().equals(VoidAuthFabricPreJoinDialog.RECOVERY)
                         && !packet.id().equals(VoidAuthFabricPreJoinDialog.RECOVERY_SUBMIT)
                         && !packet.id().equals(VoidAuthFabricPreJoinDialog.BACK)
+                        && !packet.id().equals(VoidAuthFabricPreJoinDialog.CLOSE_MENU)
                         && !packet.id().equals(VoidAuthFabricPreJoinDialog.DISCONNECT))) return false;
         VoidAuthFabric current = instance;
         if (current != null) current.handlePreJoinClick(handler, packet);
@@ -588,6 +640,12 @@ public final class VoidAuthFabric implements ModInitializer {
         PreJoinAttempt attempt = preJoinAttempts.get(profile.id());
         if (attempt == null || attempt.handler != handler || attempt.accountUuid == null || attempt.finished
                 || !handler.isAcceptingMessages()) return;
+        if (packet.id().equals(VoidAuthFabricPreJoinDialog.CLOSE_MENU)) {
+            // Close the form and continue in chat on this connection only; the join-phase
+            // prompt tells the player to use /login or /register. Never authenticates.
+            if (!attempt.original) attempt.finished = true;
+            return;
+        }
         if (packet.id().equals(VoidAuthFabricPreJoinDialog.DISCONNECT)) {
             handler.disconnect(Component.literal(messages.get("disconnect-closed")));
             return;
@@ -1198,6 +1256,31 @@ public final class VoidAuthFabric implements ModInitializer {
         return 1;
     }
 
+    /**
+     * Runs one {@code /voidauth update} option off the server thread and answers the source on
+     * the server thread. An unknown option is refused with the list of the valid ones instead of
+     * silently repeating the status.
+     */
+    private int runUpdate(net.minecraft.commands.CommandSourceStack source, String option) {
+        MinecraftServer currentServer = server;
+        VoidAuthFabricUpdater currentUpdater = updater;
+        if (currentServer == null || currentUpdater == null) {
+            source.sendFailure(Component.literal("VoidAuth: update checker is unavailable."));
+            return 0;
+        }
+        String normalized = option == null ? "" : option.trim().split("\\s+")[0];
+        currentUpdater.runUpdateAsync(normalized).whenComplete((result, failure) -> {
+            if (failure != null) {
+                currentServer.execute(() -> source.sendFailure(Component.literal(
+                        "VoidAuth: update command failed: " + failure)));
+                return;
+            }
+            currentServer.execute(() -> result.lines().forEach(line ->
+                    source.sendSuccess(() -> Component.literal(line), false)));
+        });
+        return 1;
+    }
+
     /** Applies an account snapshot from the administrative exports directory. */
     private int importAccounts(net.minecraft.commands.CommandSourceStack source, String fileName) {
         MinecraftServer currentServer = server;
@@ -1279,24 +1362,17 @@ public final class VoidAuthFabric implements ModInitializer {
     public static boolean interceptCommand(ServerGamePacketListenerImpl handler, String raw) {
         VoidAuthFabric current = instance;
         if (raw == null || raw.length() > 512) return true;
-        String label = raw.split(" ", 2)[0].toLowerCase(Locale.ROOT);
-        if (label.startsWith("voidauth:")) label = label.substring("voidauth:".length());
-        if (label.equals("recovery")) label = "2fa";
+        String label = VoidAuthCommandLabel.normalize(raw);
         if (label.equals("login") || label.equals("register")
                 || label.equals("changepassword") || label.equals("unregister") || label.equals("2fa")) {
             if (current != null && current.server != null)
                 current.server.execute(() -> {
-                    if (labelName(raw).equals("2fa")) current.processRecovery(handler, raw);
+                    if (label.equals("2fa")) current.processRecovery(handler, raw);
                     else current.processPassword(handler, raw);
                 });
             return true;
         }
         return current == null || !isAuthenticated(handler.player.getUUID());
-    }
-
-    private static String labelName(String raw) {
-        String label = raw.split(" ", 2)[0].toLowerCase(Locale.ROOT);
-        return label.startsWith("voidauth:") ? label.substring("voidauth:".length()) : label;
     }
 
     private void processRecovery(ServerGamePacketListenerImpl handler, String raw) {
@@ -1351,7 +1427,7 @@ public final class VoidAuthFabric implements ModInitializer {
                 Object outcome = null;
                 try {
                     outcome = switch (action) {
-                        case "setup" -> service.beginEnrollment(uuid).orElse(null);
+                        case "setup" -> service.beginEnrollment(uuid, messages.serverName()).orElse(null);
                         case "confirm" -> service.confirmEnrollment(uuid, secrets[0], address);
                         case "recover" -> service.recover(uuid, secrets[0], secrets[1], secrets[2], address);
                         default -> null;
@@ -1367,6 +1443,9 @@ public final class VoidAuthFabric implements ModInitializer {
                     try {
                         if (connections.get(uuid) != handler) return;
                         if (result instanceof VoidAuthRecoveryService.Enrollment enrollment) {
+                            for (String warning : enrollment.uriWarnings()) {
+                                System.getLogger("VoidAuth").log(System.Logger.Level.WARNING, warning);
+                            }
                             int mapId = VoidAuthFabricQrMap.give(handler.player, enrollment.uri(), messages, server);
                             if (mapId < 0) {
                                 handler.player.sendSystemMessage(Component.literal(messages.get("2fa-map-hand-not-empty")));

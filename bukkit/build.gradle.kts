@@ -1,6 +1,7 @@
 plugins {
     `java-library`
     id("com.gradleup.shadow") version "9.6.1"
+    id("org.jetbrains.kotlin.jvm")
 }
 
 repositories {
@@ -16,6 +17,11 @@ dependencies {
 }
 
 tasks.withType<JavaCompile>().configureEach { options.release = 25 }
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
+    }
+}
 val pluginVersion = project.version.toString()
 tasks.processResources {
     inputs.property("pluginVersion", pluginVersion)

@@ -72,7 +72,15 @@ public final class VoidAuthI18n {
     }
 
     private @NonNull String expandServerName(String text) {
-        return Objects.requireNonNull(text.replace("%server_name%", serverName));
+        return expandServerName(text, serverName);
+    }
+
+    /** Normalizes legacy literal prefixes as well as localized colon variants. */
+    static @NonNull String expandServerName(String text, String serverName) {
+        var prefix = java.util.regex.Pattern.compile("^(?:%server_name%|VoidAuth)\\s*[:：]\\s*")
+                .matcher(text);
+        String normalized = prefix.find() ? serverName + ": " + text.substring(prefix.end()) : text;
+        return Objects.requireNonNull(normalized.replace("%server_name%", serverName));
     }
 
     public @NonNull String get(String key, String playerName) {

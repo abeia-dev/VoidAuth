@@ -71,6 +71,8 @@ final class VoidAuthUpdateManagerTest {
                 asset("VoidAuth-0.1.1.jar", "/download/old")), "application/json"));
         server.createContext("/api/badsha", ex -> respond(ex, 200, releaseJson("v0.1.2",
                 badAsset("VoidAuth-0.1.2.jar", "/download/badsha")), "application/json"));
+        server.createContext("/api/nodigest", ex -> respond(ex, 200, releaseJson("v0.1.2",
+                assetWithDigest("VoidAuth-0.1.2.jar", "/download/bukkit", "missing")), "application/json"));
         server.createContext("/download/bukkit", ex -> respond(ex, 200, JAR_BYTES, "application/octet-stream"));
         server.createContext("/download/badsha", ex -> respond(ex, 200, JAR_BYTES, "application/octet-stream"));
         server.start();
@@ -358,6 +360,53 @@ final class VoidAuthUpdateManagerTest {
         assertFalse(Files.exists(targetFolder.resolve("VoidAuth-0.1.2.jar.part")));
         assertTrue(manager.consumeStagedUpdate().isEmpty()); // fail-safe: no restart signal
         assertEquals("running-jar", new String(read(currentJar), StandardCharsets.UTF_8));
+    }
+
+    @Test void periodicCheckRejectsAnAlteredDownloadedJar() throws Exception {
+        configHolder.update(new VoidAuthUpdateConfig(true, VoidAuthUpdateConfig.Mode.ATUALIZAR, 360));
+        Path jar = targetFolder.resolve("VoidAuth-0.1.2.jar");
+        Files.write(jar, new byte[JAR_BYTES.length]);
+        var manager = manager("/api/latest", Module.BUKKIT, currentJar);
+        manager.runPeriodicCheck();
+        assertTrue(manager.consumeStagedUpdate().isEmpty());
+        assertFalse(Files.exists(VoidAuthUpdateApplier.stageTarget(currentJar)));
+        assertTrue(Files.exists(jar));
+        assertTrue(logger.has("Automatic update download failed"));
+    }
+
+    @Test void periodicCheckRejectsAnAlteredPreviouslyStagedJar() throws Exception {
+        configHolder.update(new VoidAuthUpdateConfig(true, VoidAuthUpdateConfig.Mode.ATUALIZAR, 360));
+        var manager = manager("/api/latest", Module.BUKKIT, currentJar);
+        manager.runPeriodicCheck();
+        Path staged = VoidAuthUpdateApplier.stageTarget(currentJar);
+        assertTrue(Files.isRegularFile(staged));
+        Files.write(staged, new byte[JAR_BYTES.length]);
+        manager.runPeriodicCheck();
+        assertTrue(manager.consumeStagedUpdate().isEmpty());
+        assertTrue(Files.exists(staged));
+        assertEquals("running-jar", new String(read(currentJar), StandardCharsets.UTF_8));
+    }
+
+    @Test void applyRejectsAnAlteredDownloadedJar() throws Exception {
+        var manager = manager("/api/latest", Module.BUKKIT, currentJar);
+        assertTrue(manager.authorize().success());
+        assertTrue(manager.download().success());
+        Path jar = targetFolder.resolve("VoidAuth-0.1.2.jar");
+        Files.write(jar, new byte[JAR_BYTES.length]);
+        assertFalse(manager.apply().success());
+        assertFalse(Files.exists(VoidAuthUpdateApplier.stageTarget(currentJar)));
+        assertTrue(Files.exists(jar));
+    }
+
+    @Test void periodicCheckRejectsExistingJarWithoutReleaseDigest() throws Exception {
+        configHolder.update(new VoidAuthUpdateConfig(true, VoidAuthUpdateConfig.Mode.ATUALIZAR, 360));
+        Path jar = targetFolder.resolve("VoidAuth-0.1.2.jar");
+        Files.write(jar, JAR_BYTES);
+        var manager = manager("/api/nodigest", Module.BUKKIT, currentJar);
+        manager.runPeriodicCheck();
+        assertTrue(manager.consumeStagedUpdate().isEmpty());
+        assertFalse(Files.exists(VoidAuthUpdateApplier.stageTarget(currentJar)));
+        assertTrue(Files.exists(jar));
     }
 
     @Test void periodicCheckAtualizarWithoutCurrentJarOnlyDownloads() {

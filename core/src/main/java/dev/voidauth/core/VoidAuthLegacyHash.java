@@ -40,9 +40,18 @@ public final class VoidAuthLegacyHash {
         PBKDF2_SHA512("PBKDF2-SHA512"),
         PBKDF2_SHA1("PBKDF2-SHA1"),
         SHA256("SHA256"),
+        AUTHME_SHA256("AUTHME-SHA256"),
         SHA512("SHA512"),
         MD5("MD5"),
         SHA_CRYPT("SHA-CRYPT"),
+        /** AuthMe {@code PBKDF2BASE64}: {@code pbkdf2$<iterations>$<salt_base64>$<hash_base64>}. */
+        PBKDF2_BASE64("PBKDF2-BASE64"),
+        /** {@code $2x$} bcrypt: hash computed with the legacy sign-extension bug; verified with the correct algorithm. */
+        BCRYPT_X("BCRYPT-X"),
+        /** Recognized Argon2 variants that VoidAuth cannot verify; persisted tagged, never accepted. */
+        ARGON2I("ARGON2I"),
+        ARGON2D("ARGON2D"),
+        ARGON2_OTHER("ARGON2-OTHER"),
         /** Detected only; never persisted and never accepted by {@link #verify}. */
         PLAINTEXT("PLAINTEXT");
 
@@ -86,11 +95,16 @@ public final class VoidAuthLegacyHash {
             return tagged == Scheme.PLAINTEXT ? Scheme.PLAINTEXT : tagged;
         }
         String payload = value;
-        if (payload.startsWith("$argon2")) return Scheme.ARGON2ID;
+        if (payload.startsWith("$argon2id$")) return Scheme.ARGON2ID;
+        if (payload.startsWith("$argon2i$")) return Scheme.ARGON2I;
+        if (payload.startsWith("$argon2d$")) return Scheme.ARGON2D;
+        if (payload.startsWith("$argon2")) return Scheme.ARGON2_OTHER;
+        if (payload.startsWith("$2x$")) return Scheme.BCRYPT_X;
         if (payload.startsWith("$2")) return Scheme.BCRYPT;
         Scheme pbkdf2 = detectPbkdf2(payload);
         if (pbkdf2 != null) return pbkdf2;
         if (VoidAuthShaCrypt.isCrypt(payload)) return Scheme.SHA_CRYPT;
+        if (payload.startsWith("$SHA$")) return Scheme.AUTHME_SHA256;
         if (payload.startsWith("$SHA256$")) return hexLength(payload.substring(8), 64) ? Scheme.SHA256 : Scheme.PLAINTEXT;
         if (payload.startsWith("$SHA512$")) return hexLength(payload.substring(8), 128) ? Scheme.SHA512 : Scheme.PLAINTEXT;
         if (payload.startsWith("$MD5$")) return hexLength(payload.substring(5), 32) ? Scheme.MD5 : Scheme.PLAINTEXT;
@@ -142,9 +156,14 @@ public final class VoidAuthLegacyHash {
                 case PBKDF2_SHA512 -> verifyPbkdf2(password, payload, "SHA-512");
                 case PBKDF2_SHA1 -> verifyPbkdf2(password, payload, "SHA-1");
                 case SHA256 -> verifyHexDigest(password, payload, "SHA-256", 64);
+                case AUTHME_SHA256 -> verifyAuthMeSha256(password, payload);
                 case SHA512 -> verifyHexDigest(password, payload, "SHA-512", 128);
                 case MD5 -> verifyHexDigest(password, payload, "MD5", 32);
                 case SHA_CRYPT -> VoidAuthShaCrypt.verify(password, payload);
+                // New formats delegate to the bounded standard verifier (strict encodings,
+                // cost limits); Argon2 variants other than id never authenticate.
+                case PBKDF2_BASE64, BCRYPT_X -> VoidAuthCredentialVerifiers.verify(password, payload);
+                case ARGON2I, ARGON2D, ARGON2_OTHER -> false;
                 default -> false;
             };
         } catch (Exception ex) {
@@ -201,6 +220,8 @@ public final class VoidAuthLegacyHash {
         if (lower.startsWith("pbkdf2_sha256$")) return Scheme.PBKDF2_SHA256;
         if (lower.startsWith("pbkdf2_sha512$")) return Scheme.PBKDF2_SHA512;
         if (lower.startsWith("pbkdf2_sha1$")) return Scheme.PBKDF2_SHA1;
+        // AuthMe PBKDF2BASE64: pbkdf2$<iterations>$<salt_base64>$<hash_base64> (no leading $)
+        if (lower.startsWith("pbkdf2$")) return Scheme.PBKDF2_BASE64;
         return null;
     }
 
@@ -308,6 +329,16 @@ public final class VoidAuthLegacyHash {
         } catch (Exception ex) {
             return false;
         }
+    }
+
+    private static boolean verifyAuthMeSha256(char[] password, String payload) throws Exception {
+        String[] parts = payload.split("\\$", -1);
+        if (parts.length != 4 || !parts[0].isEmpty() || !parts[1].equals("SHA")
+                || parts[2].isEmpty() || !hexLength(parts[3], 64)) return false;
+        MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+        String inner = HexFormat.of().formatHex(sha256.digest(utf8(password)));
+        byte[] actual = sha256.digest((inner + parts[2]).getBytes(StandardCharsets.UTF_8));
+        return MessageDigest.isEqual(actual, HexFormat.of().parseHex(parts[3]));
     }
 
     private static boolean hexLength(String value, int expected) {

@@ -12,7 +12,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.dialog.ActionButton;
 import net.minecraft.server.dialog.CommonButtonData;
 import net.minecraft.server.dialog.CommonDialogData;
-import net.minecraft.server.dialog.ConfirmationDialog;
 import net.minecraft.server.dialog.Dialog;
 import net.minecraft.server.dialog.DialogAction;
 import net.minecraft.server.dialog.Input;
@@ -34,6 +33,8 @@ final class VoidAuthFabricPreJoinDialog {
     static final Identifier RECOVERY_SUBMIT = Identifier.fromNamespaceAndPath("voidauth", "prejoin_recovery_submit");
     static final Identifier BACK = Identifier.fromNamespaceAndPath("voidauth", "prejoin_back");
     static final Identifier DISCONNECT = Identifier.fromNamespaceAndPath("voidauth", "prejoin_disconnect");
+    /** Closes the form and continues authentication in chat for this connection only. */
+    static final Identifier CLOSE_MENU = Identifier.fromNamespaceAndPath("voidauth", "prejoin_chat");
     static final String PASSWORD = "password";
     static final String CONFIRMATION = "confirmation";
     static final String CODE = "code";
@@ -62,8 +63,9 @@ final class VoidAuthFabricPreJoinDialog {
                 body(messages, error, 0xFF5555));
         var submit = button(messages.get("dialog-recovery-button"), RECOVERY_SUBMIT);
         var back = button(messages.get("dialog-back-button"), BACK);
+        var closeMenu = button(messages.get("dialog-close-button"), CLOSE_MENU);
         var disconnect = button(messages.get("dialog-disconnect-button"), DISCONNECT);
-        Dialog dialog = multiAction(common, submit, back, disconnect);
+        Dialog dialog = multiAction(common, List.of(submit, back, closeMenu), disconnect);
         return new ClientboundShowDialogPacket(Holder.direct(dialog));
     }
 
@@ -76,17 +78,21 @@ final class VoidAuthFabricPreJoinDialog {
                 Objects.requireNonNull(inputs), body(messages, message, color));
         var submit = button(messages.get(registered ? "dialog-login-button" : "dialog-register-button"),
                 registered ? LOGIN : REGISTER);
+        var closeMenu = button(messages.get("dialog-close-button"), CLOSE_MENU);
         var disconnect = button(messages.get("dialog-disconnect-button"), DISCONNECT);
-        Dialog dialog = recoveryAvailable
-                ? multiAction(common, submit, button(messages.get("dialog-recovery-button"), RECOVERY), disconnect)
-                : new ConfirmationDialog(common, submit, disconnect);
+        var actions = new java.util.ArrayList<ActionButton>();
+        actions.add(submit);
+        if (recoveryAvailable) actions.add(button(messages.get("dialog-recovery-button"), RECOVERY));
+        actions.add(closeMenu);
+        Dialog dialog = new MultiActionDialog(common, Objects.requireNonNull(actions),
+                Objects.requireNonNull(Optional.<ActionButton>of(disconnect)), 1);
         return new ClientboundShowDialogPacket(Holder.direct(dialog));
     }
 
-    private static MultiActionDialog multiAction(CommonDialogData common, ActionButton submit,
-            ActionButton back, ActionButton disconnect) {
-        return new MultiActionDialog(common, Objects.requireNonNull(List.<ActionButton>of(submit, back)),
-                Objects.requireNonNull(Optional.<ActionButton>of(disconnect)), 1);
+    private static MultiActionDialog multiAction(CommonDialogData common, List<ActionButton> actions,
+            ActionButton exit) {
+        return new MultiActionDialog(common, Objects.requireNonNull(actions),
+                Objects.requireNonNull(Optional.<ActionButton>of(exit)), 1);
     }
 
     private static CommonDialogData common(String title, List<Input> inputs, List<DialogBody> body) {

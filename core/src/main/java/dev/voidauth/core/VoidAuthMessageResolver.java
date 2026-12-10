@@ -2,6 +2,7 @@ package dev.voidauth.core;
 
 import java.util.Map;
 import java.util.Properties;
+import org.jspecify.annotations.NonNull;
 
 /**
  * Resolves translated console/admin log lines and command-result lines.
@@ -33,10 +34,10 @@ public interface VoidAuthMessageResolver {
      *                        can provide the key
      * @return the translated or fallback line with all placeholders substituted; never null
      */
-    String resolve(String key, Map<String, String> placeholders, String englishFallback);
+    @NonNull String resolve(String key, Map<String, String> placeholders, String englishFallback);
 
     /** Convenience for messages without placeholders. */
-    default String resolve(String key, String englishFallback) {
+    default @NonNull String resolve(String key, String englishFallback) {
         return resolve(key, Map.of(), englishFallback);
     }
 
@@ -78,7 +79,7 @@ public interface VoidAuthMessageResolver {
         return (key, placeholders, fallback) -> {
             String text = english.getProperty(key);
             if (text == null) text = fallback;
-            return VoidAuthI18n.substitute(text.replace("%server_name%", serverName), placeholders);
+            return VoidAuthI18n.substitute(VoidAuthI18n.expandServerName(text, serverName), placeholders);
         };
     }
 }

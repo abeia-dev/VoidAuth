@@ -1,10 +1,19 @@
-plugins { `java-library` }
+plugins {
+    `java-library`
+    id("org.jetbrains.kotlin.jvm")
+}
 
 tasks.withType<JavaCompile>().configureEach { options.release = 17 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
 tasks.processResources {
     from(rootProject.layout.projectDirectory) {
-        include("LICENSE", "THIRD_PARTY.md", "licenses/openlogin-MIT.txt")
+        include("LICENSE", "THIRD_PARTY.md", "licenses/openlogin-MIT.txt", "licenses/apache-2.0.txt")
         into("META-INF/voidauth")
     }
 }

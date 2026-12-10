@@ -108,6 +108,16 @@ public final class VoidAuthElyByVerifier implements VoidAuthProfileVerifier {
                 markSuccess();
                 return new Result(Status.INVALID, null, null);
             }
+            // Ely.by answers 401 with {"error":"ForbiddenOperationException","errorMessage":"Invalid token."}
+            // when the caller has no live session for this server id (the client never called
+            // /session/join, the session expired, or the profile does not match the token). That is a
+            // definitive negative, exactly like the 204 of the Yggdrasil specification: it must not
+            // count as a provider failure, otherwise three rejected logins would open the circuit
+            // breaker and take every player offline.
+            if (response.statusCode() == 401 || response.statusCode() == 403) {
+                markSuccess();
+                return new Result(Status.INVALID, null, null);
+            }
             if (response.statusCode() != 200) {
                 markFailure();
                 return unavailable();

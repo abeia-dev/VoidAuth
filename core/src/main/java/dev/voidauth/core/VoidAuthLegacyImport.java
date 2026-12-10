@@ -24,10 +24,11 @@ import java.util.UUID;
  *
  * <p>Every source value is normalized through {@link VoidAuthLegacyHash}: known legacy hashes are
  * stored tagged so they verify once and are then upgraded to Argon2id, and plaintext passwords are
- * hashed at import time and never persisted. The import never overwrites an existing account: all
- * UUID, name and identity collisions (against the target and inside the source itself) are detected
- * before the first write, and a failure while applying removes only the accounts this import
- * created.</p>
+ * hashed at import time and never persisted. The import never overwrites an existing account: an
+ * account that VoidAuth already knows keeps its own credential and its row is skipped, while the
+ * remaining rows are still imported. Accounts registered before the import and accounts brought in
+ * by the import therefore work side by side. A failure while applying removes only the accounts
+ * this import created.</p>
  */
 public final class VoidAuthLegacyImport {
 
@@ -53,8 +54,17 @@ public final class VoidAuthLegacyImport {
     /** One account row read from a foreign source, before normalization. */
     public record Row(UUID uuid, String name, String password, long createdAt, UUID premiumUuid) { }
 
-    /** Outcome of an import run. */
-    public record Result(int accountsImported, int rowsSkipped, List<String> details) {
+    /**
+     * Outcome of an import run.
+     *
+     * @param accountsImported accounts created by this run
+     * @param rowsSkipped source rows that were not imported (invalid names, duplicates in the
+     *        source and accounts that the target already had)
+     * @param accountsKept source rows skipped because the target already had that account; those
+     *        accounts kept their own credential and were not replaced
+     * @param details the source name followed by one line per skipped row
+     */
+    public record Result(int accountsImported, int rowsSkipped, int accountsKept, List<String> details) {
         public Result {
             details = details == null ? List.of() : List.copyOf(details);
         }
@@ -115,7 +125,7 @@ public final class VoidAuthLegacyImport {
             try {
                 VoidAuthAccountExporter.ImportResult imported =
                         new VoidAuthAccountExporter(clock).importFrom(file, target);
-                return new Result(imported.accountsImported(), 0,
+                return new Result(imported.accountsImported(), 0, 0,
                         List.of("voidauth snapshot: " + imported.identitiesImported() + " identities, "
                                 + imported.recoveriesImported() + " recovery records"));
             } catch (VoidAuthAccountExporter.ImportConflictException ex) {
@@ -131,43 +141,133 @@ public final class VoidAuthLegacyImport {
     /**
      * Normalizes, preflights and applies already-read rows. Exposed separately so tests and callers
      * with in-memory rows share the exact collision and rollback path.
+     *
+     * <p>Rows that collide with an account the target already has are skipped and reported: the
+     * existing account keeps its own credential and the other rows are still imported. Rows that
+     * collide with each other inside the source are skipped as well, keeping the first one.</p>
      */
     public Result apply(Source source, List<Row> rawRows) throws SQLException, ImportConflictException {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(rawRows, "rawRows");
         if (rawRows.size() > MAX_ROWS) throw new ImportConflictException("Source contains too many rows");
+        List<String> conflicts = new ArrayList<>();
         List<Row> rows = new ArrayList<>(rawRows.size());
         int skipped = 0;
+        int kept = 0;
+        Set<UUID> uuids = new HashSet<>();
+        Set<String> names = new HashSet<>();
+        Set<String> identities = new HashSet<>();
         for (Row raw : rawRows) {
             Row normalized = normalize(source, raw);
             if (normalized == null) {
                 skipped++;
                 continue;
             }
+            // An account that VoidAuth already knows keeps its own credential. The import never
+            // replaces it, so the row is skipped and the remaining rows are still imported.
+            String conflict = targetConflict(normalized);
+            if (conflict != null) {
+                skipped++;
+                kept++;
+                conflicts.add(normalized.name() + ": " + conflict);
+                continue;
+            }
+            if (!uuids.add(normalized.uuid())) {
+                skipped++;
+                conflicts.add(normalized.name() + ": duplicate account UUID in source");
+                continue;
+            }
+            if (!names.add(normalized.name().toLowerCase(Locale.ROOT))) {
+                skipped++;
+                conflicts.add(normalized.name() + ": duplicate account name in source");
+                continue;
+            }
+            if (!identities.add(identityKey(normalized))) {
+                skipped++;
+                conflicts.add(normalized.name() + ": duplicate identity in source");
+                continue;
+            }
+            String password = normalized.password();
+            boolean hasCredential = password != null && !password.isBlank();
+            if (hasCredential
+                    && VoidAuthLegacyHash.detect(password) == VoidAuthLegacyHash.Scheme.PLAINTEXT) {
+                if (source == Source.NLOGIN) {
+                    // nLogin stores password hashes. Do not reinterpret an unknown hash as a
+                    // literal password: abort before any write.
+                    throw new ImportConflictException("Unsupported nLogin password format for '"
+                            + normalized.name() + "'; no accounts were imported");
+                }
+                // Never reinterpret an unknown hash as a literal password in any other source:
+                // that would silently create an unintended credential in the target.
+                skipped++;
+                conflicts.add(normalized.name() + ": unsupported password format; row quarantined");
+                continue;
+            }
+            if (!hasCredential && source != Source.FASTLOGIN) {
+                // A missing credential must not become a registrable account unless the source
+                // is known to have no password column at all (FastLogin).
+                skipped++;
+                conflicts.add(normalized.name() + ": missing password; row quarantined");
+                continue;
+            }
             rows.add(normalized);
         }
-        preflight(source, rows);
         List<Inserted> inserted = new ArrayList<>(rows.size());
         try {
             for (Row row : rows) {
                 String stored = storageFor(row.password());
-                VoidAuthAccountStore.IdentityKind kind = row.premiumUuid() != null
-                        ? VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM
-                        : VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE;
-                UUID external = row.premiumUuid() != null ? row.premiumUuid() : row.uuid();
+                UUID external = externalUuid(row);
                 boolean created = target.insert(new VoidAuthAccount(row.uuid(), row.name(), stored,
-                        row.createdAt()), kind, external);
+                        row.createdAt()), kindOf(row), external);
                 if (!created) {
-                    throw new ImportConflictException("Account, name or identity of '" + row.name()
-                            + "' already exists in the target");
+                    // The target changed between the check and the write; keep that account and
+                    // continue with the remaining rows.
+                    skipped++;
+                    kept++;
+                    conflicts.add(row.name() + ": account, name or identity already exists in the target");
+                    continue;
                 }
                 inserted.add(new Inserted(row.uuid(), stored));
             }
-        } catch (SQLException | RuntimeException | ImportConflictException ex) {
+        } catch (SQLException | RuntimeException ex) {
             rollback(inserted);
             throw ex;
         }
-        return new Result(inserted.size(), skipped, List.of(source.name().toLowerCase(Locale.ROOT)));
+        List<String> details = new ArrayList<>();
+        details.add(source.name().toLowerCase(Locale.ROOT));
+        details.addAll(conflicts);
+        return new Result(inserted.size(), skipped, kept, details);
+    }
+
+    /** Reports why the row cannot be imported because the target already knows that account. */
+    private String targetConflict(Row row) throws SQLException {
+        if (target.find(row.uuid()).isPresent()) {
+            return "account UUID already exists in the target";
+        }
+        if (target.findByName(row.name()).isPresent()) {
+            return "account name already exists in the target";
+        }
+        if (target.resolveIdentity(kindOf(row), externalUuid(row)).isPresent()) {
+            return "identity already linked in the target";
+        }
+        return null;
+    }
+
+    /** Identity kind of a source row: premium rows were verified with Mojang by the source plugin. */
+    private static VoidAuthAccountStore.IdentityKind kindOf(Row row) {
+        return row.premiumUuid() != null
+                ? VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM
+                : VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE;
+    }
+
+    /** External identity of a source row. */
+    private static UUID externalUuid(Row row) {
+        return row.premiumUuid() != null ? row.premiumUuid() : offlineUuid(row.name());
+    }
+
+    /** Key that detects two source rows pointing at the same identity. */
+    private static String identityKey(Row row) {
+        return kindOf(row).name() + ":" + externalUuid(row);
     }
 
     /** Resolves the account UUID, premium identity and creation time for one source row. */
@@ -187,37 +287,6 @@ public final class VoidAuthLegacyImport {
     private String storageFor(String password) {
         String stored = VoidAuthLegacyHash.forStorage(password, passwords);
         return stored != null ? stored : VoidAuthAccountStore.UNREGISTERED_HASH;
-    }
-
-    /** Checks every row against the target and against the other rows before any write happens. */
-    private void preflight(Source source, List<Row> rows) throws SQLException, ImportConflictException {
-        Set<UUID> uuids = new HashSet<>();
-        Set<String> names = new HashSet<>();
-        Set<String> identities = new HashSet<>();
-        for (Row row : rows) {
-            if (!uuids.add(row.uuid())) {
-                throw new ImportConflictException("Duplicate account UUID in source: " + row.uuid());
-            }
-            if (!names.add(row.name().toLowerCase(Locale.ROOT))) {
-                throw new ImportConflictException("Duplicate account name in source: " + row.name());
-            }
-            VoidAuthAccountStore.IdentityKind kind = row.premiumUuid() != null
-                    ? VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM
-                    : VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE;
-            UUID external = row.premiumUuid() != null ? row.premiumUuid() : row.uuid();
-            if (!identities.add(kind.name() + ":" + external)) {
-                throw new ImportConflictException("Duplicate identity in source: " + kind + " " + external);
-            }
-            if (target.find(row.uuid()).isPresent()) {
-                throw new ImportConflictException("Account UUID already exists in the target: " + row.uuid());
-            }
-            if (target.findByName(row.name()).isPresent()) {
-                throw new ImportConflictException("Account name already exists in the target: " + row.name());
-            }
-            if (target.resolveIdentity(kind, external).isPresent()) {
-                throw new ImportConflictException("Identity already linked in the target: " + kind + " " + external);
-            }
-        }
     }
 
     /** Removes only the accounts this import created, in reverse order. */
@@ -265,12 +334,18 @@ public final class VoidAuthLegacyImport {
         }
     }
 
-    /** Parses a canonical UUID string, returning {@code null} for anything else. */
+    /** Parses a canonical or compact UUID string, returning {@code null} for anything else. */
     public static UUID parseUuid(String value) {
         if (value == null) return null;
+        String normalized = value.trim();
+        if (normalized.matches("[0-9a-fA-F]{32}")) {
+            normalized = normalized.substring(0, 8) + "-" + normalized.substring(8, 12)
+                    + "-" + normalized.substring(12, 16) + "-" + normalized.substring(16, 20)
+                    + "-" + normalized.substring(20);
+        }
         try {
-            UUID uuid = UUID.fromString(value.trim());
-            return uuid.toString().equalsIgnoreCase(value.trim()) ? uuid : null;
+            UUID uuid = UUID.fromString(normalized);
+            return uuid.toString().equalsIgnoreCase(normalized) ? uuid : null;
         } catch (IllegalArgumentException ex) {
             return null;
         }

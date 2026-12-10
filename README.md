@@ -4,32 +4,32 @@ Autenticação por senha para jogadores Java, offline e verificados, no mesmo se
 
 O VoidAuth existe para resolver um problema específico: servidores que aceitam contas originais e não originais sem precisar de proxy, sem `online-mode=true` e sem montar dois servidores. Ele verifica a identidade Mojang no próprio handshake de login, permitindo que quem tem uma conta original entre diretamente e que os demais jogadores registrem uma senha.
 
-> **Status:** projeto em desenvolvimento inicial. Ainda não há release publicada. Use em um servidor de testes antes de levar para produção.
+> **Status:** projeto em desenvolvimento inicial. A versão publicada mais recente pode não conter as alterações deste código. Use em um servidor de testes antes de levar para produção.
 
 **Use versões recentes de tudo: plugin, servidor e cliente. Isso não é preferência, é requisito de funcionamento e segurança.**
 
-O fluxo principal de autenticação é um diálogo pré-join, disponível apenas em clientes modernos. Clientes antigos sem suporte a diálogos utilizam o fluxo de chat, que funciona, mas é mais lento, menos intuitivo e mais sujeito a erros de digitação.
+O fluxo principal de autenticação é um diálogo pré-join, disponível em clientes compatíveis. O fallback automático para clientes antigos e um botão para passar do diálogo ao chat ainda não estão implementados.
 
 O plugin utiliza a API de Dialog e de conexão de configuração do Paper. Servidores desatualizados que não possuem esses métodos não são compatíveis. A verificação premium depende de detalhes do protocolo de login, criptografia e `hasJoined`, que podem mudar entre versões do Minecraft. Por isso, o VoidAuth é compilado contra uma versão específica e precisa ser atualizado junto com o servidor.
 
 Correções de segurança são disponibilizadas nas versões mais recentes, e utilizar um plugin de autenticação desatualizado pode colocar as senhas dos jogadores em risco.
 
-O plugin é compilado contra `paper-api 26.3`, com `api-version: 26.3`. Executá-lo em versões anteriores do Paper não é suportado. Se você precisa atender clientes antigos, instale ViaVersion e ViaBackwards no proxy ou no servidor. O VoidAuth detecta a versão do cliente e escolhe automaticamente entre diálogo e chat, mas a experiência continua sendo melhor em clientes atualizados.
+O plugin é compilado contra `paper-api 26.3`, com `api-version: 26.3`. Executá-lo em versões anteriores do Paper não é suportado. A compatibilidade do diálogo com clientes antigos, inclusive usando ViaVersion ou ViaBackwards, não está garantida.
 
 ### Readme feito por IA.
 
 ## Recursos
 
 - `/register`, `/login`, `/logout`, `/changepassword` e `/unregister`, com aliases em português (`registrar`, `entrar`, `sair`, `mudarsenha`).
-- Diálogo pré-join com botões para entrar, registrar, recuperar e usar o chat.
+- Diálogo pré-join com botões para entrar, registrar e recuperar.
 - Verificação de identidade Mojang no handshake com `online-mode=false`.
 - `/premium` para vincular a conta original e habilitar o auto-login premium por conta.
-- Autenticação de dois fatores (2FA) via TOTP com `/2fa` e códigos de recuperação cifrados em AES-GCM.
+- Recuperação de senha com TOTP por `/2fa`, com segredo cifrado em AES-GCM. O login normal não solicita o código TOTP: isso ainda não é um segundo fator no login.
 - Hash de senha em Argon2id, com política de senha configurável e lista de senhas bloqueadas.
 - Títulos de tela configuráveis ao entrar e ao registrar.
 - Rate limit com cooldown progressivo, limite de conexões por IP e checagem de IP duplicado.
 - Sessão persistente com auto-login e política de vínculo por IP.
-- QR code em mapa para login.
+- QR code em mapa para cadastrar um autenticador de recuperação.
 - SQLite local, H2 ou MySQL com HikariCP.
 - Exportação e importação de contas em JSON, além de importadores de outros plugins.
 - Suporte a 20 idiomas, incluindo `pt-BR`.
@@ -37,8 +37,7 @@ O plugin é compilado contra `paper-api 26.3`, com `api-version: 26.3`. Executá
 
 ## Requisitos
 
-- Java 21 ou superior em runtime.
-- Java 25 para compilar (o módulo `bukkit` usa `options.release = 25`, e um JDK mais antigo não é compatível com o build).
+- Java 25 para executar os módulos Paper e Velocity e para compilar o projeto.
 - Paper correspondente a `api-version: 26.3`.
 - Gradle pelo wrapper do repositório.
 
@@ -76,17 +75,73 @@ Para gerar somente o JAR do Paper, com as bibliotecas embutidas e relocadas, exe
 
 Com `identity-mode: AUTO`, o plugin verifica cada conexão na Mojang: uma conta original entra verificada, enquanto uma conta não original recebe o formulário de registro.
 
-Não utilize `online-mode=true` junto com o modo `AUTO`, pois, nesse caso, todos os jogadores chegam autenticados e o plugin atua apenas como gerenciador de 2FA.
+Não utilize `online-mode=true` junto com o modo `AUTO`: essa combinação é incompatível e impede a inicialização segura.
 
 ## Velocity
 
-O modo `PROXY` serve para topologias com proxy: o proxy valida o forwarding moderno e o backend roda em `online-mode=true`.
+O JAR do Velocity é um **componente de proxy**, não um servidor de login independente:
+ele escolhe entre identidade Mojang verificada e identidade offline e, quando configurado,
+restringe as transferências. O registro, as senhas e as contas continuam no VoidAuth do Paper.
+Uma rede com login e lobby precisa do componente nos dois lados.
 
-1. Configure `player-info-forwarding-mode: modern` e um `forwarding-secret` no `velocity.toml`.
-2. Coloque o JAR do módulo `velocity` no proxy e o do módulo `bukkit` nos backends.
-3. No backend, utilize `authentication.identity-mode: PROXY`.
+1. No `velocity.toml`, configure `online-mode = true`, `player-info-forwarding-mode = "modern"`,
+   o segredo de forwarding e os servidores `[servers]` (`login` e `lobby`, por exemplo). O
+   servidor inicial deve ser o de login.
+2. No Paper de login, use `online-mode=false`, ative o forwarding moderno em
+   `config/paper-global.yml` com o mesmo segredo de forwarding e defina
+   `authentication.identity-mode: NETWORK` (ou `PROXY`) no VoidAuth. Configure a rede/firewall para que
+   **somente o proxy confiável** consiga alcançar os backends. O Paper confere se o forwarding
+   moderno está ativo.
+3. Instale o JAR `VoidAuthVelocity-<versão>.jar` no proxy e `VoidAuth-<versão>.jar` no Paper
+   de login. Inicie e pare ambos para gerar seus arquivos de configuração.
+4. Gere um segundo segredo aleatório para a ponte, diferente do segredo de forwarding, por
+   exemplo com `openssl rand -base64 32`. Use os mesmos valores a seguir em
+   `plugins/voidauth/config.yml` no Velocity e `plugins/VoidAuth/config.yml` no Paper:
 
-O plugin confere o forwarding via reflexão no `GlobalConfiguration` do Paper e se recusa a iniciar se ele estiver desativado.
+   ```yaml
+   proxy:
+     login-server: login     # mesmo nome registrado no velocity.toml
+     ponte:
+       habilitado: true
+       segredo: 'COLE_AQUI_O_MESMO_SEGREDO_BASE64'
+       segredo-arquivo: ''
+   ```
+
+   Alternativamente, `segredo-arquivo` aponta para um arquivo com o segredo Base64, relativo à
+   pasta do plugin ou absoluto; nesse caso ele tem prioridade sobre `segredo`. Proteja o arquivo
+   e os backups. As variáveis antigas `VOIDAUTH_EXPERIMENTAL_PROXY_SECRET` e
+   `VOIDAUTH_EXPERIMENTAL_LOGIN_SERVER`, se definidas, têm prioridade.
+5. Reinicie os dois processos e confira `/voidauth status` no console do Velocity. A ponte
+   desativada **não bloqueia transferências**. Se a ponte estiver ativada com segredo inválido,
+   ou a configuração não puder ser lida, o Velocity bloqueia conexões aos backends em vez de
+   liberar a rede. O Paper de login também exige um segredo válido e o modo `PROXY`.
+
+No proxy, `/voidauth help`, `status`, `reload` e `update` são comandos administrativos.
+O console pode executá-los; jogadores precisam de `voidauth.admin` **no proxy** e de uma
+sessão confirmada pela ponte. A atualização também exige `voidauth.command.update`. O reload
+aplica mensagens e atualização; alterações da ponte exigem reiniciar, para não perder a
+segurança das sessões ativas. O Velocity usa verificação Mojang; Ely.by no proxy não é
+suportado. Subcomandos exclusivos do Paper, como `/voidauth import` e `/voidauth setup`,
+digitados em jogo são encaminhados ao backend atual; os que aceitam console também podem ser
+executados no console do Paper (`setup` exige jogador). O canal da ponte não substitui o
+forwarding moderno nem a proteção de rede.
+O filtro de logs do Velocity descarta eventos Log4j que contenham senhas de comandos
+conhecidos; se não puder ser instalado, o plugin bloqueia conexões aos backends. Ele não
+impede que outros plugins ou proxies observem ou registrem pacotes por seus próprios meios.
+
+### Detecção de rede no backend
+
+Quando o forwarding moderno do Velocity estiver habilitado no Paper, ou quando o mod
+FabricProxy-Lite estiver carregado no Fabric, o VoidAuth exige
+`authentication.identity-mode: NETWORK` (`PROXY` é equivalente). Se o modo não corresponder, ele interrompe a inicialização
+com instruções; não altera sua configuração automaticamente. No Paper, forwarding legado
+BungeeCord não é suportado: desative `settings.bungeecord` e configure o forwarding moderno.
+
+Essa detecção depende dessas configurações/mods conhecidos. Não é possível reconhecer com
+segurança todo proxy TCP ou toda rede apenas pelo endereço de conexão. Proteja os backends com
+firewall e configure o modo manualmente quando necessário. A ponte de bloqueio de transferência
+descrita acima atualmente é implementada apenas para o backend **Paper**; o Fabric em `NETWORK`
+faz validação de identidade encaminhada, mas não confirma a sessão à ponte do Velocity.
 
 ## Fabric
 
@@ -100,7 +155,7 @@ O arquivo `plugins/VoidAuth/config.yml` contém comentários para cada chave. Re
 language: pt-BR
 server-name: VoidAuth   # nome do servidor nas mensagens e telas
 authentication:
-  identity-mode: AUTO   # ONLINE | OFFLINE_ONLY | MIXED | AUTO | PROXY
+  identity-mode: AUTO   # ONLINE | OFFLINE_ONLY | MIXED | AUTO | NETWORK (ou PROXY)
   login-timeout-seconds: 45
   rate-limit:
     maximum-failures: 1
@@ -116,16 +171,16 @@ passwords:
 | `ONLINE` | Somente contas originais, com `online-mode=true`. |
 | `OFFLINE_ONLY` | Exige senha de todos os jogadores, passando pelo registro e login. |
 | `MIXED` / `AUTO` | Contas originais entram verificadas; as demais registram uma senha. |
-| `PROXY` | Autenticação no proxy, com forwarding moderno no backend. |
+| `NETWORK` / `PROXY` | Identidade verificada pelo proxy, com forwarding moderno no backend. |
 
-Outras seções relevantes são `prejoin.dialogs` (`auto`, `always` ou `never`), `prejoin.chat-fallback`, `titles.*`, `sessions.ip-binding` e `bedrock.mode`.
+Outras seções relevantes incluem `titles.*`, `elyby` e `anti-abuso`.
 
 ## Atualização automática
 
 O plugin checa a release mais recente no GitHub a cada inicialização e, se houver novidade, avisa no console:
 
 `	ext
-[VoidAuth] Update available: 0.1.2 - https://github.com/abeia-dev/VoidAuth/releases/tag/v0.1.2
+[VoidAuth] Update available: 0.1.3 - https://github.com/abeia-dev/VoidAuth/releases/tag/v0.1.3
 `
 
 Só é baixado automaticamente depois que o dono autoriza:
@@ -181,10 +236,24 @@ Crie o banco e o usuário antes de iniciar o servidor: o VoidAuth cria as tabela
 | `/2fa <setup\|confirm\|cancel [player]\|recover>` | `recovery` | — |
 | `/premium` | — | — |
 | `/forcelogin [pirata\|original\|bedrock] <nick>` | — | `voidauth.impersonate` |
-| `/voidauth <status\|reload\|debug\|admin\|verify\|forcelogin\|delete\|dupeip\|export\|import>` | — | `voidauth.admin` |
+| `/voidauth <status\|reload\|debug\|admin\|verify\|forcelogin\|delete\|dupeip\|export\|import\|setup [cancel\|choose <valor>]>` | — | `voidauth.admin` |
 | `/voidauth update [download\|authorize\|revoke\|apply]` | - | `voidauth.command.update` |
 
+### Recuperação de senha com autenticador
+
+Depois de cadastrar e confirmar um autenticador, uma sessão elegível **ainda não autenticada que já esteja no jogo** pode usar `/2fa recover <código> <nova-senha> <nova-senha>`. O VoidAuth intercepta esse comando antes do processamento normal; não envie o código ou as senhas em uma mensagem comum. Plugins ou proxies de terceiros podem observar os pacotes ou comandos, então só use componentes confiáveis. Após a troca, é necessário entrar com `/login` e a nova senha. Há limite de tentativas e um código já utilizado não pode ser repetido.
+
+Se o jogador estiver retido no formulário pré-join, ele ainda não pode enviar esse comando em jogo; utilize o botão de recuperação do próprio formulário. O botão **Fechar menu** fecha o formulário e permite continuar pelo chat (`/login`, `/register`) **somente naquela conexão** — ao reconectar, o formulário volta se o modo configurado for `form`. Fechar o formulário nunca autentica o jogador nem levanta restrições. O autenticador deve continuar acessível: esse recurso **não** recupera um autenticador perdido.
+
+Para novos cadastros, o nome do emissor do QR usa `server-name`. No Paper, recarregue a configuração após alterá-lo; no Fabric, reinicie. Autenticadores já cadastrados não são renomeados automaticamente. O formato Key URI proíbe `:` dentro do emissor e da conta (o separador do rótulo pode ser `:` ou `%3A`, e um autenticador pode decodificar `%3A` de volta como separador); portanto `:` é substituído deterministicamente por `-`, com aviso no console, preservando um nome reconhecível nas duas partes do rótulo, que permanecem idênticas. Nomes longos demais são encurtados em um limite de caractere seguro, com reticências (`…`) marcando o corte, para caber no mapa de 128×128 — as duas partes do rótulo continuam idênticas. Apenas nomes que não podem ser exibidos com segurança em um autenticador (vazios, com caracteres de controle ou invisíveis) usam `VoidAuth` como emissor, e nesse caso um aviso é registrado no console do servidor.
+
 ## Permissões
+
+Não existe concessão automática de OP ou de `voidauth.admin`. Para autorizar um administrador,
+confirme primeiro sua identidade e autenticação, restrinja o acesso inicial ao servidor e conceda
+`voidauth.admin` por um plugin de permissões confiável; como alternativa, o console pode conceder
+OP com `op <nick>`. Em servidor offline, nunca confie apenas no apelido como prova de identidade.
+O assistente de primeira configuração (`/voidauth setup`, também oferecido automaticamente a operadores/admin com identidade comprovada em uma instalação nova sem contas) guía por botões clicáveis no chat — texto livre só para o nome do servidor. Ele pergunta somente os valores que faltam (nome do servidor, idioma, modo de identidade, formulário/chat em `authentication.auth-method`), nunca sobrescreve valores já configurados explicitamente, persiste o progresso em `setup-state.properties` (retomando após reiniciar) e nunca concede OP ou permissões. Em modo offline, um apelido não verificado nunca é confiado: é preciso sessão autenticada ou conta original verificada. Clientes anteriores a 1.21.6, que não abrem o formulário, usam o chat automaticamente naquela conexão.
 
 Todas as permissões abaixo possuem `default: op`:
 
@@ -235,19 +304,15 @@ Proteja o arquivo de exportação da mesma forma que protegeria o banco de dados
 
 ## Floodgate e Bedrock
 
-| Modo | Comportamento |
-| --- | --- |
-| `disabled` | Floodgate detectado; jogadores Bedrock passam pelo login normal. |
-| `allow-unauthenticated` | Jogadores Bedrock entram sem senha. |
-| `link-required` | Jogadores Bedrock precisam utilizar `/login`. |
+Esta versão de desenvolvimento do Paper encerra o servidor ao detectar Floodgate, para proteger as contas. A autenticação de jogadores Bedrock ainda não está disponível ou validada.
 
 ## Solução de problemas
 
 **O servidor não inicia:** a versão do Paper pode estar abaixo da `api-version` suportada, ou o Floodgate pode estar em um build antigo. Atualize o servidor.
 
-**Cliente antigo não exibe o formulário:** comportamento esperado; o plugin utiliza o chat. Instale ViaVersion e ViaBackwards e prefira clientes atualizados.
+**Cliente antigo não exibe o formulário:** o fallback automático para chat ainda não está implementado. Use um cliente compatível com os diálogos.
 
-**Todos os jogadores já entram autenticados:** verifique se `online-mode=true` está combinado com `identity-mode: AUTO`. Nesse modo, altere `online-mode` para `false`.
+**O plugin não inicia com `online-mode=true`:** `AUTO` exige `online-mode=false`; para o modo online, selecione `identity-mode: ONLINE` e reinicie.
 
 **Conta premium não é verificada:** clientes não originais não passam pela verificação da Mojang, e uma conta original com nome alterado recentemente pode falhar no `hasJoined`. Solicite o uso de `/premium` ou o login por senha.
 

@@ -103,6 +103,8 @@ public final class VoidAuthImpersonationTargets {
                     .orElse(account.uuid());
             case BEDROCK -> accounts.findIdentity(VoidAuthAccountStore.IdentityKind.BEDROCK, account.uuid())
                     .orElse(account.uuid());
+            case ELYBY -> accounts.findIdentity(VoidAuthAccountStore.IdentityKind.ELYBY, account.uuid())
+                    .orElse(account.uuid());
             case JAVA_OFFLINE -> offlineUuid(account.name());
         };
     }

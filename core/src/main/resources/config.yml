@@ -20,19 +20,41 @@ language: pt-BR
 # Exemplos: VoidCraft, MinhaSurvival.
 server-name: VoidAuth
 
+# Ponte opcional entre Velocity e o servidor Paper de login. Em redes com
+# vários backends, configure os mesmos valores também no plugin do proxy.
+# A senha compartilhada não é o forwarding-secret do Velocity.
+proxy:
+  login-server: login
+  ponte:
+    habilitado: false
+    segredo: ''
+    segredo-arquivo: ''
+
 authentication:
   # Como o VoidAuth identifica cada jogador.
   # AUTO (recomendado): conta original entra já verificada; quem não
   #   tem conta original registra uma senha. É o mesmo que MIXED.
   # OFFLINE_ONLY: todos precisam registrar e digitar senha.
   # ONLINE: aceita somente conta original. Use online-mode=true.
-  # PROXY: a verificação fica no proxy; o backend usa forwarding
-  #   moderno e online-mode=true.
+  # NETWORK (ou PROXY): a verificação fica no proxy; o backend usa
+  #   forwarding moderno, online-mode=false e fica acessível somente
+  #   ao proxy. É obrigatório quando o forwarding é detectado.
   # MIXED: igual a AUTO.
-  # Exemplo: identity-mode: OFFLINE_ONLY
+  # Exemplos: identity-mode: OFFLINE_ONLY | identity-mode: NETWORK
   # Precisa reiniciar. O valor precisa combinar com online-mode em
   # server.properties, senão o servidor não inicia.
   identity-mode: AUTO
+
+  # Como os jogadores fazem login/registro: form (diálogo antes de
+  # entrar, padrão) ou chat (comandos /login e /register no chat).
+  # Clientes antigos (anteriores a 1.21.6) não abrem o formulário e
+  # usam o chat automaticamente nessa conexão; ao reconectar, o
+  # formulário volta se o modo for form. Fechar o formulário nunca
+  # autentica o jogador.
+  # Exemplos: auth-method: form | auth-method: chat
+  # No Paper, /voidauth reload aplica em novas conexões; no Fabric,
+  # reinicie.
+  auth-method: form
 
   # Som tocado quando o jogador entra com sucesso.
   # Use o nome do som no formato minecraft:... ou um nome antigo
@@ -83,11 +105,36 @@ authentication:
   # No Paper, /voidauth reload aplica; no Fabric, reinicie.
   rename-original-nick: true
 
+elyby:
+  # Autenticação Ely.by (conta original do Ely.by).
+  # false (padrão): o VoidAuth só verifica contas originais da Mojang.
+  # true: quando o apelido existe no Ely.by, a prova de sessão é pedida ao
+  #   Ely.by; quando não existe, o caminho continua na Mojang.
+  # Para funcionar, o servidor precisa estar em modo offline
+  # (online-mode=false) com identity-mode: AUTO (ou MIXED), e o cliente
+  # precisa de um launcher com authlib-injector apontando para
+  # https://authserver.ely.by.
+  # O UUID da conta Ely.by é o do próprio Ely.by, nunca o da Mojang.
+  # Precisa reiniciar.
+  habilitado: true
+
+  # Endereço do servidor de autenticação do Ely.by.
+  # Só HTTPS é aceito (HTTP somente em localhost, para testes).
+  # Exemplo: https://authserver.ely.by
+  url-base: https://authserver.ely.by
+
+  # Tempo limite da conexão HTTP, em segundos (1 a 30).
+  tempo-conexao-segundos: 3
+
+  # Tempo limite da resposta HTTP, em segundos (1 a 30).
+  tempo-resposta-segundos: 5
+
 connections:
   # Quantas conexões simultâneas o mesmo IP pode manter.
   # Aceita de 1 a 1000.
   # Exemplo: 2 = no máximo dois jogadores por IP.
   # Precisa reiniciar.
+  # Caso seu servidor seja pra amigos e familiáres em uma mesma casa é recomendado aumentar a quantidade
   maximum-per-ip: 5
 
 passwords:

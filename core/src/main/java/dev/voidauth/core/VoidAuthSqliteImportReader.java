@@ -101,7 +101,9 @@ public final class VoidAuthSqliteImportReader implements VoidAuthImportReader {
         if (file == null || !Files.isRegularFile(file)) {
             throw new VoidAuthLegacyImport.InvalidSourceException("Import file not found: " + file);
         }
-        String url = "jdbc:sqlite:" + file.toAbsolutePath().normalize();
+        // Open read-only through a URI so the source file can never be modified or created by
+        // the reader. Never use immutable=1 on a possibly-live (WAL) database.
+        String url = "jdbc:sqlite:" + uriPath(file.toAbsolutePath().normalize()) + "?mode=ro";
         List<VoidAuthLegacyImport.Row> rows = new ArrayList<>();
         try (Connection connection = DriverManager.getConnection(url)) {
             String table = findTable(connection);
@@ -149,10 +151,10 @@ public final class VoidAuthSqliteImportReader implements VoidAuthImportReader {
         UUID accountUuid = VoidAuthLegacyImport.parseUuid(text(result, uuid));
         UUID premium = VoidAuthLegacyImport.parseUuid(text(result, premiumUuid));
         boolean flag = premiumFlag >= 0 && truthy(text(result, premiumFlag));
-        // nLogin marks premium accounts with a flag plus the Mojang UUID; FastLogin stores only
-        // verified premium UUIDs, so its UUID column doubles as the premium identity.
+        // nLogin 2.0.25 has only the Mojang UUID column. Honor the flag when the schema has one.
+        // FastLogin stores only verified premium UUIDs, so its UUID column doubles as the identity.
         if (source == VoidAuthLegacyImport.Source.FASTLOGIN && premium == null) premium = accountUuid;
-        if (source == VoidAuthLegacyImport.Source.NLOGIN && !flag) premium = null;
+        if (source == VoidAuthLegacyImport.Source.NLOGIN && premiumFlag >= 0 && !flag) premium = null;
         Object createdRaw = created >= 0 ? result.getObject(created) : null;
         long createdAt = VoidAuthLegacyImport.normalizeTimestamp(createdRaw, clock);
         return new VoidAuthLegacyImport.Row(accountUuid, playerName, passwordValue, createdAt, premium);
@@ -191,5 +193,21 @@ public final class VoidAuthSqliteImportReader implements VoidAuthImportReader {
             if (index != null) return index;
         }
         return -1;
+    }
+
+    /** URI filename form understood by sqlite-jdbc, with the path percent-encoded. */
+    private static String uriPath(java.nio.file.Path file) {
+        String path = file.toString().replace('\\', '/');
+        StringBuilder sb = new StringBuilder("file:");
+        for (int i = 0; i < path.length(); i++) {
+            char c = path.charAt(i);
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                    || c == '/' || c == '.' || c == '_' || c == '-' || c == ':') {
+                sb.append(c);
+            } else {
+                sb.append(String.format(Locale.ROOT, "%%%02X", (int) c));
+            }
+        }
+        return sb.toString();
     }
 }

@@ -30,6 +30,19 @@ final class VoidAuthOfflineAdmissionTest {
         }
     }
 
+    @Test void acceptsImportedAccountWithSeparateInternalAndOfflineIds() throws Exception {
+        try (var accounts = VoidAuthAccountStore.sqlite(directory.resolve("imported.db"), 1)) {
+            UUID internalId = UUID.randomUUID();
+            UUID offlineId = VoidAuthLegacyImport.offlineUuid("ImportedPlayer");
+            accounts.insert(new VoidAuthAccount(internalId, "ImportedPlayer", "hash", 1),
+                    VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, offlineId);
+            var admission = admission(accounts, VoidAuthProfileVerifier.Status.OFFLINE);
+            assertEquals(VoidAuthOfflineAdmission.Decision.ALLOW, admission.check("ImportedPlayer", offlineId));
+            assertEquals(VoidAuthOfflineAdmission.Decision.NAME_RESERVED,
+                    admission.check("ImportedPlayer", internalId));
+        }
+    }
+
     private static VoidAuthOfflineAdmission admission(VoidAuthAccountStore accounts,
             VoidAuthProfileVerifier.Status status) {
         VoidAuthProfileVerifier verifier = new VoidAuthProfileVerifier() {

@@ -8,7 +8,6 @@ description: Password authentication for verified Java players
 commands:
   voidauth:
     usage: /voidauth <status|reload|debug|update|admin|verify|forcelogin|delete|unregister|dupeip|register|changepass|export <file>|import <fonte> <arquivo>>
-    permission: voidauth.admin
   register:
     aliases: [reg, registrar]
     usage: /register <password> <password>

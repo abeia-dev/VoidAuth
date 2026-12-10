@@ -3,6 +3,7 @@ import java.io.File
 plugins {
     `java-library`
     id("com.gradleup.shadow") version "9.6.1"
+    id("org.jetbrains.kotlin.jvm")
 }
 
 repositories {
@@ -12,10 +13,22 @@ repositories {
 dependencies {
     implementation(project(":core"))
     compileOnly("com.velocitypowered:velocity-api:4.3.2-SNAPSHOT")
+    compileOnly("org.apache.logging.log4j:log4j-core:2.26.0")
     annotationProcessor("com.velocitypowered:velocity-api:4.3.2-SNAPSHOT")
+    testImplementation("com.velocitypowered:velocity-api:4.3.2-SNAPSHOT")
+    testImplementation("org.apache.logging.log4j:log4j-core:2.26.0")
+    testImplementation("org.junit.jupiter:junit-jupiter:6.1.1")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.1")
 }
 
+tasks.test { useJUnitPlatform() }
+
 tasks.withType<JavaCompile>().configureEach { options.release = 25 }
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
+    }
+}
 
 // Velocity's @Plugin annotation only accepts a compile-time constant, which left the
 // runtime version (and the update checker) pinned at a hardcoded literal. Generate the

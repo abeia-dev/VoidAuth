@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import org.jspecify.annotations.NonNull;
 
 /**
  * Persistent auto-login grants for offline ("pirata") accounts: a password login grants at most
@@ -27,11 +28,18 @@ public final class VoidAuthAutoLoginService {
         private final UUID accountUuid;
         private final String address;
         private final boolean offline;
+        private final String credentialTag;
 
-        private LoginProof(UUID accountUuid, String address, boolean offline) {
+        private LoginProof(UUID accountUuid, String address, boolean offline, String credentialTag) {
             this.accountUuid = accountUuid;
             this.address = address;
             this.offline = offline;
+            this.credentialTag = credentialTag;
+        }
+
+        /** Keyed tag of the credential the proof was captured against; never logged or stored raw. */
+        String credentialTag() {
+            return credentialTag;
         }
     }
 
@@ -48,10 +56,10 @@ public final class VoidAuthAutoLoginService {
         this(accounts, sessions, clock, serverKey, true, true);
     }
 
-    /** Convenience constructor keeping {@code authentication.auto-login-offline} enabled. */
+    /** Convenience constructor keeping {@code sessoes.piratas} at its default (enabled). */
     public VoidAuthAutoLoginService(VoidAuthAccountStore accounts, VoidAuthSessionStore sessions,
-            Clock clock, byte[] serverKey, boolean pirateSessions) {
-        this(accounts, sessions, clock, serverKey, true, pirateSessions);
+            Clock clock, byte[] serverKey, boolean autoLoginOffline) {
+        this(accounts, sessions, clock, serverKey, autoLoginOffline, true);
     }
 
     public VoidAuthAutoLoginService(VoidAuthAccountStore accounts, VoidAuthSessionStore sessions,
@@ -106,17 +114,32 @@ public final class VoidAuthAutoLoginService {
         return proof.isPresent() && remember(proof.get());
     }
 
-    /** Captures a successful session before the player can disconnect. */
-    public java.util.Optional<LoginProof> capture(UUID uuid, String address) {
-        return sessions.authenticatedSession(uuid, address).<LoginProof>map(session ->
-                new LoginProof(session.accountUuid(), normalize(address),
-                        session.identity() == VoidAuthSessionStore.Identity.JAVA_OFFLINE));
+    /**
+     * Captures a successful session before the player can disconnect. The proof is bound to the
+     * account's current credential tag, so a proof captured before a password change can never
+     * re-create the grant afterwards. Fails closed when the account cannot be read.
+     */
+    public java.util.Optional<@NonNull LoginProof> capture(UUID uuid, String address) {
+        var session = sessions.authenticatedSession(uuid, address);
+        if (session.isEmpty()) return java.util.Optional.empty();
+        final String credentialTag;
+        try {
+            var account = accounts.find(session.get().accountUuid());
+            if (account.isEmpty()) return java.util.Optional.empty();
+            credentialTag = tag("credential", account.get().passwordHash());
+        } catch (SQLException ex) {
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.of(new LoginProof(session.get().accountUuid(), normalize(address),
+                session.get().identity() == VoidAuthSessionStore.Identity.JAVA_OFFLINE, credentialTag));
     }
 
     public boolean remember(LoginProof proof) throws SQLException {
         if (proof == null || !pirateSessionsEnabled() || !proof.offline) return false;
         var account = accounts.find(proof.accountUuid);
         if (account.isEmpty()) return false;
+        // a proof captured against an older credential must not mint a grant for the new one
+        if (!equalsTag(proof.credentialTag(), tag("credential", account.get().passwordHash()))) return false;
         return accounts.rememberTrust(proof.accountUuid, tag("ip", proof.address),
                 tag("credential", account.get().passwordHash()),
                 clock.millis() + Duration.ofDays(1).toMillis());

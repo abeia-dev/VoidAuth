@@ -6,6 +6,8 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -14,16 +16,17 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Enrollment requires a live login; recovery changes a password but never logs a player in. */
 public final class VoidAuthRecoveryService {
     public enum Result { SUCCESS, NOT_AUTHENTICATED, NO_PENDING_SETUP, INVALID_CODE, INVALID_PASSWORD, BUSY }
-    public record Enrollment(String secret, String uri) {
+    public record Enrollment(String secret, String uri, List<String> uriWarnings) {
+        public Enrollment(String secret, String uri) { this(secret, uri, List.of()); }
         @Override public String toString() { return "VoidAuth recovery enrollment [redacted]"; }
     }
     private record Pending(byte[] secret, long expiresAt) { }
+    private record Settings(VoidAuthPasswordPolicy policy, VoidAuthRecoveryCrypto crypto) { }
 
     private final VoidAuthAccountStore accounts;
     private final VoidAuthSessionStore sessions;
     private final VoidAuthPasswordStorage passwords;
-    private final VoidAuthPasswordPolicy policy;
-    private final VoidAuthRecoveryCrypto crypto;
+    private volatile Settings settings;
     private final VoidAuthRateLimiter limiter;
     private final Clock clock;
     private final SecureRandom random;
@@ -36,27 +39,34 @@ public final class VoidAuthRecoveryService {
         this.accounts = accounts;
         this.sessions = sessions;
         this.passwords = passwords;
-        this.policy = policy;
-        this.crypto = crypto;
+        this.settings = new Settings(Objects.requireNonNull(policy), Objects.requireNonNull(crypto));
         this.clock = clock;
         this.random = random;
         this.limiter = new VoidAuthRateLimiter(clock, Duration.ofMinutes(5), Duration.ofMinutes(1), 5);
     }
 
+    /** Applies validated reload settings without discarding pending enrollments or rate limits. */
+    public void reconfigure(VoidAuthPasswordPolicy policy, VoidAuthRecoveryCrypto crypto) {
+        settings = new Settings(Objects.requireNonNull(policy), Objects.requireNonNull(crypto));
+    }
+
     public Optional<Enrollment> beginEnrollment(UUID uuid) throws SQLException {
+        return beginEnrollment(uuid, "VoidAuth");
+    }
+
+    /** Starts a new enrollment using the current server name as authenticator issuer. */
+    public Optional<Enrollment> beginEnrollment(UUID uuid, String serverName) throws SQLException {
         if (!sessions.isAuthenticated(uuid) || busy.contains(uuid)) return Optional.empty();
         var accountUuid = sessions.accountUuid(uuid);
         if (accountUuid.isEmpty()) return Optional.empty();
         var account = accounts.find(accountUuid.get());
         if (account.isEmpty()) return Optional.empty();
         byte[] secret = VoidAuthTotp.generateSecret(random);
+        String encoded = VoidAuthTotp.encodeSecret(secret);
+        var report = VoidAuthTotpUri.createReport(serverName, account.get().name(), accountUuid.get(), encoded);
         Pending previous = pending.put(uuid, new Pending(secret, clock.millis() + Duration.ofMinutes(5).toMillis()));
         if (previous != null) Arrays.fill(previous.secret(), (byte) 0);
-        String encoded = VoidAuthTotp.encodeSecret(secret);
-        String name = account.get().name();
-        String label = "VoidAuth:" + name;
-        return Optional.<Enrollment>of(new Enrollment(encoded,
-                "otpauth://totp/" + label + "?secret=" + encoded + "&issuer=VoidAuth&algorithm=SHA1&digits=6&period=30"));
+        return Optional.<Enrollment>of(new Enrollment(encoded, report.getUri(), report.getWarnings()));
     }
 
     public Result confirmEnrollment(UUID uuid, char[] code, String address)
@@ -79,7 +89,7 @@ public final class VoidAuthRecoveryService {
                 return Result.INVALID_CODE;
             }
             boolean saved = accounts.saveRecovery(accountUuid,
-                    crypto.encrypt(accountUuid, setup.secret()), counter);
+                    settings.crypto().encrypt(accountUuid, setup.secret()), counter);
             if (!saved) return Result.NO_PENDING_SETUP;
             limiter.success(key, address);
             if (pending.remove(uuid, setup)) Arrays.fill(setup.secret(), (byte) 0);
@@ -123,6 +133,7 @@ public final class VoidAuthRecoveryService {
         if (accountUuid == null) return Result.INVALID_CODE;
         if (!busy.add(uuid)) return Result.BUSY;
         try {
+            Settings snapshot = settings;
             String key = accountUuid.toString();
             if (!limiter.retryAfter(key, address).isZero()) return Result.INVALID_CODE;
             var account = accounts.find(accountUuid);
@@ -131,7 +142,7 @@ public final class VoidAuthRecoveryService {
                 limiter.failure(key, address);
                 return Result.INVALID_CODE;
             }
-            byte[] secret = crypto.decrypt(accountUuid, enrollment.get().secretCipher());
+            byte[] secret = snapshot.crypto().decrypt(accountUuid, enrollment.get().secretCipher());
             long counter;
             try {
                 counter = VoidAuthTotp.matchCounter(secret, code, clock.instant().getEpochSecond(),
@@ -144,7 +155,7 @@ public final class VoidAuthRecoveryService {
                 return Result.INVALID_CODE;
             }
             String name = account.get().name();
-            if (!policy.accepts(newPassword) || confirmation == null
+            if (!snapshot.policy().accepts(newPassword) || confirmation == null
                     || !Arrays.equals(newPassword, confirmation) || equalsIgnoreCase(newPassword, name)
                     || passwords.verify(newPassword, account.get().passwordHash())) return Result.INVALID_PASSWORD;
             String hash = passwords.hash(newPassword);

@@ -94,6 +94,7 @@ final class VoidAuthLegacyImportTest {
 
     @Test void importsAuthMeFormats() throws Exception {
         String legacyHash = sha256Hex("authme-pass");
+        String authMeDefault = "$SHA$somesalt$" + sha256Hex(sha256Hex("default-pass") + "somesalt");
         String pbkdf2Hash = Base64.getEncoder().withoutPadding().encodeToString(
                 new VoidAuthLegacyHashPbkdf2Helper().derive("pbkdf2-pass",
                         "0123456789abcdef".getBytes(StandardCharsets.UTF_8), 5000, 32));
@@ -107,33 +108,38 @@ final class VoidAuthLegacyImportTest {
                 "INSERT INTO authme VALUES (2, 'Pbkdf2User', 'Pbkdf2User', '$pbkdf2-sha256$5000$"
                         + pbkdf2Salt + "$" + pbkdf2Hash + "', '9.9.9.9', 1700000010000, 1700000011000)",
                 "INSERT INTO authme VALUES (3, 'PlainUser', 'PlainUser', 'plain-pass', '9.9.9.9',"
-                        + " 1700000020000, 1700000021000)");
+                        + " 1700000020000, 1700000021000)",
+                "INSERT INTO authme VALUES (4, 'DefaultUser', 'DefaultUser', '" + authMeDefault
+                        + "', '9.9.9.9', 1700000020000, 1700000021000)");
         try (var target = target()) {
             var result = new VoidAuthLegacyImport(target, storage, CLOCK).run(
                     VoidAuthLegacyImport.Source.AUTHME, file);
+            // the unrecognized "plain-pass" value is quarantined, never turned into a password
             assertEquals(3, result.accountsImported());
+            assertEquals(1, result.rowsSkipped());
+            assertTrue(result.details().stream().anyMatch(d -> d.contains("unsupported password format")));
+            assertTrue(target.findByName("PlainUser").isEmpty());
+            String defaultHash = target.findByName("DefaultUser").orElseThrow().passwordHash();
+            assertTrue(VoidAuthLegacyHash.verifyWith("default-pass".toCharArray(), defaultHash, storage));
+            assertFalse(VoidAuthLegacyHash.verifyWith(authMeDefault.toCharArray(), defaultHash, storage));
             assertTrue(VoidAuthLegacyHash.verifyWith("authme-pass".toCharArray(),
                     target.findByName("ShaUser").orElseThrow().passwordHash(), storage));
             assertTrue(VoidAuthLegacyHash.verifyWith("pbkdf2-pass".toCharArray(),
                     target.findByName("Pbkdf2User").orElseThrow().passwordHash(), storage));
-            // plaintext is hashed at import time and never persisted
-            String stored = target.findByName("PlainUser").orElseThrow().passwordHash();
-            assertTrue(stored.startsWith("$argon2id$"));
-            assertFalse(stored.contains("plain-pass"));
-            assertTrue(VoidAuthLegacyHash.verifyWith("plain-pass".toCharArray(), stored, storage));
             assertEquals(1700000000000L, target.findByName("ShaUser").orElseThrow().createdAt());
         }
     }
 
     @Test void importsNLoginPremiumAndOffline() throws Exception {
         UUID mojangId = UUID.randomUUID();
+        UUID offlineAccountId = UUID.randomUUID();
         Path file = fixture("nlogin.db",
                 "CREATE TABLE nlogin (ai INTEGER, last_name TEXT, unique_id TEXT, mojang_id TEXT,"
                         + " premium INTEGER, password TEXT, last_ip TEXT, last_seen TEXT, creation_date TEXT)",
                 "INSERT INTO nlogin VALUES (1, 'PremiumGuy', '" + UUID.randomUUID() + "', '" + mojangId
                         + "', 1, '" + bcrypt("premium-pass") + "', '1.1.1.1',"
                         + " '2025-06-01 10:00:00', '2025-06-01 10:00:00')",
-                "INSERT INTO nlogin VALUES (2, 'OfflineGuy', '" + UUID.randomUUID() + "', NULL, 0, '"
+                "INSERT INTO nlogin VALUES (2, 'OfflineGuy', '" + offlineAccountId + "', NULL, 0, '"
                         + bcrypt("offline-pass") + "', '1.1.1.2', '2025-06-02 10:00:00', '2025-06-02 10:00:00')");
         try (var target = target()) {
             var result = new VoidAuthLegacyImport(target, storage, CLOCK).run(
@@ -144,8 +150,28 @@ final class VoidAuthLegacyImportTest {
             assertEquals("PremiumGuy", premium.name());
             assertTrue(target.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, mojangId).isPresent());
             var offline = target.findByName("OfflineGuy").orElseThrow();
+            assertEquals(offlineAccountId, offline.uuid());
             assertTrue(target.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE,
-                    offline.uuid()).isPresent());
+                    VoidAuthLegacyImport.offlineUuid("OfflineGuy")).filter(offlineAccountId::equals).isPresent());
+            assertTrue(VoidAuthLegacyHash.verifyWith("offline-pass".toCharArray(), offline.passwordHash(), storage));
+            assertFalse(VoidAuthLegacyHash.verifyWith("wrong-password".toCharArray(), offline.passwordHash(), storage));
+        }
+    }
+
+    @Test void rejectsUnknownNLoginHashBeforeImportingAnyAccount() throws Exception {
+        Path file = fixture("nlogin-unknown.db",
+                "CREATE TABLE nlogin (last_name TEXT, unique_id TEXT, mojang_id TEXT, premium INTEGER, password TEXT)",
+                "INSERT INTO nlogin VALUES ('GoodUser', '" + UUID.randomUUID() + "', NULL, 0, '"
+                        + bcrypt("test-password") + "')",
+                "INSERT INTO nlogin VALUES ('BadUser', '" + UUID.randomUUID()
+                        + "', NULL, 0, '$unknown$not-a-supported-hash')");
+        try (var target = target()) {
+            var importer = new VoidAuthLegacyImport(target, storage, CLOCK);
+            var error = assertThrows(VoidAuthLegacyImport.ImportConflictException.class,
+                    () -> importer.run(VoidAuthLegacyImport.Source.NLOGIN, file));
+            assertTrue(error.getMessage().contains("Unsupported nLogin password format"));
+            assertTrue(target.findByName("GoodUser").isEmpty());
+            assertTrue(target.findByName("BadUser").isEmpty());
         }
     }
 
@@ -184,7 +210,7 @@ final class VoidAuthLegacyImportTest {
         }
     }
 
-    @Test void collisionAbortsBeforeAnyWrite() throws Exception {
+    @Test void collisionKeepsTheExistingAccountAndImportsTheRest() throws Exception {
         UUID existing = VoidAuthLegacyImport.offlineUuid("Steve");
         Path file = fixture("conflict.db",
                 "CREATE TABLE openlogin (name TEXT, realname TEXT, password TEXT)",
@@ -194,13 +220,59 @@ final class VoidAuthLegacyImportTest {
             assertTrue(target.insert(new VoidAuthAccount(existing, "Steve",
                     VoidAuthLegacyHash.tag(VoidAuthLegacyHash.Scheme.SHA256, sha256Hex("already-here")), 1L),
                     VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, existing));
-            assertThrows(VoidAuthLegacyImport.ImportConflictException.class,
-                    () -> new VoidAuthLegacyImport(target, storage, CLOCK).run(
-                            VoidAuthLegacyImport.Source.OPENLOGIN, file));
-            // nothing was written: Alex is absent and Steve keeps the pre-existing hash
-            assertTrue(target.findByName("Alex").isEmpty());
+            var result = new VoidAuthLegacyImport(target, storage, CLOCK).run(
+                    VoidAuthLegacyImport.Source.OPENLOGIN, file);
+            // the known account keeps its own credential, the new one is imported
+            assertEquals(1, result.accountsImported());
+            assertEquals(1, result.rowsSkipped());
+            assertEquals(1, result.accountsKept());
+            assertTrue(target.findByName("Alex").isPresent());
             assertEquals(VoidAuthLegacyHash.tag(VoidAuthLegacyHash.Scheme.SHA256, sha256Hex("already-here")),
                     target.find(existing).orElseThrow().passwordHash());
+        }
+    }
+
+    @Test void importedAccountsWorkTogetherWithAccountsRegisteredBeforeTheImport() throws Exception {
+        UUID steveAccount = VoidAuthLegacyImport.offlineUuid("Steve");
+        UUID alexAccount = UUID.randomUUID();
+        UUID ninaAccount = UUID.randomUUID();
+        Path file = fixture("mixed.db",
+                "CREATE TABLE nlogin (ai INTEGER, last_name TEXT, unique_id TEXT, mojang_id TEXT,"
+                        + " premium INTEGER, password TEXT, last_ip TEXT, last_seen TEXT, creation_date TEXT)",
+                "INSERT INTO nlogin VALUES (1, 'Steve', '" + UUID.randomUUID() + "', NULL, 0, '"
+                        + bcrypt("nlogin-steve-pass") + "', '1.1.1.1', '2025-06-01 10:00:00', '2025-06-01 10:00:00')",
+                "INSERT INTO nlogin VALUES (2, 'Alex', '" + alexAccount + "', NULL, 0, '"
+                        + bcrypt("nlogin-alex-pass") + "', '1.1.1.2', '2025-06-02 10:00:00', '2025-06-02 10:00:00')",
+                "INSERT INTO nlogin VALUES (3, 'Nina', '" + ninaAccount + "', NULL, 0, '"
+                        + bcrypt("nlogin-nina-pass") + "', '1.1.1.3', '2025-06-03 10:00:00', '2025-06-03 10:00:00')");
+        try (var target = target()) {
+            var auth = new VoidAuthAuthService(target, storage, CLOCK);
+            // Steve registered in VoidAuth before the import and keeps his own password
+            assertEquals(VoidAuthAuthService.Result.SUCCESS,
+                    auth.register(steveAccount, "Steve", "voidauth-steve-pass".toCharArray(),
+                            "voidauth-steve-pass".toCharArray()));
+            String steveHashBefore = target.find(steveAccount).orElseThrow().passwordHash();
+
+            var result = new VoidAuthLegacyImport(target, storage, CLOCK).run(
+                    VoidAuthLegacyImport.Source.NLOGIN, file);
+            assertEquals(2, result.accountsImported());
+            assertEquals(1, result.rowsSkipped());
+            assertEquals(1, result.accountsKept());
+
+            // the account registered before the import was not replaced
+            assertEquals(steveHashBefore, target.find(steveAccount).orElseThrow().passwordHash());
+            // and both kinds of account authenticate with their own password
+            assertEquals(VoidAuthAuthService.Result.SUCCESS,
+                    auth.login(steveAccount, "voidauth-steve-pass".toCharArray()));
+            assertEquals(VoidAuthAuthService.Result.INVALID_PASSWORD,
+                    auth.login(steveAccount, "nlogin-steve-pass".toCharArray()));
+            assertEquals(VoidAuthAuthService.Result.SUCCESS,
+                    auth.login(alexAccount, "nlogin-alex-pass".toCharArray()));
+            assertEquals(VoidAuthAuthService.Result.SUCCESS,
+                    auth.login(ninaAccount, "nlogin-nina-pass".toCharArray()));
+            // the imported legacy hashes were upgraded to Argon2id by the first login
+            assertTrue(VoidAuthLegacyHash.detect(target.find(alexAccount).orElseThrow().passwordHash())
+                    == VoidAuthLegacyHash.Scheme.ARGON2ID);
         }
     }
 

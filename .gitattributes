@@ -5,3 +5,4 @@ fabric/src/main/resources/voidauth.mixins.json -text
 LICENSE -text
 THIRD_PARTY.md -text
 licenses/openlogin-MIT.txt -text
+licenses/apache-2.0.txt -text

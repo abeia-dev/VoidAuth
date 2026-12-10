@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import org.jspecify.annotations.NonNull;
 
 /**
  * Coordinates update checks, downloads, owner authorization and staging for one module
@@ -35,7 +36,7 @@ import java.util.Optional;
 public final class VoidAuthUpdateManager {
 
     /** Outcome of a command-style action, meant to be shown to an admin. */
-    public record CommandResult(boolean success, List<String> lines) {
+    public record CommandResult(boolean success, List<@NonNull String> lines) {
         public CommandResult {
             Objects.requireNonNull(lines, "lines");
             lines = List.copyOf(lines);
@@ -114,6 +115,8 @@ public final class VoidAuthUpdateManager {
      * (see {@link #consumeStagedUpdate()}).
      */
     public void runPeriodicCheck() {
+        // A previous signal is not proof that the staged bytes still match this release.
+        stagedUpdate = null;
         VoidAuthUpdateChecker.CheckResult result = check(false);
         switch (result.status()) {
             case UPDATE_AVAILABLE -> {
@@ -163,8 +166,21 @@ public final class VoidAuthUpdateManager {
 
     private void autoDownloadAndStage(VoidAuthUpdateChecker.UpdateInfo info, boolean restartPending) {
         try {
-            Path jar = lastDownloaded;
-            if (jar == null || !Files.isRegularFile(jar)) jar = checker.download(info, targetFolder);
+            if (currentJar != null) {
+                Path staged = VoidAuthUpdateApplier.stageTarget(currentJar);
+                if (Files.exists(staged)) {
+                    VoidAuthUpdateIntegrity.verify(staged, info);
+                    if (restartPending) stagedUpdate = info;
+                    logger.log(System.Logger.Level.WARNING, console.resolve("console.update.already-staged",
+                            java.util.Map.of("version", info.version(), "path", staged.toString()),
+                            "Update {version} is already staged at {path}; restart the server to apply."
+                                    + " The jar in use was not modified."));
+                    return;
+                }
+            }
+            Path jar = targetFolder.resolve(module.assetName(info.version()));
+            if (!Files.exists(jar)) jar = checker.download(info, targetFolder);
+            VoidAuthUpdateIntegrity.verify(jar, info);
             lastDownloaded = jar;
             if (currentJar != null) {
                 try {
@@ -176,20 +192,10 @@ public final class VoidAuthUpdateManager {
                                     + " The jar in use was not modified."));
                     if (restartPending) stagedUpdate = info;
                 } catch (IOException ex) {
-                    Path target = VoidAuthUpdateApplier.stageTarget(currentJar);
-                    if (restartPending && Files.isRegularFile(target)) {
-                        // staged by an earlier check whose restart never happened: still pending
-                        stagedUpdate = info;
-                        logger.log(System.Logger.Level.WARNING, console.resolve("console.update.already-staged",
-                                java.util.Map.of("version", info.version(), "path", target.toString()),
-                                "Update {version} is already staged at {path}; restart the server to apply."
-                                        + " The jar in use was not modified."));
-                    } else {
-                        logger.log(System.Logger.Level.INFO, console.resolve("console.update.stage-failed",
-                                java.util.Map.of("error", String.valueOf(ex.getMessage()), "path", jar.toString()),
-                                "Could not stage the update automatically: {error}"
-                                        + " (verified jar kept at {path})."));
-                    }
+                    logger.log(System.Logger.Level.INFO, console.resolve("console.update.stage-failed",
+                            java.util.Map.of("error", String.valueOf(ex.getMessage()), "path", jar.toString()),
+                            "Could not stage the update automatically: {error}"
+                                    + " (verified jar kept at {path})."));
                 }
             } else {
                 logger.log(System.Logger.Level.WARNING, console.resolve("console.update.downloaded-no-stage",
@@ -210,7 +216,7 @@ public final class VoidAuthUpdateManager {
     /** {@code /voidauth update} — force a check and report installed vs available version. */
     public CommandResult status() {
         VoidAuthUpdateChecker.CheckResult result = check(true);
-        List<String> lines = new ArrayList<>();
+        List<@NonNull String> lines = new ArrayList<>();
         lines.add(console.resolve("console.update.status-installed",
                 java.util.Map.of("version", currentVersion),
                 "Installed version: {version}"));
@@ -324,6 +330,17 @@ public final class VoidAuthUpdateManager {
             return new CommandResult(false, List.of(console.resolve("console.update.apply-nothing-downloaded",
                     "Nothing downloaded yet: run '/voidauth update download' first.")));
         }
+        try {
+            VoidAuthUpdateChecker.CheckResult result = check(true);
+            if (!result.updateAvailable() || !grant.get().targetVersion().equals(result.info().version())) {
+                throw new IOException("Cannot verify the authorized version against the current release");
+            }
+            VoidAuthUpdateIntegrity.verify(jar, result.info());
+        } catch (IOException ex) {
+            return new CommandResult(false, List.of(console.resolve("console.update.apply-failed",
+                    java.util.Map.of("error", String.valueOf(ex.getMessage()), "path", jar.toString()),
+                    "Could not stage the update: {error} (verified jar kept at {path}).")));
+        }
         if (currentJar == null) {
             return new CommandResult(true, List.of(
                     console.resolve("console.update.apply-manual-ready",
@@ -352,9 +369,13 @@ public final class VoidAuthUpdateManager {
     }
 
     private Path findDownloaded(VoidAuthUpdateAuthorization.Grant grant) {
-        Path remembered = lastDownloaded;
-        if (remembered != null && Files.isRegularFile(remembered)) return remembered;
         Path candidate = targetFolder.resolve(module.assetName(grant.targetVersion()));
+        // Prefer the jar this session actually downloaded and verified; fall back to the
+        // well-known asset name so a restart (where lastDownloaded is empty) still works.
+        Path downloaded = lastDownloaded;
+        if (downloaded != null && downloaded.equals(candidate) && Files.isRegularFile(downloaded)) {
+            return downloaded;
+        }
         return Files.isRegularFile(candidate) ? candidate : null;
     }
 }
