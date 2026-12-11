@@ -166,6 +166,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private record LoginXpCountdown(long deadlineNanos, long totalNanos, int snapshotTotalExperience,
             int snapshotLevel, float snapshotProgress) { }
     private final Map<UUID, LoginXpCountdown> loginXpCountdowns = new ConcurrentHashMap<>();
+    /** Flight permission snapshotted while a player is pending; restored on authentication. */
+    private record FlightSnapshot(boolean allowFlight) { }
+    private final Map<UUID, FlightSnapshot> flightSnapshots = new ConcurrentHashMap<>();
     /** Identity kind proved for each live premium session (Mojang or Ely.by). */
     private final Map<UUID, VoidAuthAccountStore.IdentityKind> premiumIdentityKinds =
             new ConcurrentHashMap<>();
@@ -2366,6 +2369,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         UUID connectionToken = UUID.randomUUID();
         connectionTokens.put(uuid, connectionToken);
         if (sessions == null) { player.kick(messageComponent(messages.get("auth-unavailable"))); return; }
+        // Pending players are frozen in place; the flight grant keeps the vanilla fly check
+        // from disconnecting them while they hover unauthenticated.
+        freezeFlight(player);
         String address = playerAddress(player);
         if (impersonation != null) {
             if (!impersonation.matches(uuid, player.getName(), address, System.currentTimeMillis())) {
@@ -2550,6 +2556,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         // Restore the real XP before the player data is saved, so a disconnect during the
         // chat-login countdown can never persist the fake countdown level.
         restoreLoginXp(event.getPlayer());
+        // Never persist the pending flight grant into the player data.
+        restoreFlight(event.getPlayer());
         // An unconfirmed 2FA enrollment must never outlive its session: drop the QR map.
         VoidAuthQrMap.discardEnrollment(this, event.getPlayer(), recovery);
         premiumSessions.remove(event.getPlayer().getUniqueId());
@@ -2590,6 +2598,26 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     }
 
     /**
+     * Movement of a pending player is cancelled, so the vanilla server sees them hovering
+     * airborne without flight permission and disconnects them ("Flying is not enabled on
+     * this server") a few seconds after joining. Granting flight while pending suppresses
+     * that check (movement stays cancelled regardless); the original grant is snapshotted
+     * and restored on authentication or disconnect.
+     */
+    private void freezeFlight(Player player) {
+        UUID uuid = player.getUniqueId();
+        if (flightSnapshots.containsKey(uuid)) return;
+        boolean allowed = player.getAllowFlight();
+        flightSnapshots.put(uuid, new FlightSnapshot(allowed));
+        if (!allowed) player.setAllowFlight(true);
+    }
+
+    private void restoreFlight(Player player) {
+        FlightSnapshot snapshot = flightSnapshots.remove(player.getUniqueId());
+        if (snapshot != null) player.setAllowFlight(snapshot.allowFlight());
+    }
+
+    /**
      * Drains the XP bar of every pending chat login: the level shows the seconds left and the
      * bar fraction follows continuously, so the remaining time always reads at a glance.
      */
@@ -2615,10 +2643,17 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             player.setLevel((int) Math.min(Integer.MAX_VALUE, seconds));
             player.setExp((float) remaining / (float) countdown.totalNanos());
         }
-        // Lazily arm the countdown for pending players reached without the prompt block.
+        // Lazily arm the countdown and the pending flight grant for pending players reached
+        // without the prompt block; authenticated players get their flight grant back (the
+        // setup wizard keeps the freeze while it owns the player).
         for (Player player : onlinePlayers()) {
-            if (pending(player) && !loginXpCountdowns.containsKey(player.getUniqueId())) {
-                beginLoginXpCountdown(player);
+            if (pending(player)) {
+                if (!loginXpCountdowns.containsKey(player.getUniqueId())) {
+                    beginLoginXpCountdown(player);
+                }
+                freezeFlight(player);
+            } else if (setupWizard == null || !setupWizard.isActive(player.getUniqueId())) {
+                restoreFlight(player);
             }
         }
     }
@@ -3080,6 +3115,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             player.kick(messageComponent(messages.get("auth-unavailable")));
             return false;
         }
+        restoreFlight(player);
         loginProtection.start(player.getUniqueId(), runtimeConfig.current().invulnerabilitySeconds());
         return true;
     }

@@ -138,6 +138,7 @@ class VoidAuthPaperWaitingWorld private constructor(
     /**
      * Intentionally generates nothing: the waiting world is an empty void. Pending players
      * cannot move (the plugin cancels position changes), so they hover at the spawn point.
+     * The plugin grants flight while pending, so hovering does not trip the vanilla fly check.
      */
     private class WaitingGenerator : ChunkGenerator() {
         override fun generateNoise(worldInfo: WorldInfo, random: Random, chunkX: Int, chunkZ: Int, data: ChunkData) {

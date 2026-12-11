@@ -107,6 +107,9 @@ public final class VoidAuthFabric implements ModInitializer {
     private VoidAuthConnectionLimiter connectionLimiter;
     private final java.util.Map<UUID, UUID> connectionTokens = new ConcurrentHashMap<>();
     private final java.util.Map<UUID, ServerGamePacketListenerImpl> connections = new ConcurrentHashMap<>();
+    /** Flight permission snapshotted while a player is unauthenticated; restored after login. */
+    private record FlightSnapshot(boolean mayFly) { }
+    private final java.util.Map<UUID, FlightSnapshot> flightSnapshots = new ConcurrentHashMap<>();
     private final Set<UUID> busy = ConcurrentHashMap.newKeySet();
     /** Resolves translated console lines; English-only until the language bundle is loaded. */
     private volatile VoidAuthMessageResolver console = VoidAuthMessageResolver.englishOnly();
@@ -522,6 +525,8 @@ public final class VoidAuthFabric implements ModInitializer {
             }
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            // Never persist the pending flight grant into the player data.
+            restoreFlight(handler.player);
             loginProtection.clear(handler.player.getUUID());
             // An unconfirmed 2FA enrollment must never outlive its session: drop the QR map.
             VoidAuthFabricQrMap.discardEnrollment(handler.player, recovery);
@@ -537,9 +542,39 @@ public final class VoidAuthFabric implements ModInitializer {
             for (var player : server.getPlayerList().getPlayers()) {
                 if (sessions.isExpired(player.getUUID())) player.connection.disconnect(
                         net.minecraft.network.chat.Component.literal(messages.get("session-expired-kick")));
+                // Unauthenticated players are frozen airborne; keep the vanilla fly check
+                // from disconnecting them, and hand the grant back after authentication.
+                if (sessions.isAuthenticated(player.getUUID())) restoreFlight(player);
+                else freezeFlight(player);
             }
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> close());
+    }
+
+    /**
+     * Play packets of unauthenticated players are cancelled, so the vanilla server would see
+     * them hovering airborne without flight permission and disconnect them ("Flying is not
+     * enabled on this server"). Granting flight while pending suppresses that check (packets
+     * stay cancelled regardless); the original grant is snapshotted and restored once the
+     * session authenticates or the player disconnects.
+     */
+    private void freezeFlight(net.minecraft.server.level.ServerPlayer player) {
+        UUID uuid = player.getUUID();
+        if (flightSnapshots.containsKey(uuid)) return;
+        boolean mayFly = player.getAbilities().mayfly;
+        flightSnapshots.put(uuid, new FlightSnapshot(mayFly));
+        if (!mayFly) {
+            player.getAbilities().mayfly = true;
+            player.onUpdateAbilities();
+        }
+    }
+
+    private void restoreFlight(net.minecraft.server.level.ServerPlayer player) {
+        FlightSnapshot snapshot = flightSnapshots.remove(player.getUUID());
+        if (snapshot != null && !snapshot.mayFly()) {
+            player.getAbilities().mayfly = false;
+            player.onUpdateAbilities();
+        }
     }
 
     public VoidAuthApi getApi() {
