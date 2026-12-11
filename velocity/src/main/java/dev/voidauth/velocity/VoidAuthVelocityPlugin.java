@@ -111,7 +111,8 @@ public final class VoidAuthVelocityPlugin {
 
     private void migrateConfig() {
         VoidAuthConfigMigrator.migrate(dataDirectory, PluginVersion.VERSION,
-                () -> VoidAuthVelocityPlugin.class.getResourceAsStream("/velocity-default-config.yml"),
+                VoidAuthConfigMigrator.localizedTemplate(dataDirectory.resolve("config.yml"),
+                        "/velocity-default-config-{lang}.yml", "/velocity-default-config.yml"),
                 slf4jLogger(), console);
     }
 

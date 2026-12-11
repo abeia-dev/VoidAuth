@@ -1,0 +1,214 @@
+# ============================================================
+# VoidAuth - tệp cấu hình
+# ============================================================
+# Được tạo tự động ở lần khởi động đầu tiên.
+# Trên Paper, /voidauth reload áp dụng thay đổi không cần khởi động lại.
+# Trên Fabric, khởi động lại máy chủ để áp dụng thay đổi.
+# ============================================================
+
+# Ngôn ngữ của màn hình đăng ký/đăng nhập và thông điệp.
+# Khả dụng: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+# Đổi ngôn ngữ cũng sẽ bản địa hoá các chú thích này ở lần khởi động lại tiếp theo.
+language: pt-BR
+
+# Tên máy chủ của bạn trong thông điệp và màn hình của plugin.
+server-name: VoidAuth
+
+# Cầu nối tùy chọn giữa Velocity và máy chủ đăng nhập Paper.
+# Trong mạng nhiều backend, đặt cùng giá trị trên proxy.
+# Bí mật dùng chung không phải forwarding-secret của Velocity.
+proxy:
+  login-server: login
+  ponte:
+    habilitado: false
+    segredo: ''
+    segredo-arquivo: ''
+
+authentication:
+# VoidAuth xác định mỗi người chơi như thế nào.
+# AUTO (khuyên dùng): tài khoản chính hãng vào đã xác minh; những người còn lại
+# đặt mật khẩu. Giống MIXED.
+# OFFLINE_ONLY: mọi người đăng ký và đăng nhập bằng mật khẩu.
+# ONLINE: chỉ tài khoản chính hãng, với online-mode=true.
+# ONLINE_ONLY: chỉ tài khoản Ely.by và Mojang chính hãng đã xác minh;
+# tên ngoại tuyến bị từ chối khi đăng nhập.
+# NETWORK (hoặc PROXY): xác minh nằm trên proxy; backend dùng chuyển tiếp
+# hiện đại, online-mode=false, chỉ proxy truy cập. MIXED: như AUTO.
+# Cần khởi động lại và phải khớp với online-mode.
+  identity-mode: AUTO
+
+# Người chơi đăng nhập thế nào: chat (mặc định; /login và /register trong chat)
+# hoặc form (hộp thoại trước khi vào). Client cũ hơn 1.21.6 không mở được
+# hộp thoại và tự động dùng chat trên kết nối đó.
+  auth-method: chat
+
+# Paper (tùy chọn): giữ người chơi trong thế giới chờ trống (không khối;
+# lơ lửng trên không) cho đến khi xác thực. Thế giới chính và tọa độ của nó
+# chỉ được gửi sau khi đăng nhập. false tắt thế giới chờ.
+  waiting-world: true
+
+# Miễn nhiễm sát thương sau xác thực (kể cả chính hãng và Bedrock).
+# 0 tắt. Tối đa 3600 giây. Trên Paper áp dụng bằng /voidauth reload.
+  invulnerability-seconds: 3
+
+# Âm thanh khi đăng nhập thành công. NONE tắt nó.
+  success-sound: minecraft:entity.player.levelup
+
+# Giới hạn số lần sai mật khẩu.
+# maximum-failures / window-seconds / cooldown-seconds: ngưỡng, cửa sổ, thời gian chờ gốc.
+# Mỗi lần sai thêm sẽ nhân đôi thời gian chờ, tối đa 16 lần.
+  rate-limit:
+    maximum-failures: 1
+    window-seconds: 300
+    cooldown-seconds: 1
+
+# Thời gian đăng ký/đăng nhập sau khi kết nối (5 đến 3600).
+  login-timeout-seconds: 45
+# Tự động đăng nhập cho người chơi ngoại tuyến từ cùng IP.
+# true (mặc định): sau đăng ký/đăng nhập, tự động vào trong 24 giờ
+# từ cùng IP, nếu sessoes.piratas cũng được bật. false: mật khẩu mỗi lần kết nối.
+  auto-login-offline: true
+# Tự động đổi tên tài khoản chính hãng đã đổi tên Mojang.
+# Ở lần đăng nhập đã xác minh tiếp theo, tên đã lưu sẽ theo Mojang;
+# mật khẩu, kho đồ, quyền, 2FA và độ tin cậy IP được giữ nguyên.
+  rename-original-nick: true
+
+sessoes:
+# false buộc tài khoản ngoại tuyến xác thực lại mỗi lần kết nối.
+# true cho phép tự động đăng nhập theo IP khi được bật ở trên.
+  piratas: true
+
+elyby:
+# Xác thực Ely.by (tài khoản Ely.by chính hãng).
+# false (mặc định): chỉ xác minh tài khoản Mojang chính hãng.
+# true: nếu tên tồn tại trên Ely.by, chứng minh phiên được yêu cầu từ Ely.by;
+# ngược lại tiếp tục đường Mojang. Yêu cầu chế độ ngoại tuyến
+# (AUTO/MIXED/ONLINE_ONLY), online-mode=false và client đã xác thực Ely.by.
+  habilitado: true
+
+# Địa chỉ máy chủ xác thực Ely.by. Chỉ HTTPS (HTTP chỉ localhost).
+  url-base: https://authserver.ely.by
+
+# Thời gian chờ kết nối HTTP, tính bằng giây (1 đến 30).
+  tempo-conexao-segundos: 3
+
+# Thời gian chờ phản hồi HTTP, tính bằng giây (1 đến 30).
+  tempo-resposta-segundos: 5
+
+connections:
+# Kết nối đồng thời từ cùng một IP (1 đến 1000). Cần khởi động lại.
+  maximum-per-ip: 5
+
+passwords:
+# Độ dài mật khẩu tối thiểu và tối đa, tính bằng ký tự.
+  minimum-length: 8
+  maximum-length: 32
+# Mật khẩu bị cấm, so sánh không phân biệt hoa thường.
+  blocked: [password, '12345678', qwerty123]
+
+storage:
+# Nơi lưu tài khoản. LOCAL: SQLite trong thư mục plugin (khuyên dùng).
+# MYSQL: cơ sở dữ liệu MySQL bên ngoài. Cần khởi động lại.
+  mode: LOCAL
+
+  local:
+# Tên tệp cơ sở dữ liệu cục bộ (phải kết thúc bằng .db).
+    file: accounts.db
+
+  mysql:
+# Cài đặt MySQL (chỉ khi mode: MYSQL). Máy chủ cơ sở dữ liệu.
+    host: localhost
+# Cổng MySQL.
+    port: 3306
+# Tên cơ sở dữ liệu (phải đã tồn tại).
+    database: voidauth
+# Tên người dùng cơ sở dữ liệu.
+    username: voidauth
+# Tên biến môi trường chứa mật khẩu cơ sở dữ liệu.
+# Không bao giờ viết mật khẩu vào tệp này.
+    password-env: VOIDAUTH_DB_PASSWORD
+# Kết nối đang mở tới máy chủ MySQL.
+    pool-size: 5
+
+# Tiêu đề lớn trên màn hình (Paper). Được tải lại bằng /voidauth reload.
+titles:
+# false tắt mọi tiêu đề và chỉ giữ thông điệp chat.
+  enabled: true
+# Màn hình hiển thị trước /login hoặc /register.
+  before-auth:
+# Thời gian xuất hiện, tính bằng tick (20 tick = 1 giây).
+    fade-in: 10
+# Thời gian hiển thị. -1 = cho đến khi hết thời gian đăng nhập.
+    stay: -1
+    fade-out: 10
+# Màn hình chào mừng sau xác thực, với loại tài khoản
+# (chính hãng, pirate hoặc bedrock) trong phụ đề.
+  after-auth:
+    fade-in: 10
+# Thời gian hiển thị.
+    stay: 80
+    fade-out: 10
+
+# ============================================================
+# Kiểm tra cập nhật tự động (phiên bản VoidAuth mới trên GitHub).
+# ============================================================
+atualizacao:
+# false tắt mọi kiểm tra cập nhật.
+  habilitado: true
+# AVISAR (mặc định): chỉ cảnh báo. BAIXAR: tải jar đã xác minh sau ủy quyền
+# đã ghi. ATUALIZAR: mỗi lần kiểm tra đều xác minh (SHA-256) và chuẩn bị
+# thay thế; trên Paper máy chủ tự khởi động lại sau đó.
+# Jar đang chạy không bao giờ bị ghi đè; khởi động lại luôn cần thiết.
+  modo: AVISAR
+# Khoảng giữa các lần kiểm tra, tính bằng phút (tối thiểu 30).
+  intervalo-minutos: 360
+
+
+# ============================================================
+# Chống lạm dụng (tài khoản theo IP, VPN/datacenter, tự tạo).
+# ============================================================
+anti-abuso:
+# Có thể tạo bao nhiêu tài khoản từ cùng một IP. 0 tắt.
+# Địa chỉ không bao giờ được lưu dạng văn bản thuần (thẻ HMAC-SHA256).
+  contas-por-ip: 5
+
+# BLOQUEAR (mặc định) hoặc SOMENTE_AVISO khi đạt giới hạn.
+# Chỉ đăng ký mới bị ảnh hưởng; tài khoản hiện có vẫn đăng nhập bình thường.
+  comportamento: BLOQUEAR
+
+  vpn:
+# true chặn địa chỉ VPN/datacenter.
+    habilitado: true
+# BLOQUEAR (mặc định) hoặc SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+# Danh sách IP công khai (chỉ HTTPS). Lỗi của chúng không bao giờ chặn máy chủ.
+    listas:
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv6.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt
+      - https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt
+      - https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+      - https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt
+# Tần suất làm mới danh sách, tính bằng phút (tối thiểu 30).
+    atualizar-minutos: 360
+# Tệp blocklist cục bộ tùy chọn (tuyệt đối hoặc tương đối với plugin).
+    arquivo-local: ''
+
+  anti-bot:
+# Số tài khoản mới từ cùng IP trong cửa sổ kích hoạt anti-bot.
+    contas-novas-por-ip: 3
+# Cửa sổ phát hiện, tính bằng giây.
+    janela-segundos: 60
+# BLOQUEAR (mặc định) hoặc SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+
+
+# ============================================================
+# Giả mạo quản trị (Paper: /forcelogin).
+# ============================================================
+impersonacao:
+# Hiệu lực vé giả mạo, tính bằng giây (10 đến 3600).
+# Dùng một lần, gắn với tên, tự hết hạn.
+  validade-segundos: 60

@@ -35,11 +35,13 @@ authentication:
   # AUTO (recomendado): conta original entra já verificada; quem não
   #   tem conta original registra uma senha. É o mesmo que MIXED.
   # OFFLINE_ONLY: todos precisam registrar e digitar senha.
-  # ONLINE: aceita somente conta original. Use online-mode=true.
+  # ONLINE: aceita somente conta original da mojang.Use online-mode=true.
   # NETWORK (ou PROXY): a verificação fica no proxy; o backend usa
   #   forwarding moderno, online-mode=false e fica acessível somente
   #   ao proxy. É obrigatório quando o forwarding é detectado.
   # MIXED: igual a AUTO.
+  # ONLINE_ONLY: aceita somente Ely.by e contas originais Mojang;
+  # nomes offline são recusados na entrada.
   # Exemplos: identity-mode: OFFLINE_ONLY | identity-mode: NETWORK
   # Precisa reiniciar. O valor precisa combinar com online-mode em
   # server.properties, senão o servidor não inicia.
@@ -54,7 +56,7 @@ authentication:
   # Exemplos: auth-method: form | auth-method: chat
   # No Paper, /voidauth reload aplica em novas conexões; no Fabric,
   # reinicie.
-  auth-method: form
+  auth-method: chat
 
   # Paper (opcional): mantém o jogador em um mundo de espera vazio
   # (sem nenhum bloco; ele fica parado no ar) até autenticar.

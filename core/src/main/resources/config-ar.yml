@@ -1,0 +1,213 @@
+# ============================================================
+# VoidAuth - ملف الإعدادات
+# ============================================================
+# يُنشأ تلقائيًا عند أول تشغيل.
+# على Paper، /voidauth reload يطبّق التغييرات التي لا تحتاج إعادة تشغيل.
+# على Fabric، أعد تشغيل الخادم لتطبيق أي تغيير.
+# ============================================================
+
+# لغة شاشات التسجيل/تسجيل الدخول والرسائل.
+# المتوفرة: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+# تغيير اللغة يوطّن هذه التعليقات أيضًا عند إعادة التشغيل التالية.
+language: pt-BR
+
+# اسم خادمك في رسائل وشاشات الإضافة.
+server-name: VoidAuth
+
+# جسر اختياري بين Velocity وخادم تسجيل دخول Paper.
+# في الشبكات متعددة الخلفيات، اضبط القيم نفسها على الوكيل أيضًا.
+# السر المشترك ليس سر تحويل Velocity.
+proxy:
+  login-server: login
+  ponte:
+    habilitado: false
+    segredo: ''
+    segredo-arquivo: ''
+
+authentication:
+# كيف يميّز VoidAuth كل لاعب.
+# AUTO (موصى به): الحسابات الأصلية تدخل موثقة؛ البقية يضعون كلمة مرور.
+# مثل MIXED.
+# OFFLINE_ONLY: الجميع يسجّل ويدخل بكلمة مرور.
+# ONLINE: الحسابات الأصلية فقط، مع online-mode=true.
+# ONLINE_ONLY: حسابات Ely.by وMojang الأصلية الموثقة فقط؛
+# الأسماء دون اتصال تُرفض عند الدخول.
+# NETWORK (أو PROXY): التحقق على الوكيل؛ الخلفية تستخدم التحويل الحديث
+# وonline-mode=false ووصول الوكيل فقط. MIXED: مثل AUTO.
+# يتطلب إعادة تشغيل ويجب أن يطابق online-mode.
+  identity-mode: AUTO
+
+# كيف يسجّل اللاعبون الدخول: الدردشة (افتراضي؛ /login و/register في الدردشة)
+# أو النموذج (حوار قبل الدخول). لا تستطيع العملاء الأقدم من 1.21.6 فتح
+# الحوار وتستخدم الدردشة تلقائيًا في ذلك الاتصال.
+  auth-method: chat
+
+# Paper (اختياري): يُبقي اللاعب في عالم انتظار فارغ (بدون كتل؛
+# عالق في الهواء) حتى المصادقة. يُرسل العالم الرئيسي وإحداثياته بعد الدخول فقط.
+# false يعطّل عالم الانتظار. خادم تسجيل دخول مخصص: الوكيل يعزل أصلًا.
+  waiting-world: true
+
+# حصانة من الضرر بعد المصادقة (بما في ذلك الأصلي وBedrock).
+# 0 يعطّلها. حتى 3600 ثانية. على Paper يطبقها /voidauth reload.
+  invulnerability-seconds: 3
+
+# صوت الدخول الناجح. NONE يعطّله.
+  success-sound: minecraft:entity.player.levelup
+
+# حد محاولات كلمة المرور الخاطئة.
+# maximum-failures / window-seconds / cooldown-seconds: العتبة والنافذة والانتظار الأساسي.
+# كل فشل إضافي يضاعف الانتظار حتى 16 ضعفًا.
+  rate-limit:
+    maximum-failures: 1
+    window-seconds: 300
+    cooldown-seconds: 1
+
+# الوقت المتاح للتسجيل أو الدخول بعد الاتصال (من 5 إلى 3600).
+  login-timeout-seconds: 45
+# تسجيل الدخول التلقائي للاعبين دون اتصال من نفس IP.
+# true (افتراضي): بعد التسجيل/الدخول يدخل تلقائيًا لمدة 24 ساعة
+# من نفس IP، إذا كان sessoes.piratas مفعّلًا أيضًا. false: كلمة المرور في كل اتصال.
+  auto-login-offline: true
+# إعادة تسمية تلقائية للحسابات الأصلية التي غيّرت اسم Mojang.
+# عند الدخول الموثّق التالي يتبع الاسم المحفوظ Mojang؛
+# كلمة المرور والمخزون والأذونات و2FA وثقة IP تبقى كما هي.
+  rename-original-nick: true
+
+sessoes:
+# false يفرض مصادقة جديدة في كل اتصال لحسابات دون اتصال.
+# true يسمح بتسجيل الدخول التلقائي عبر IP عند تفعيله أعلاه.
+  piratas: true
+
+elyby:
+# مصادقة Ely.by (حسابات Ely.by الأصلية).
+# false (افتراضي): تُتحقق حسابات Mojang الأصلية فقط.
+# true: إذا وُجد الاسم على Ely.by، يُطلب إثبات الجلسة من Ely.by؛
+# وإلا يستمر مسار Mojang. يتطلب وضعًا دون اتصال
+# (AUTO/MIXED/ONLINE_ONLY) وonline-mode=false وعميلًا مصادقًا عبر Ely.by.
+  habilitado: true
+
+# عنوان خادم مصادقة Ely.by. HTTPS فقط (HTTP على localhost فقط).
+  url-base: https://authserver.ely.by
+
+# مهلة اتصال HTTP بالثواني (من 1 إلى 30).
+  tempo-conexao-segundos: 3
+
+# مهلة استجابة HTTP بالثواني (من 1 إلى 30).
+  tempo-resposta-segundos: 5
+
+connections:
+# الاتصالات المتزامنة من نفس IP (من 1 إلى 1000). يتطلب إعادة تشغيل.
+  maximum-per-ip: 5
+
+passwords:
+# الحد الأدنى والأقصى لطول كلمة المرور بالأحرف.
+  minimum-length: 8
+  maximum-length: 32
+# كلمات مرور محظورة، مقارنة دون اعتبار حالة الأحرف.
+  blocked: [password, '12345678', qwerty123]
+
+storage:
+# مكان حفظ الحسابات. LOCAL: SQLite في مجلد الإضافة (موصى به).
+# MYSQL: قاعدة MySQL خارجية. يتطلب إعادة تشغيل.
+  mode: LOCAL
+
+  local:
+# اسم ملف قاعدة البيانات المحلية (يجب أن ينتهي بـ .db).
+    file: accounts.db
+
+  mysql:
+# إعدادات MySQL (فقط عند mode: MYSQL). مضيف قاعدة البيانات.
+    host: localhost
+# منفذ MySQL.
+    port: 3306
+# اسم قاعدة البيانات (يجب أن توجد مسبقًا).
+    database: voidauth
+# اسم مستخدم قاعدة البيانات.
+    username: voidauth
+# اسم متغير البيئة الذي يحتوي كلمة مرور القاعدة.
+# لا تكتب كلمة المرور أبدًا في هذا الملف.
+    password-env: VOIDAUTH_DB_PASSWORD
+# الاتصالات المفتوحة بخادم MySQL.
+    pool-size: 5
+
+# عناوين كبيرة على الشاشة (Paper). تُعاد تحميلها بـ /voidauth reload.
+titles:
+# false يعطّل كل العناوين ويبقي رسائل الدردشة فقط.
+  enabled: true
+# الشاشة المعروضة قبل /login أو /register.
+  before-auth:
+# وقت الظهور بالتيكات (20 تيك = ثانية واحدة).
+    fade-in: 10
+# الوقت على الشاشة. -1 = حتى انتهاء مهلة الدخول.
+    stay: -1
+    fade-out: 10
+# شاشة الترحيب بعد المصادقة، مع نوع الحساب
+# (أصلي أو قرصان أو bedrock) في العنوان الفرعي.
+  after-auth:
+    fade-in: 10
+# الوقت على الشاشة.
+    stay: 80
+    fade-out: 10
+
+# ============================================================
+# التحقق التلقائي من التحديثات (إصدارات VoidAuth الجديدة على GitHub).
+# ============================================================
+atualizacao:
+# false يعطّل كل التحقق من التحديثات.
+  habilitado: true
+# AVISAR (افتراضي): تنبيه فقط. BAIXAR: تنزيل الجار الموثّق بعد إذن مسجّل.
+# ATUALIZAR: في كل فحص تحقق (SHA-256) وجهّز الاستبدال؛ على Paper يعيد
+# الخادم تشغيل نفسه بعدها. لا يُستبدل الجار العامل أبدًا؛ إعادة التشغيل دائمًا لازمة.
+  modo: AVISAR
+# الفاصل بين الفحوص بالدقائق (30 على الأقل).
+  intervalo-minutos: 360
+
+
+# ============================================================
+# الحماية من الإساءة (حسابات لكل IP، VPN/مراكز بيانات، إنشاء تلقائي).
+# ============================================================
+anti-abuso:
+# كم حسابًا يمكن إنشاؤه من نفس IP. 0 يعطّل.
+# لا يُحفظ العنوان أبدًا بنص واضح (وسم HMAC-SHA256).
+  contas-por-ip: 5
+
+# BLOQUEAR (افتراضي) أو SOMENTE_AVISO عند بلوغ الحد.
+# يتأثر التسجيل الجديد فقط؛ الحسابات الموجودة تدخل كالمعتاد.
+  comportamento: BLOQUEAR
+
+  vpn:
+# true يحظر عناوين VPN/مراكز البيانات.
+    habilitado: true
+# BLOQUEAR (افتراضي) أو SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+# قوائم IP عامة (HTTPS فقط). أخطاؤها لا تحظر الخادم أبدًا (آمن عند الفشل).
+    listas:
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv6.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt
+      - https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt
+      - https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+      - https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt
+# تكرار تحديث القوائم بالدقائق (30 على الأقل).
+    atualizar-minutos: 360
+# ملف قائمة حظر محلي اختياري (مطلق أو نسبي إلى الإضافة).
+    arquivo-local: ''
+
+  anti-bot:
+# الحسابات الجديدة من نفس IP ضمن النافذة التي تُطلق مكافحة الروبوتات.
+    contas-novas-por-ip: 3
+# نافذة الكشف بالثواني.
+    janela-segundos: 60
+# BLOQUEAR (افتراضي) أو SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+
+
+# ============================================================
+# انتحال الإدارة (Paper: /forcelogin).
+# ============================================================
+impersonacao:
+# صلاحية تذكرة الانتحال بالثواني (من 10 إلى 3600).
+# استخدام واحد، مرتبط بالاسم، ينتهي تلقائيًا.
+  validade-segundos: 60

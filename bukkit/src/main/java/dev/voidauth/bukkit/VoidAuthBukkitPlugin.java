@@ -151,6 +151,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             long expiresAt) { }
     private final Map<UUID, PremiumTicket> admittedPremium = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> premiumSessions = new ConcurrentHashMap<>();
+    /** Live Ely.by-verified sessions, so messages can name the proving provider. */
+    private final Set<UUID> elybySessions = ConcurrentHashMap.newKeySet();
+    /** Admins already guided into the setup wizard during this session. */
+    private final Set<UUID> wizardOffered = ConcurrentHashMap.newKeySet();
     /** Identity kind proved for each live premium session (Mojang or Ely.by). */
     private final Map<UUID, VoidAuthAccountStore.IdentityKind> premiumIdentityKinds =
             new ConcurrentHashMap<>();
@@ -251,7 +255,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     }
 
     /** Account families that receive their own subtitle on the welcome screen. */
-    private enum AccountKind { ORIGINAL, PIRATE, BEDROCK }
+    private enum AccountKind { ORIGINAL, PIRATE, BEDROCK, ELYBY }
 
     @Override public void onLoad() {
         VoidAuthLog4jFilter.install();
@@ -272,7 +276,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         try {
             // Migrates config.yml against the shipped template before anything reads it; fail-safe.
-            VoidAuthConfigMigrator.migrate(getDataFolder().toPath(), getPluginMeta().getVersion());
+            VoidAuthConfigMigrator.migrate(getDataFolder().toPath(), getPluginMeta().getVersion(),
+                    VoidAuthConfigMigrator.localizedTemplate(
+                            getDataFolder().toPath().resolve("config.yml"), "/config-{lang}.yml", "/config.yml"),
+                    System.getLogger("VoidAuth"));
             identityMode = VoidAuthIdentityMode.load(getDataFolder().toPath().resolve("config.yml"));
             VoidAuthPaperNetworkDetection.validate(identityMode);
             if (getServer().getOnlineMode() != (identityMode == VoidAuthIdentityMode.ONLINE))
@@ -291,14 +298,15 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     : VoidAuthProviderVerifier.create(
                             Clock.systemUTC(), getDataFolder().toPath().resolve("config.yml"));
             this.providerVerifier = providerVerifier;
-            if (identityMode == VoidAuthIdentityMode.PROXY || identityMode == VoidAuthIdentityMode.MIXED) {
+            if (identityMode == VoidAuthIdentityMode.PROXY || identityMode == VoidAuthIdentityMode.MIXED
+                    || identityMode == VoidAuthIdentityMode.ONLINE_ONLY) {
                 proxyVerifier = providerVerifier;
             }
             if (identityMode != VoidAuthIdentityMode.ONLINE)
                 // Share the same verifier so the admission check reuses its cached profile
                 // instead of issuing a second request for the same name to the same endpoint.
                 offlineAdmission = new VoidAuthOfflineAdmission(accounts, providerVerifier);
-            if (identityMode == VoidAuthIdentityMode.MIXED) {
+            if (identityMode == VoidAuthIdentityMode.MIXED || identityMode == VoidAuthIdentityMode.ONLINE_ONLY) {
                 premiumWorkers = new ThreadPoolExecutor(2, 2, 0,
                         TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(32),
                         task -> {
@@ -336,6 +344,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             serverName = loadServerName();
             limiter = runtime.newRateLimiter(Clock.systemUTC());
             setupWizard = VoidAuthSetupWizard.create(getDataFolder().toPath().resolve("config.yml"));
+            if (setupWizard != null && !setupWizard.isFinished())
+                getLogger().info(messages.get("setup.first-start-notice"));
             freshInstallAtStartup = isFreshInstall();
             var bridgeConfig = VoidAuthProxyBridgeConfig.load(
                     getDataFolder().toPath().resolve("config.yml"), getDataFolder().toPath(), System.getenv());
@@ -524,7 +534,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
 
     @Override public List<String> onTabComplete(@NonNull CommandSender sender,
             @NonNull Command command, @NonNull String alias, String @NonNull [] args) {
-        if (command.getName().equalsIgnoreCase("premium") && args.length == 1) {
+        if ((command.getName().equalsIgnoreCase("premium") || command.getName().equalsIgnoreCase("elyby"))
+                && args.length == 1) {
             return args[0].toLowerCase(Locale.ROOT).startsWith("c")
                     ? List.of("cancel") : List.of();
         }
@@ -548,7 +559,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             return List.of();
         List<String> options = args.length == 1 ? List.of("status", "reload", "debug", "admin",
                         "verify", "forcelogin", "delete", "unregister", "dupeip", "register", "changepass",
-                        "export", "import", "update", "setup", "help")
+                        "export", "import", "update", "help")
                 : args.length == 2 && args[0].equalsIgnoreCase("setup") ? List.of("cancel", "choose")
                 : args.length == 2 && args[0].equalsIgnoreCase("admin") ? List.of("info", "list")
                 : args.length == 2 && args[0].equalsIgnoreCase("update")
@@ -636,23 +647,34 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     }
 
     /**
-     * Offers the clickable setup assistant on a fresh install (no accounts yet, setup not
-     * finished) to operators/admins whose identity is proven: an authenticated session or an
-     * original (online/premium) one. An unverified offline nickname is never trusted with it.
+     * Starts the pre-configuration guidance automatically for a proven operator/admin while
+     * setup is unfinished: no command is needed, and the wizard opens once per session.
+     * An unverified offline nickname is never trusted with it.
      */
     private void offerSetupIfFreshInstall(Player player) {
-        if (setupWizard == null || setupWizard.isFinished()) return;
-        if (!player.isOp() && !player.hasPermission("voidauth.admin")) return;
-        if (pending(player)) return;
-        if (setupWizard.isActive(player.getUniqueId())) {
-            VoidAuthSetupWizard.Step step = setupWizard.start(player.getUniqueId(), true);
-            if (step != null) VoidAuthSetupButtons.show(player, step, currentMessages());
-            return;
+        startGuidedSetup(player);
+    }
+
+    /**
+     * Starts the first-run pre-configuration for a proven operator/admin. Returns true when
+     * the wizard now owns the player (still held in the waiting world); the caller must not
+     * teleport to gameplay until the wizard completes or is cancelled.
+     */
+    private boolean startGuidedSetup(Player player) {
+        if (setupWizard == null || setupWizard.isFinished()) return false;
+        if (!player.isOp() && !player.hasPermission("voidauth.admin")) return false;
+        if (!wizardOffered.add(player.getUniqueId())) return false;
+        VoidAuthSetupWizard.Step step;
+        try {
+            step = setupWizard.start(player.getUniqueId(), true);
+        } catch (Exception ex) {
+            getLogger().warning("Unable to save VoidAuth setup progress: " + ex.getClass().getSimpleName());
+            return false;
         }
-        if (!freshInstallAtStartup) return;
-        player.sendMessage(messages.component("setup.auto-offer"));
-        player.sendMessage(Component.text("[" + messages.get("setup.button-start") + "]", NamedTextColor.AQUA)
-                .clickEvent(ClickEvent.runCommand("/voidauth setup")));
+        if (step == null || step == VoidAuthSetupWizard.Step.COMPLETED) return false;
+        player.sendMessage(messages.get("setup.admin-confirmed").replace("{player}", player.getName()));
+        VoidAuthSetupButtons.show(player, step, currentMessages());
+        return true;
     }
 
     /** A fresh install has no registered accounts; existing installs are never re-offered. */
@@ -742,6 +764,16 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     return true;
                 }
                 activatePremium(player, args);
+            } else sender.sendMessage(messages.get("command-requires-player"));
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("elyby")) {
+            if (sender instanceof Player player) {
+                if (impersonationBlocks(player)) {
+                    player.sendMessage(messages.get("impersonation-action-blocked"));
+                    return true;
+                }
+                activateElyby(player, args);
             } else sender.sendMessage(messages.get("command-requires-player"));
             return true;
         }
@@ -988,7 +1020,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 VoidAuthSetupButtons.show(player, step, currentMessages());
             } else if (args.length == 2 && args[1].equalsIgnoreCase("cancel")) {
                 setupWizard.cancel(player.getUniqueId());
+                wizardOffered.remove(player.getUniqueId());
                 player.sendMessage(messages.get("setup.cancelled"));
+                if (!pending(player)) finishPlacement(player);
             } else if (args.length == 3 && args[1].equalsIgnoreCase("choose")) {
                 advanceSetup(player, args[2]);
             } else {
@@ -1773,6 +1807,100 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         });
     }
 
+    /** Ely.by counterpart of {@link #activatePremium}: links this account to an Ely.by identity. */
+    private void activateElyby(Player player, String[] args) {
+        if (args.length == 1 && args[0].equalsIgnoreCase("cancel")) {
+            cancelElyby(player);
+            return;
+        }
+        if (args.length != 0) { player.sendMessage(messages.get("usage-elyby")); return; }
+        UUID uuid = player.getUniqueId();
+        UUID token = connectionTokens.get(uuid);
+        UUID accountUuid = sessions == null ? null : sessions.accountUuid(uuid).orElse(null);
+        if (token == null || accountUuid == null || !sessions.isAuthenticated(uuid)) {
+            player.sendMessage(messages.get("command-login-required"));
+            return;
+        }
+        if (!activeOperations.add(uuid)) {
+            player.sendMessage(messages.get("2fa-operation-busy"));
+            return;
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            int outcome;
+            try {
+                if (!token.equals(connectionTokens.get(uuid)) || !sessions.isAuthenticated(uuid)) {
+                    activeOperations.remove(uuid);
+                    return;
+                }
+                if (elybySessions.contains(uuid)) {
+                    boolean linked = accounts.bindVerifiedIdentity(accountUuid,
+                            VoidAuthAccountStore.KIND_ELYBY, uuid);
+                    if (linked) linked = accounts.enablePremiumAuto(accountUuid, uuid);
+                    if (linked) accounts.cancelElyClaim(accountUuid);
+                    outcome = linked ? 1 : 0;
+                } else {
+                    var elyConfig = dev.voidauth.core.VoidAuthElyByConfig.load(
+                            getDataFolder().toPath().resolve("config.yml"));
+                    if (!elyConfig.enabled()) {
+                        outcome = 4;
+                    } else {
+                        String name = player.getName();
+                        var profile = new dev.voidauth.core.VoidAuthElyByVerifier(
+                                elyConfig, Clock.systemUTC()).lookup(name);
+                        if (profile.status() == VoidAuthProfileVerifier.Status.OFFLINE) outcome = 3;
+                        else if (profile.status() != VoidAuthProfileVerifier.Status.PREMIUM
+                                || profile.uuid() == null || profile.name() == null
+                                || !profile.name().equalsIgnoreCase(name)) outcome = 0;
+                        else outcome = accounts.stageElyClaim(accountUuid, profile.uuid(), name,
+                                System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(10)) ? 2 : 0;
+                    }
+                }
+            } catch (Exception ex) { outcome = 0; }
+            int result = outcome;
+            if (!isEnabled()) { activeOperations.remove(uuid); return; }
+            Bukkit.getScheduler().runTask(this, () -> {
+                try {
+                    if (!token.equals(connectionTokens.get(uuid)) || !player.isOnline()) return;
+                    player.sendMessage(switch (result) {
+                        case 1 -> messages.get("elyby-linked");
+                        case 2 -> messages.get("elyby-upgrade-requested");
+                        case 3 -> messages.get("elyby-no-account");
+                        case 4 -> messages.get("elyby-not-enabled");
+                        default -> messages.get("elyby-link-failed");
+                    });
+                } finally { activeOperations.remove(uuid); }
+            });
+        });
+    }
+
+    private void cancelElyby(Player player) {
+        UUID uuid = player.getUniqueId();
+        UUID token = connectionTokens.get(uuid);
+        UUID accountUuid = sessions == null ? null : sessions.accountUuid(uuid).orElse(null);
+        if (token == null || accountUuid == null || !sessions.isAuthenticated(uuid)) {
+            player.sendMessage(messages.get("command-login-required"));
+            return;
+        }
+        if (!activeOperations.add(uuid)) {
+            player.sendMessage(messages.get("2fa-operation-busy"));
+            return;
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            boolean cancelled;
+            try { cancelled = accounts.cancelElyClaim(accountUuid); }
+            catch (Exception ex) { cancelled = false; }
+            boolean result = cancelled;
+            if (!isEnabled()) { activeOperations.remove(uuid); return; }
+            Bukkit.getScheduler().runTask(this, () -> {
+                try {
+                    if (!token.equals(connectionTokens.get(uuid)) || !player.isOnline()) return;
+                    player.sendMessage(result ? messages.get("elyby-cancel-success")
+                            : messages.get("elyby-cancel-none"));
+                } finally { activeOperations.remove(uuid); }
+            });
+        });
+    }
+
     @EventHandler(priority = EventPriority.LOWEST) public void onPreLogin(AsyncPlayerPreLoginEvent event) {
         if (identityMode == VoidAuthIdentityMode.ONLINE || event.getLoginResult() != AsyncPlayerPreLoginEvent.Result.ALLOWED)
             return;
@@ -1827,7 +1955,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                         rejectPreLogin(event, messages.get("kick-forwarded-premium-invalid"));
                     else admittedPremium.put(event.getUniqueId(), new PremiumTicket(profile.uuid(), event.getName(),
                             event.getAddress().getHostAddress(), premiumIdentityKind(event.getName()),
-                            System.currentTimeMillis() + 30000));
+                            System.currentTimeMillis() + 120000));
                     return;
                 }
                 if (profile.status() != VoidAuthProfileVerifier.Status.OFFLINE
@@ -1836,7 +1964,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     return;
                 }
             }
-            if (identityMode == VoidAuthIdentityMode.MIXED) {
+            if (identityMode == VoidAuthIdentityMode.MIXED || identityMode == VoidAuthIdentityMode.ONLINE_ONLY) {
                 String address = event.getAddress().getHostAddress();
                 var verified = premiumLogin.takeVerified(event.getName(), address);
                 if (verified.isPresent()) {
@@ -1851,9 +1979,13 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     UUID verifiedUuid = admission.uuid();
                     replaceProfileId(event, verifiedUuid);
                     admittedPremium.put(verifiedUuid, new PremiumTicket(verifiedUuid, event.getName(),
-                            address, verifiedKind, System.currentTimeMillis() + 30000));
+                            address, verifiedKind, System.currentTimeMillis() + 120000));
                     return;
                 }
+            }
+            if (identityMode == VoidAuthIdentityMode.ONLINE_ONLY) {
+                rejectPreLogin(event, messages.get("online-only-rejected"));
+                return;
             }
             var decision = offlineAdmission.check(event.getName(), event.getUniqueId());
             if (decision != VoidAuthOfflineAdmission.Decision.ALLOW)
@@ -1930,11 +2062,12 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                         .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
                         .isPresent();
             }
-            // Always show the form first when the client can render dialogs (1.21.6+).
-            // The "Close menu" button switches to chat for this connection only.
-            // Old clients that cannot render dialogs authenticate through chat commands.
-            boolean dialog = dialogSupported(connection);
-            if (!dialog && impersonation == null && !original) return;
+            // Chat mode (the template default) never shows the dialog. Form mode shows
+            // it first when the client can render dialogs (1.21.6+); its "Close menu"
+            // button switches to chat for this connection only. Old clients that cannot
+            // render dialogs authenticate through chat commands.
+            boolean chatForConnection = chatAuthentication || !dialogSupported(connection);
+            if (chatForConnection && impersonation == null && !original) return;
             boolean canClose = impersonation == null && !original;
             attempt = new PreJoinAttempt(connection, accountUuid, name, address, registered, original,
                     identityKind, canClose && registered && recoveryEnrolled(accountUuid), canClose);
@@ -1965,7 +2098,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 if (result == VoidAuthAuthService.Result.SUCCESS) {
                     limiter.success(name, address);
                     preJoinTickets.put(uuid, new PreJoinTicket(accountUuid, name, address, !registered,
-                            System.currentTimeMillis() + 30000));
+                            System.currentTimeMillis() + 120000));
                     connection.getAudience().closeDialog();
                     return;
                 }
@@ -2194,6 +2327,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         if (premium != null) {
             premiumSessions.put(uuid, premium.uuid());
+            if (VoidAuthAccountStore.KIND_ELYBY.equals(premium.identityKind())) elybySessions.add(uuid);
             premiumIdentityKinds.put(uuid, identityKindOf(premium.identityKind()));
         }
         if (!connectionLimiter.acquire(connectionTokens.get(uuid), address)) {
@@ -2312,7 +2446,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                             player.kick(messageComponent(messages.get("disconnect-auth-session-expired")));
                             return;
                         }
-                        if (!finishPlacement(player)) return;
+                        boolean guidedSetup = impersonation == null && startGuidedSetup(player);
+                        if (!guidedSetup && !finishPlacement(player)) return;
                         for (Player other : onlinePlayers()) {
                             other.showPlayer(this, player);
                             if (!pending(other)) player.showPlayer(this, other);
@@ -2357,6 +2492,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         // An unconfirmed 2FA enrollment must never outlive its session: drop the QR map.
         VoidAuthQrMap.discardEnrollment(this, event.getPlayer(), recovery);
         premiumSessions.remove(event.getPlayer().getUniqueId());
+        elybySessions.remove(event.getPlayer().getUniqueId());
+        wizardOffered.remove(event.getPlayer().getUniqueId());
         premiumIdentityKinds.remove(event.getPlayer().getUniqueId());
         accountKinds.remove(event.getPlayer().getUniqueId());
         admittedPremium.remove(event.getPlayer().getUniqueId());
@@ -2370,7 +2507,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     }
 
     @EventHandler(ignoreCancelled = true) public void onMove(PlayerMoveEvent event) {
-        if (pending(event.getPlayer()) && event.getTo() != null
+        boolean frozen = pending(event.getPlayer())
+                || (setupWizard != null && setupWizard.isActive(event.getPlayer().getUniqueId()));
+        if (frozen && event.getTo() != null
                 && (event.getFrom().getX() != event.getTo().getX()
                     || event.getFrom().getY() != event.getTo().getY()
                     || event.getFrom().getZ() != event.getTo().getZ())) event.setCancelled(true);
@@ -2411,7 +2550,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     }
     @EventHandler(ignoreCancelled = true) public void onDamage(EntityDamageEvent event) {
         if (event.getEntity() instanceof Player player
-                && (pending(player) || loginProtection.isProtected(player.getUniqueId()))) event.setCancelled(true);
+                && (pending(player) || loginProtection.isProtected(player.getUniqueId())
+                || (setupWizard != null && setupWizard.isActive(player.getUniqueId())))) event.setCancelled(true);
     }
     @EventHandler(ignoreCancelled = true) public void onAttack(EntityDamageByEntityEvent event) {
         if (event.getDamager() instanceof Player player && pending(player)) event.setCancelled(true);
@@ -2454,15 +2594,21 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         VoidAuthSetupButtons.show(player, next, currentMessages());
         if (next == VoidAuthSetupWizard.Step.COMPLETED) {
-            chatAuthentication = VoidAuthSetupWizard.usesChat(getDataFolder().toPath().resolve("config.yml"));
-            try {
-                serverName = loadServerName();
-                messages = VoidAuthMessages.load(this);
-            } catch (Exception ex) {
-                getLogger().warning("Could not apply the new setup values to messages: "
-                        + ex.getClass().getSimpleName());
+            // Apply the just-saved pre-configuration through the same console reload
+            // an operator would run, then release the player to gameplay.
+            if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "voidauth reload")) {
+                chatAuthentication = VoidAuthSetupWizard.usesChat(getDataFolder().toPath().resolve("config.yml"));
+                try {
+                    serverName = loadServerName();
+                    messages = VoidAuthMessages.load(this);
+                } catch (Exception ex) {
+                    getLogger().warning("Could not apply the new setup values to messages: "
+                            + ex.getClass().getSimpleName());
+                }
             }
             setupWizard.cancel(uuid);
+            wizardOffered.remove(uuid);
+            if (player.isOnline() && !pending(player)) finishPlacement(player);
         }
     }
     private final class VoidAuthPasswordPacketListener extends PacketListenerAbstract {
@@ -2769,7 +2915,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     player.kick(messageComponent(messages.get("disconnect-session-expired")));
                     return;
                 }
-                if (!finishPlacement(player)) return;
+                boolean guidedSetup = !impersonationSession && startGuidedSetup(player);
+                if (!guidedSetup && !finishPlacement(player)) return;
                 var loginProof = impersonationSession ? null : autoLogin.capture(uuid, address).orElse(null);
                 limiter.success(name, address);
                 for (Player other : onlinePlayers()) {
@@ -2783,11 +2930,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 player.sendMessage(impersonationSession
                         ? messages.get("impersonation-authenticated")
                         : command.equals("auto") ? messages.get("login-automatic-ip")
-                        : command.equals("premium-auto") ? messages.get("premium-verified")
+                        : command.equals("premium-auto") ? messages.get(elybySessions.contains(uuid) ? "elyby-verified" : "premium-verified")
                         : messages.get("authenticated", player.getName()));
                 showAfterAuthTitle(player, uuid);
                 playSuccessSound(player);
-                if (!impersonationSession) offerSetupIfFreshInstall(player);
                 if (loginProof != null) Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
                     try {
                         autoLogin.recordLoginIp(loginProof);
@@ -2834,6 +2980,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         String title = translateOrNull("title-after-auth", player.getName());
         String subtitleKey = switch (accountKind(uuid)) {
             case ORIGINAL -> "account-original-subtitle";
+            case ELYBY -> "account-elyby-subtitle";
             case PIRATE -> "account-pirate-subtitle";
             case BEDROCK -> "account-bedrock-subtitle";
         };
@@ -2855,6 +3002,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
 
     /** Account family of the live session; falls back to the identity mode when it is unknown. */
     private AccountKind accountKind(UUID uuid) {
+        if (elybySessions.contains(uuid)) return AccountKind.ELYBY;
         AccountKind kind = accountKinds.get(uuid);
         if (kind != null) return kind;
         if (premiumSessions.containsKey(uuid)) return AccountKind.ORIGINAL;

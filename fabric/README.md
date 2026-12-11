@@ -1,4 +1,4 @@
-# Fabric 26.3 adapter
+# Fabric 26.4 adapter
 
 The `NETWORK` mode (`PROXY` is an equivalent alias) is required when FabricProxy-Lite is loaded. It requires a nonempty modern-forwarding secret and `hackEarlySend=false`. It validates the forwarded profile (UUID compared against Mojang) before completing login. Configuration mismatch stops startup with an actionable error; it is never silently rewritten.
 
@@ -12,6 +12,6 @@ Still untested against a real proxy: the **Fabric** `PROXY` path itself (the bac
 
 ## Build
 
-The build module pins Minecraft 26.3, Java 25, Fabric Loader 0.20.1, Fabric API 0.167.0+26.3 and Loom 1.19.6. It uses the non-remapping Loom plugin for unobfuscated Minecraft releases.
+The build module pins Minecraft 26.4, Java 25, Fabric Loader 0.20.1, Fabric API 0.169.3+26.4.1 and Loom 1.19.6. It uses the non-remapping Loom plugin for unobfuscated Minecraft releases.
 
 The mod ships the pre-join authentication dialog (registration/login before entering the world) and the pending-player guard via mixins, so it does not combine with another auth plugin on the same server.

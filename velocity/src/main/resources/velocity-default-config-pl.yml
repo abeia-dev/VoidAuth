@@ -1,0 +1,61 @@
+# ============================================================
+# VoidAuth Velocity - plik konfiguracyjny
+# ============================================================
+# Tworzony automatycznie przy pierwszym starcie proxy.
+# /voidauth reload przeładowuje wiadomości i ustawienia aktualizacji.
+# Zmiany tożsamości i proxy wymagają restartu Velocity.
+# Porty, serwery i forwarding znajdują się w velocity.toml.
+# Konta, hasła i baza znajdują się w Paperze logowania.
+# ============================================================
+
+# Język wiadomości konsoli proxy.
+# Dostępne: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+language: pt-BR
+
+# Nazwa serwera widoczna w wiadomościach proxy (%server_name%).
+server-name: VoidAuth
+
+identity:
+# MIXED (domyślnie): sprawdza w Mojang, które nazwy są oryginalne;
+# kto nie ma konta Mojang, uwierzytelnia się na Paperze logowania.
+# ONLINE: tylko konta oryginalne z ważną sesją Mojang.
+  mode: MIXED
+# Limit równoczesnych zapytań do Mojang w trybie MIXED (1 do 64).
+  max-parallel-lookups: 8
+
+proxy:
+# Nazwa zarejestrowana w sekcji [servers] pliku velocity.toml.
+# Dopóki Paper nie potwierdzi sesji, gracz może wejść tylko na ten serwer.
+  login-server: login
+
+# Po potwierdzeniu uwierzytelnienia wysyła gracza na ten serwer.
+# AUTO używa „lobby”, jeśli jest zarejestrowany i różny od logowania.
+# Podaj inną nazwę z [servers] lub '' dla ręcznych transferów.
+# Działa tylko z włączonym mostem; wymagany restart proxy.
+  auto-transfer-server: AUTO
+
+# Most proxy <-> logowanie: blokuje transfery do potwierdzenia uwierzytelnienia
+# przez backend logowania. Paper musi używać identity-mode: NETWORK (lub PROXY).
+  ponte:
+# false zostawia most wyłączony; transfery nie są blokowane.
+# Użyj true, gdy istnieje osobny serwer logowania (login + lobby/gra).
+    habilitado: false
+# Współdzielony sekret z Paperem, w Base64 (co najmniej 32 losowe bajty).
+# To nie forwarding-secret Velocity. Ustaw ten sam sekret w Paperze.
+    segredo: ''
+# Alternatywa: plik z sekretem w jednej linii. Ma pierwszeństwo nad „segredo”.
+# Ścieżka względna rozwiązywana w folderze danych pluginu.
+    segredo-arquivo: ''
+# Interwał ponownych prób potwierdzenia sesji dla graczy wciąż na
+# serwerze logowania. Od 1 do 10 sekund.
+    retry-interval-seconds: 2
+
+atualizacao:
+# Sprawdzanie aktualizacji na GitHubie. false je wyłącza.
+  habilitado: true
+# AVISAR = tylko ostrzeganie. BAIXAR = pobierz zweryfikowany jar (SHA-256)
+# po zapisanej autoryzacji. ATUALIZAR = pobieraj przy każdym sprawdzeniu.
+  modo: AVISAR
+# Interwał między sprawdzeniami, w minutach (minimum 30).
+  intervalo-minutos: 360

@@ -1,0 +1,61 @@
+# ============================================================
+# VoidAuth Velocity - tệp cấu hình
+# ============================================================
+# Được tạo tự động ở lần khởi động đầu tiên của proxy.
+# /voidauth reload tải lại thông điệp và cài đặt cập nhật.
+# Thay đổi danh tính và proxy cần khởi động lại Velocity.
+# Cổng, máy chủ và chuyển tiếp nằm trong velocity.toml.
+# Tài khoản, mật khẩu và cơ sở dữ liệu nằm ở backend đăng nhập Paper.
+# ============================================================
+
+# Ngôn ngữ thông điệp bảng điều khiển proxy.
+# Khả dụng: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+language: pt-BR
+
+# Tên máy chủ hiển thị trong thông điệp proxy (%server_name%).
+server-name: VoidAuth
+
+identity:
+# MIXED (mặc định): kiểm tra trên Mojang tên nào là chính hãng;
+# ai không có tài khoản Mojang sẽ xác thực trên Paper đăng nhập.
+# ONLINE: chỉ tài khoản chính hãng với phiên Mojang hợp lệ.
+  mode: MIXED
+# Giới hạn truy vấn Mojang đồng thời ở chế độ MIXED (1 đến 64).
+  max-parallel-lookups: 8
+
+proxy:
+# Tên đã đăng ký trong mục [servers] của velocity.toml.
+# Cho đến khi Paper xác nhận phiên, người chơi chỉ có thể vào máy chủ này.
+  login-server: login
+
+# Sau khi xác thực được xác nhận, gửi người chơi tới máy chủ này.
+# AUTO dùng "lobby" nếu đã đăng ký và khác máy chủ đăng nhập.
+# Đưa tên [servers] khác hoặc '' cho chuyển máy thủ công.
+# Chỉ hoạt động khi cầu nối được bật; cần khởi động lại proxy.
+  auto-transfer-server: AUTO
+
+# Cầu nối proxy <-> đăng nhập: khóa chuyển máy chủ cho đến khi backend
+# đăng nhập xác nhận xác thực. Backend Paper phải dùng identity-mode: NETWORK (hoặc PROXY).
+  ponte:
+# false để cầu nối tắt; chuyển máy không bị khóa.
+# Dùng true khi có máy chủ đăng nhập riêng (login + lobby/game).
+    habilitado: false
+# Bí mật dùng chung với Paper, ở dạng Base64 (ít nhất 32 byte ngẫu nhiên).
+# Không phải forwarding-secret của Velocity. Đặt cùng bí mật trong Paper.
+    segredo: ''
+# Thay thế: tệp chứa bí mật trên một dòng. Ưu tiên hơn "segredo".
+# Đường dẫn tương đối được giải trong thư mục dữ liệu plugin.
+    segredo-arquivo: ''
+# Khoảng giữa các lần thử xác nhận phiên cho người chơi còn ở
+# máy chủ đăng nhập. Từ 1 đến 10 giây.
+    retry-interval-seconds: 2
+
+atualizacao:
+# Kiểm tra cập nhật trên GitHub. false tắt nó.
+  habilitado: true
+# AVISAR = chỉ cảnh báo. BAIXAR = tải jar đã xác minh (SHA-256) sau ủy quyền
+# đã ghi. ATUALIZAR = tải mỗi lần kiểm tra.
+  modo: AVISAR
+# Khoảng giữa các lần kiểm tra, tính bằng phút (tối thiểu 30).
+  intervalo-minutos: 360

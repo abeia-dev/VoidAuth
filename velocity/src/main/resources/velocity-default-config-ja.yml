@@ -1,0 +1,62 @@
+# ============================================================
+# VoidAuth Velocity - 設定ファイル
+# ============================================================
+# プロキシ初回起動時に自動作成されます。
+# /voidauth reload でメッセージと更新設定を再読み込みします。
+# 本人確認とプロキシの変更には Velocity の再起動が必要です。
+# ポート、サーバー、転送は velocity.toml にあります。
+# アカウント、パスワード、データベースは Paper ログイン側にあります。
+# ============================================================
+
+# プロキシコンソールメッセージの言語。
+# 利用可能：en、pt-BR、es、fr、de、it、nl、pl、ru、uk、
+# tr、ar、hi、zh-CN、zh-TW、ja、ko、vi、id、th。
+language: pt-BR
+
+# プロキシのメッセージに表示されるサーバー名（%server_name%）。
+server-name: VoidAuth
+
+identity:
+# MIXED（デフォルト）：Mojang でどの名前が本物かを確認し、
+# Mojang アカウントを持たない人は Paper ログインで認証します。
+# ONLINE：有効な Mojang セッションを持つ本物アカウントのみ。
+  mode: MIXED
+# MIXED モードでの同時 Mojang 照会上限（1〜64）。
+  max-parallel-lookups: 8
+
+proxy:
+# velocity.toml の [servers] セクションに登録された名前。
+# Paper がセッションを確認するまで、プレイヤーはこのサーバーにのみ入れます。
+  login-server: login
+
+# 認証確認後にプレイヤーをこのサーバーへ送ります。
+# AUTO は「lobby」が登録されていてログインと異なる場合にそれを使います。
+# 他の [servers] 名を指定するか、手動転送には '' を使います。
+# ブリッジ有効時のみ動作します。プロキシの再起動が必要です。
+  auto-transfer-server: AUTO
+
+# プロキシ <-> ログインのブリッジ：ログインバックエンドが認証を
+# 確認するまでサーバー転送をロックします。Paper バックエンドでは
+# identity-mode: NETWORK（または PROXY）が必要です。
+  ponte:
+# false ではブリッジが無効で、転送はロックされません。
+# ログインとロビー/ゲームが分離されている場合は true を使ってください。
+    habilitado: false
+# Paper と共有するシークレット（Base64、ランダムな 32 バイト以上）。
+# Velocity の転送シークレットではありません。Paper 側にも同じものを設定します。
+    segredo: ''
+# 代替：シークレットを 1 行で含むファイル。「segredo」より優先されます。
+# 相対パスはプラグインのデータフォルダ内で解決されます。
+    segredo-arquivo: ''
+# ログインサーバー上にいるプレイヤーのセッション確認リトライ間隔。
+# 1〜10 秒。
+    retry-interval-seconds: 2
+
+atualizacao:
+# GitHub でのアップデートチェック。false で無効化します。
+  habilitado: true
+# AVISAR = 警告のみ。BAIXAR = 記録済みの許可後に検証済み jar（SHA-256）を
+# ダウンロード。ATUALIZAR = チェックごとにダウンロード。
+  modo: AVISAR
+# チェック間隔（分、最小 30）。
+  intervalo-minutos: 360

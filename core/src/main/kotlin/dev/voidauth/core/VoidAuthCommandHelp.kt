@@ -87,6 +87,7 @@ class VoidAuthCommandHelp(private val console: VoidAuthMessageResolver) {
             "usage-recovery",
             "usage-logout",
             "usage-premium",
+            "usage-elyby",
             "usage-forcelogin")
     }
 }

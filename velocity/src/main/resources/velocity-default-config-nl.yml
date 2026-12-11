@@ -1,0 +1,61 @@
+# ============================================================
+# VoidAuth Velocity - configuratiebestand
+# ============================================================
+# Automatisch aangemaakt bij de eerste start van de proxy.
+# /voidauth reload laadt berichten en update-instellingen opnieuw.
+# Identiteits- en proxywijzigingen vereisen een Velocity-herstart.
+# Poorten, servers en forwarding leven in velocity.toml.
+# Accounts, wachtwoorden en database leven in de Paper-loginbackend.
+# ============================================================
+
+# Taal van de proxy-consoleberichten.
+# Beschikbaar: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+language: pt-BR
+
+# Servernaam getoond in proxyberichten (%server_name%).
+server-name: VoidAuth
+
+identity:
+# MIXED (standaard): controleert bij Mojang welke namen origineel zijn;
+# wie geen Mojang-account heeft, authentificeert op de Paper-login.
+# ONLINE: alleen originele accounts met geldige Mojang-sessie.
+  mode: MIXED
+# Limiet voor gelijktijdige Mojang-opzoekingen in MIXED-modus (1 tot 64).
+  max-parallel-lookups: 8
+
+proxy:
+# Naam geregistreerd in de [servers]-sectie van velocity.toml.
+# Tot Paper de sessie bevestigt, mag de speler alleen deze server betreden.
+  login-server: login
+
+# Stuurt de speler na bevestigde authenticatie naar deze server.
+# AUTO gebruikt „lobby” als geregistreerd en anders dan de loginserver.
+# Geef een andere [servers]-naam of '' voor handmatige transfers.
+# Werkt alleen met ingeschakelde brug; proxy-herstart vereist.
+  auto-transfer-server: AUTO
+
+# Proxy<->login-brug: vergrendelt transfers tot de loginbackend de
+# authenticatie bevestigt. Het Paper-backend moet identity-mode: NETWORK (of PROXY) gebruiken.
+  ponte:
+# false laat de brug uit; transfers worden niet vergrendeld.
+# Gebruik true als er een aparte loginserver is (login + lobby/spel).
+    habilitado: false
+# Gedeeld geheim met Paper, in Base64 (minimaal 32 willekeurige bytes).
+# Niet het Velocity forwarding-secret. Zet hetzelfde geheim in de Paper-plugin.
+    segredo: ''
+# Alternatief: bestand met het geheim op één regel. Heeft voorrang op „segredo”.
+# Relatief pad wordt opgelost in de pluginmap.
+    segredo-arquivo: ''
+# Interval tussen pogingen om de sessie te bevestigen voor spelers die nog
+# op de loginserver zijn. 1 tot 10 seconden.
+    retry-interval-seconds: 2
+
+atualizacao:
+# Updatecontrole op GitHub. false schakelt deze uit.
+  habilitado: true
+# AVISAR = alleen waarschuwen. BAIXAR = download de geverifieerde jar (SHA-256)
+# na geregistreerde autorisatie. ATUALIZAR = bij elke controle downloaden.
+  modo: AVISAR
+# Interval tussen controles, in minuten (minimaal 30).
+  intervalo-minutos: 360

@@ -14,7 +14,7 @@ O plugin utiliza a API de Dialog e de conexão de configuração do Paper. Servi
 
 Correções de segurança são disponibilizadas nas versões mais recentes, e utilizar um plugin de autenticação desatualizado pode colocar as senhas dos jogadores em risco.
 
-O plugin é compilado contra `paper-api 26.3`, com `api-version: 26.3`. Executá-lo em versões anteriores do Paper não é suportado. A compatibilidade do diálogo com clientes antigos, inclusive usando ViaVersion ou ViaBackwards, não está garantida.
+O plugin é compilado contra `paper-api 26.4`, com `api-version: 26.4`. Executá-lo em versões anteriores do Paper não é suportado. A compatibilidade do diálogo com clientes antigos, inclusive usando ViaVersion ou ViaBackwards, não está garantida.
 
 ### Readme feito por IA.
 
@@ -38,7 +38,7 @@ O plugin é compilado contra `paper-api 26.3`, com `api-version: 26.3`. Executá
 ## Requisitos
 
 - Java 25 para executar os módulos Paper e Velocity e para compilar o projeto.
-- Paper correspondente a `api-version: 26.3`.
+- Paper correspondente a `api-version: 26.4`.
 - Gradle pelo wrapper do repositório.
 
 O PacketEvents já vem embutido no JAR. Não é necessário instalá-lo separadamente.
@@ -191,7 +191,7 @@ Outras seções relevantes incluem `titles.*`, `elyby` e `anti-abuso`.
 O plugin checa a release mais recente no GitHub a cada inicialização e, se houver novidade, avisa no console:
 
 `	ext
-[VoidAuth] Update available: 0.1.4 - https://github.com/abeia-dev/VoidAuth/releases/tag/v0.1.4
+[VoidAuth] Update available: 0.1.5 - https://github.com/abeia-dev/VoidAuth/releases/tag/v0.1.5
 `
 
 Só é baixado automaticamente depois que o dono autoriza:

@@ -90,7 +90,7 @@ final class VoidAuthSetupWizardTest {
             .replace("server-name: VoidAuth", "server-name: Custom")
             .replace("language: pt-BR", "language: en")
             .replace("identity-mode: AUTO", "identity-mode: ONLINE")
-            + "  auth-method: chat\n", StandardCharsets.UTF_8)
+            + "  auth-method: form\n", StandardCharsets.UTF_8)
         val before = Files.readString(config, StandardCharsets.UTF_8)
         val wizard = VoidAuthSetupWizard.create(config)
         assertEquals(VoidAuthSetupWizard.Step.COMPLETED, wizard.start(UUID.randomUUID(), true))

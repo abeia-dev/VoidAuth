@@ -39,6 +39,8 @@ commands:
     permission: voidauth.impersonate
   premium:
     usage: /premium
+  elyby:
+    usage: /elyby [cancel]
 permissions:
   voidauth.command.delete:
     default: op

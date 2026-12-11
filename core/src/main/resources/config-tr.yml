@@ -1,0 +1,214 @@
+# ============================================================
+# VoidAuth - yapılandırma dosyası
+# ============================================================
+# İlk başlatmada otomatik oluşturulur.
+# Paper'da /voidauth reload yeniden başlatma gerektirmeyen değişiklikleri uygular.
+# Fabric'te değişiklikleri uygulamak için sunucuyu yeniden başlatın.
+# ============================================================
+
+# Kayıt/giriş ekranlarının ve mesajların dili.
+# Kullanılabilir: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+# Dili değiştirmek, bu yorumları da sonraki yeniden başlatmada yerelleştirir.
+language: pt-BR
+
+# Sunucu adınız eklenti mesajlarında ve ekranlarında görünür.
+server-name: VoidAuth
+
+# Velocity ile Paper giriş sunucusu arasındaki isteğe bağlı köprü.
+# Birden çok arka uçlu ağlarda aynı değerleri proxy'de de ayarlayın.
+# Paylaşılan sır, Velocity forwarding-secret değildir.
+proxy:
+  login-server: login
+  ponte:
+    habilitado: false
+    segredo: ''
+    segredo-arquivo: ''
+
+authentication:
+# VoidAuth her oyuncuyu nasıl tanımlar.
+# AUTO (önerilen): orijinal hesaplar doğrulanmış girer; diğerleri
+# parola belirler. MIXED ile aynıdır.
+# OFFLINE_ONLY: herkes kayd olur ve parolayla girer.
+# ONLINE: yalnızca orijinal hesaplar, online-mode=true ile.
+# ONLINE_ONLY: yalnızca doğrulanmış Ely.by ve orijinal Mojang hesapları;
+# çevrimdışı adlar girişte reddedilir.
+# NETWORK (veya PROXY): doğrulama proxy'dedir; arka uç modern forwarding,
+# online-mode=false ve yalnızca proxy erişimi kullanır. MIXED: AUTO gibidir.
+# Yeniden başlatma gerekir ve online-mode ile eşleşmelidir.
+  identity-mode: AUTO
+
+# Oyuncular nasıl giriş yapar: sohbet (varsayılan; sohbette /login ve /register)
+# veya form (katılmadan önce diyalog). 1.21.6 öncesi istemciler diyaloğu
+# açamaz ve o bağlantıda otomatik sohbet kullanır.
+  auth-method: chat
+
+# Paper (isteğe bağlı): oyuncuyu kimlik doğrulamasına kadar boş bir bekleme
+# dünyasında (blok yok; havada asılı) tutar. Ana dünya ve koordinatları
+# yalnızca girişten sonra gönderilir. false bekleme dünyasını kapatır.
+  waiting-world: true
+
+# Kimlik doğrulama sonrası hasar bağışıklığı (orijinal ve Bedrock dahil).
+# 0 kapatır. En fazla 3600 saniye. Paper'da /voidauth reload uygular.
+  invulnerability-seconds: 3
+
+# Başarılı girişte çalınan ses. NONE kapatır.
+  success-sound: minecraft:entity.player.levelup
+
+# Yanlış parola deneme sınırı.
+# maximum-failures / window-seconds / cooldown-seconds: eşik, pencere, temel bekleme.
+# Her ekstra hata beklemeyi ikiye katlar, en fazla 16x.
+  rate-limit:
+    maximum-failures: 1
+    window-seconds: 300
+    cooldown-seconds: 1
+
+# Bağlandıktan sonra kayıt/giriş için süre (5 ile 3600 arası).
+  login-timeout-seconds: 45
+# Aynı IP'den çevrimdışı oyuncular için otomatik giriş.
+# true (varsayılan): kayıt/girişten sonra aynı IP'den 24 saat otomatik;
+# sessoes.piratas da etkinse. false: her bağlantıda parola gerekir.
+  auto-login-offline: true
+# Mojang adını değiştiren orijinal hesapların otomatik yeniden adlandırılması.
+# Sonraki doğrulanmış girişte kayıtlı ad Mojang'ı izler;
+# parola, envanter, izinler, 2FA ve IP güveni korunur.
+  rename-original-nick: true
+
+sessoes:
+# false, çevrimdışı hesapların her bağlantıda yeniden kimlik doğrulamasını gerektirir.
+# true, yukarıda etkinse IP otomatik girişine izin verir.
+  piratas: true
+
+elyby:
+# Ely.by kimlik doğrulaması (orijinal Ely.by hesapları).
+# false (varsayılan): yalnızca Mojang orijinalleri doğrulanır.
+# true: ad Ely.by'da varsa oturum kanıtı Ely.by'dan istenir; yoksa Mojang yolu.
+# Çevrimdışı mod (AUTO/MIXED/ONLINE_ONLY), online-mode=false ve
+# Ely.by ile kimliği doğrulanmış istemci gerekir.
+  habilitado: true
+
+# Ely.by kimlik doğrulama sunucusu adresi. Yalnızca HTTPS (HTTP yalnızca localhost).
+  url-base: https://authserver.ely.by
+
+# HTTP bağlantı zaman aşımı, saniye (1 ile 30 arası).
+  tempo-conexao-segundos: 3
+
+# HTTP yanıt zaman aşımı, saniye (1 ile 30 arası).
+  tempo-resposta-segundos: 5
+
+connections:
+# Aynı IP'den eşzamanlı bağlantılar (1 ile 1000 arası). Yeniden başlatma gerekir.
+  maximum-per-ip: 5
+
+passwords:
+# Parola uzunluk sınırları, karakter cinsinden.
+  minimum-length: 8
+  maximum-length: 32
+# Yasak parolalar, büyük/küçük harf ayırt etmeden karşılaştırılır.
+  blocked: [password, '12345678', qwerty123]
+
+storage:
+# Hesaplar nerede saklanır. LOCAL: eklenti klasöründe SQLite (önerilen).
+# MYSQL: harici MySQL veritabanı. Yeniden başlatma gerekir.
+  mode: LOCAL
+
+  local:
+# Yerel veritabanı dosya adı (.db ile bitmelidir).
+    file: accounts.db
+
+  mysql:
+# MySQL ayarları (yalnızca mode: MYSQL iken). Veritabanı ana makinesi.
+    host: localhost
+# MySQL bağlantı noktası.
+    port: 3306
+# Veritabanı adı (zaten var olmalıdır).
+    database: voidauth
+# Veritabanı kullanıcı adı.
+    username: voidauth
+# Veritabanı parolasını içeren ortam değişkeninin adı.
+# Parolayı asla bu dosyaya yazmayın.
+    password-env: VOIDAUTH_DB_PASSWORD
+# MySQL sunucusuna açık bağlantılar.
+    pool-size: 5
+
+# Ekrandaki büyük başlıklar (Paper). /voidauth reload ile yeniden yüklenir.
+titles:
+# false tüm başlıkları kapatır ve yalnızca sohbet mesajlarını bırakır.
+  enabled: true
+# /login veya /register öncesinde gösterilen ekran.
+  before-auth:
+# Belirme süresi, tik cinsinden (20 tik = 1 saniye).
+    fade-in: 10
+# Ekranda kalma süresi. -1 = giriş zaman aşımı bitene kadar.
+    stay: -1
+    fade-out: 10
+# Kimlik doğrulama sonrası, hesap türü (orijinal, korsan veya bedrock)
+# alt başlıkta gösterilen hoş geldin ekranı.
+  after-auth:
+    fade-in: 10
+# Ekranda kalma süresi.
+    stay: 80
+    fade-out: 10
+
+# ============================================================
+# Otomatik güncelleme denetimleri (GitHub'da yeni VoidAuth sürümleri).
+# ============================================================
+atualizacao:
+# false tüm güncelleme denetimlerini kapatır.
+  habilitado: true
+# AVISAR (varsayılan): yalnızca uyar. BAIXAR: kayıtlı yetkilendirmeden sonra doğrulanmış
+# jar'ı indir. ATUALIZAR: her denetimde doğrula (SHA-256) ve değişimi hazırla;
+# Paper'da sunucu sonrasında kendi kendini yeniden başlatır.
+# Çalışan jar asla üzerine yazılmaz; yeniden başlatma her zaman gerekir.
+  modo: AVISAR
+# Denetimler arası aralık, dakika (en az 30).
+  intervalo-minutos: 360
+
+
+# ============================================================
+# Kötüye kullanım koruması (IP başına hesaplar, VPN/veri merkezi, otomatik oluşturma).
+# ============================================================
+anti-abuso:
+# Aynı IP'den kaç hesap oluşturulabilir. 0 kapatır.
+# Adres asla düz metin saklanmaz (HMAC-SHA256 etiketi).
+  contas-por-ip: 5
+
+# BLOQUEAR (varsayılan) veya SOMENTE_AVISO limite ulaşıldığında.
+# Yalnızca yeni kayıtlar etkilenir; mevcut hesaplar normal girer.
+  comportamento: BLOQUEAR
+
+  vpn:
+# true, VPN/veri merkezi adreslerini engeller.
+    habilitado: true
+# BLOQUEAR (varsayılan) veya SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+# Genel IP listeleri (yalnızca HTTPS). Hataları sunucuyu asla engellemez.
+    listas:
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv6.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt
+      - https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt
+      - https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+      - https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt
+# Listelerin yenilenme sıklığı, dakika (en az 30).
+    atualizar-minutos: 360
+# İsteğe bağlı yerel engelleme listesi dosyası (mutlak veya eklentiye göreli).
+    arquivo-local: ''
+
+  anti-bot:
+# Aynı IP'den anti-botu tetikleyen yeni hesap sayısı.
+    contas-novas-por-ip: 3
+# Algılama penceresi, saniye.
+    janela-segundos: 60
+# BLOQUEAR (varsayılan) veya SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+
+
+# ============================================================
+# Yönetici taklidi (Paper: /forcelogin).
+# ============================================================
+impersonacao:
+# Taklit biletinin geçerlilik süresi, saniye (10 ile 3600 arası).
+# Tek kullanımlık, ada bağlı, kendiliğinden süre dolan.
+  validade-segundos: 60

@@ -1,0 +1,214 @@
+# ============================================================
+# VoidAuth - 設定ファイル
+# ============================================================
+# 初回起動時に自動作成されます。
+# Paper では /voidauth reload で再起動不要の変更が適用されます。
+# Fabric では変更を適用するにはサーバーを再起動してください。
+# ============================================================
+
+# 登録/ログイン画面とメッセージの言語。
+# 利用可能：en、pt-BR、es、fr、de、it、nl、pl、ru、uk、
+# tr、ar、hi、zh-CN、zh-TW、ja、ko、vi、id、th。
+# 言語を変更すると次回再起動時にこれらのコメントもローカライズされます。
+language: pt-BR
+
+# プラグインメッセージと画面に表示されるサーバー名。
+server-name: VoidAuth
+
+# Velocity と Paper ログインサーバー間の任意のブリッジ。
+# 複数バックエンドのネットワークではプロキシ側にも同じ値を設定します。
+# 共有シークレットは Velocity の転送シークレットではありません。
+proxy:
+  login-server: login
+  ponte:
+    habilitado: false
+    segredo: ''
+    segredo-arquivo: ''
+
+authentication:
+# VoidAuth が各プレイヤーを識別する方法。
+# AUTO（推奨）：本物アカウントは検証済みで参加し、それ以外は
+# パスワードを設定します。MIXED と同じです。
+# OFFLINE_ONLY：全員パスワード登録とログインが必要です。
+# ONLINE：本物アカウントのみ、online-mode=true が必要です。
+# ONLINE_ONLY：検証済みの Ely.by と正規 Mojang アカウントのみ；
+# オフライン名はログイン時に拒否されます。
+# NETWORK（または PROXY）：検証はプロキシ側；バックエンドは
+# モダン転送、online-mode=false、プロキシ専用アクセスです。MIXED：AUTO と同じ。
+# 再起動が必要で、online-mode と一致しなければなりません。
+  identity-mode: AUTO
+
+# プレイヤーのログイン方法：チャット（デフォルト；チャットで /login と /register）
+# またはフォーム（参加前のダイアログ）。1.21.6 より前のクライアントは
+# ダイアログを開けず、その接続では自動的にチャットを使用します。
+  auth-method: chat
+
+# Paper（任意）：認証までプレイヤーを空の待機ワールド（ブロックなし；
+# 空中に停止）に留めます。メインワールドとその座標はログイン後にのみ
+# 送信されます。false で待機ワールドを無効化し通常のスポーンを使います。
+  waiting-world: true
+
+# 認証後のダメージ無効化（正規および Bedrock を含む）。
+# 0 で無効。最大 3600 秒。Paper では /voidauth reload で適用されます。
+  invulnerability-seconds: 3
+
+# ログイン成功時のサウンド。NONE で無効化します。
+  success-sound: minecraft:entity.player.levelup
+
+# 間違ったパスワード試行の上限。
+# maximum-failures / window-seconds / cooldown-seconds：しきい値、ウィンドウ、基本クールダウン。
+# 失敗のたびに待ち時間が倍になり、最大 16 倍まで上がります。
+  rate-limit:
+    maximum-failures: 1
+    window-seconds: 300
+    cooldown-seconds: 1
+
+# 接続後の登録/ログイン許容時間（5〜3600）。
+  login-timeout-seconds: 45
+# 同じ IP からのオフラインプレイヤーの自動ログイン。
+# true（デフォルト）：登録/ログイン後、同じ IP から 24 時間自動で入り、
+# sessoes.piratas も有効な場合に限ります。false：毎回パスワードが必要です。
+  auto-login-offline: true
+# Mojang のニックネームを変更した正規アカウントの自動リネーム。
+# 次の検証済みログインで保存名が Mojang に追従します；
+# パスワード、インベントリ、権限、2FA、IP 信頼は変わりません。
+  rename-original-nick: true
+
+sessoes:
+# false ではオフラインアカウントは接続ごとに再認証が必要です。
+# true では上記で有効な場合に IP 自動ログインを許可します。
+  piratas: true
+
+elyby:
+# Ely.by 認証（正規 Ely.by アカウント）。
+# false（デフォルト）：Mojang の正規アカウントのみ検証します。
+# true：ニックネームが Ely.by に存在する場合、セッション証明は Ely.by から求め、
+# なければ Mojang 経路を続けます。オフライン系モード
+# （AUTO/MIXED/ONLINE_ONLY）、online-mode=false、Ely.by 認証済みクライアントが必要です。
+  habilitado: true
+
+# Ely.by 認証サーバーのアドレス。HTTPS のみ（HTTP は localhost のみ）。
+  url-base: https://authserver.ely.by
+
+# HTTP 接続タイムアウト（秒、1〜30）。
+  tempo-conexao-segundos: 3
+
+# HTTP 応答タイムアウト（秒、1〜30）。
+  tempo-resposta-segundos: 5
+
+connections:
+# 同じ IP からの同時接続数（1〜1000）。再起動が必要です。
+  maximum-per-ip: 5
+
+passwords:
+# パスワードの最小・最大長（文字数）。
+  minimum-length: 8
+  maximum-length: 32
+# 禁止パスワード（大文字小文字を区別せず比較）。
+  blocked: [password, '12345678', qwerty123]
+
+storage:
+# アカウントの保存先。LOCAL：プラグインフォルダの SQLite（推奨）。
+# MYSQL：外部 MySQL データベース。再起動が必要です。
+  mode: LOCAL
+
+  local:
+# ローカルデータベースファイル名（.db で終わる必要があります）。
+    file: accounts.db
+
+  mysql:
+# MySQL 設定（mode: MYSQL のときのみ）。データベースホスト。
+    host: localhost
+# MySQL ポート。
+    port: 3306
+# データベース名（既に存在する必要があります）。
+    database: voidauth
+# データベースユーザー名。
+    username: voidauth
+# データベースパスワードを保持する環境変数名。
+# パスワードをこのファイルに書かないでください。
+    password-env: VOIDAUTH_DB_PASSWORD
+# MySQL サーバーへのオープン接続数。
+    pool-size: 5
+
+# 画面上の大きなタイトル（Paper）。/voidauth reload で再読み込みします。
+titles:
+# false にすると全タイトルが無効になり、チャットメッセージのみになります。
+  enabled: true
+# /login または /register の前に表示される画面。
+  before-auth:
+# フェードイン時間（tick；20 tick = 1 秒）。
+    fade-in: 10
+# 表示時間。-1 = ログインタイムアウトが終わるまで。
+    stay: -1
+    fade-out: 10
+# 認証後のウェルカム画面で、サブタイトルにアカウント種別
+#（正規、pirate、bedrock）を表示します。
+  after-auth:
+    fade-in: 10
+# 表示時間。
+    stay: 80
+    fade-out: 10
+
+# ============================================================
+# 自動アップデートチェック（GitHub の新しい VoidAuth バージョン）。
+# ============================================================
+atualizacao:
+# false にするとすべてのアップデートチェックを無効化します。
+  habilitado: true
+# AVISAR（デフォルト）：警告のみ。BAIXAR：記録済みの許可後に検証済み jar を
+# ダウンロード。ATUALIZAR：チェックごとに検証（SHA-256）して置換を準備し、
+# Paper ではその後サーバーが自動再起動します。実行中の jar は上書きされず、
+# 再起動は常に必要です。
+  modo: AVISAR
+# チェック間隔（分、最小 30）。
+  intervalo-minutos: 360
+
+
+# ============================================================
+# 悪用防止（IP ごとのアカウント、VPN/データセンター、自動作成）。
+# ============================================================
+anti-abuso:
+# 同じ IP から作成できるアカウント数。0 で無効化します。
+# アドレスは平文で保存されません（HMAC-SHA256 タグ）。
+  contas-por-ip: 5
+
+# BLOQUEAR（デフォルト）または SOMENTE_AVISO（上限到達時）。
+# 新規登録のみ影響し、既存アカウントは通常どおりログインできます。
+  comportamento: BLOQUEAR
+
+  vpn:
+# true で VPN/データセンターアドレスをブロックします。
+    habilitado: true
+# BLOQUEAR（デフォルト）または SOMENTE_AVISO。
+    comportamento: BLOQUEAR
+# 公開 IP リスト（HTTPS のみ）。その失敗でサーバーがブロックされることはありません。
+    listas:
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv6.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt
+      - https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt
+      - https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+      - https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt
+# リスト更新頻度（分、最小 30）。
+    atualizar-minutos: 360
+# 任意のローカルブロックリストファイル（絶対パスまたはプラグイン相対）。
+    arquivo-local: ''
+
+  anti-bot:
+# アンチボットを発動させる同一 IP からの新規アカウント数。
+    contas-novas-por-ip: 3
+# 検出ウィンドウ（秒）。
+    janela-segundos: 60
+# BLOQUEAR（デフォルト）または SOMENTE_AVISO。
+    comportamento: BLOQUEAR
+
+
+# ============================================================
+# 管理者なりすまし（Paper：/forcelogin）。
+# ============================================================
+impersonacao:
+# なりすましチケットの有効期間（秒、10〜3600）。
+# 単回使用、ニックネームに紐付け、自動期限切れ。
+  validade-segundos: 60

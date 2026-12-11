@@ -4,7 +4,7 @@ import dev.voidauth.core.VoidAuthIdentityMode
 import dev.voidauth.core.VoidAuthNetworkConfigurationException
 import dev.voidauth.core.VoidAuthNetworkPolicy
 
-/** Reads Paper 26.3's actual proxy settings rather than inferring a proxy from an IP address. */
+/** Reads Paper's actual proxy settings rather than inferring a proxy from an IP address. */
 object VoidAuthPaperNetworkDetection {
     @JvmStatic
     fun validate(mode: VoidAuthIdentityMode) {
@@ -15,13 +15,22 @@ object VoidAuthPaperNetworkDetection {
             val velocity = proxies.javaClass.getField("velocity").get(proxies)
             val enabled = velocity.javaClass.getField("enabled").getBoolean(velocity)
             val secret = velocity.javaClass.getField("secret").get(velocity) as? String
-            val legacy = Class.forName("org.spigotmc.SpigotConfig").getField("bungee").getBoolean(null)
-            Triple(enabled, !secret.isNullOrBlank(), legacy)
+            Triple(enabled, !secret.isNullOrBlank(), legacyBungee(proxies))
         } catch (ex: Exception) {
             throw VoidAuthNetworkConfigurationException(
                 "Paper proxy settings could not be checked. VoidAuth stopped to protect accounts."
             )
         }
         VoidAuthNetworkPolicy.validatePaper(mode, forwarding.first, forwarding.second, forwarding.third)
+    }
+
+    /** 26.4 moved the legacy flag to proxies.bungeeCord; 26.3 kept it on SpigotConfig. */
+    private fun legacyBungee(proxies: Any): Boolean {
+        return try {
+            val bungeeCord = proxies.javaClass.getField("bungeeCord").get(proxies)
+            bungeeCord.javaClass.getField("enabled").getBoolean(bungeeCord)
+        } catch (_: NoSuchFieldException) {
+            Class.forName("org.spigotmc.SpigotConfig").getField("bungee").getBoolean(null)
+        }
     }
 }

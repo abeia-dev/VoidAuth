@@ -1,0 +1,214 @@
+# ============================================================
+# VoidAuth - configuratiebestand
+# ============================================================
+# Automatisch aangemaakt bij de eerste start.
+# Op Paper past /voidauth reload wijzigingen zonder herstart toe.
+# Op Fabric herstarten om wijzigingen toe te passen.
+# ============================================================
+
+# Taal van de inlog-/registratieschermen en berichten.
+# Beschikbaar: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+# De taal wijzigen lokaliseert deze opmerkingen ook bij de volgende herstart.
+language: pt-BR
+
+# Naam van je server in pluginberichten en -schermen.
+server-name: VoidAuth
+
+# Optionele brug tussen Velocity en de Paper-loginserver.
+# Stel in netwerken met meerdere backends dezelfde waarden in op de proxy.
+# Het gedeelde geheim is niet het Velocity forwarding-secret.
+proxy:
+  login-server: login
+  ponte:
+    habilitado: false
+    segredo: ''
+    segredo-arquivo: ''
+
+authentication:
+# Hoe VoidAuth elke speler identificeert.
+# AUTO (aanbevolen): originele accounts komen geverifieerd binnen; anderen
+# stellen een wachtwoord in. Gelijk aan MIXED.
+# OFFLINE_ONLY: iedereen registreert en logt in met een wachtwoord.
+# ONLINE: alleen originele accounts, met online-mode=true.
+# ONLINE_ONLY: alleen geverifieerde Ely.by- en originele Mojang-accounts;
+# offline namen worden bij het inloggen geweigerd.
+# NETWORK (of PROXY): verificatie op de proxy; de backend gebruikt modern
+# forwarding, online-mode=false, alleen proxytoegang. MIXED: als AUTO.
+# Herstart vereist en moet passen bij online-mode.
+  identity-mode: AUTO
+
+# Hoe spelers inloggen: chat (standaard; /login en /register in chat)
+# of formulier (dialoog vóór deelname). Clients ouder dan 1.21.6 kunnen de
+# dialoog niet openen en gebruiken automatisch de chat op die verbinding.
+  auth-method: chat
+
+# Paper (optioneel): houdt de speler in een lege wachtwereld (geen blokken;
+# zwevend in de lucht) tot authenticatie. De spelwereld en coördinaten komen
+# pas daarna. false schakelt de wachtwereld uit en gebruikt de normale spawn.
+  waiting-world: true
+
+# Schade-immuniteit na authenticatie (ook origineel en Bedrock).
+# 0 schakelt uit. Tot 3600 seconden.
+  invulnerability-seconds: 3
+
+# Geluid bij succesvol inloggen. NONE schakelt het uit.
+  success-sound: minecraft:entity.player.levelup
+
+# Limiet voor foutieve wachtwoordpogingen.
+# maximum-failures / window-seconds / cooldown-seconds: drempel, venster, basiswachttijd.
+# Elke extra mislukking verdubbelt de wachttijd, tot 16x.
+  rate-limit:
+    maximum-failures: 1
+    window-seconds: 300
+    cooldown-seconds: 1
+
+# Tijd om te registreren/in te loggen na verbinden (5 tot 3600).
+  login-timeout-seconds: 45
+# Automatisch inloggen voor offline spelers vanaf hetzelfde IP.
+# true (standaard): na registratie/inloggen automatisch 24 uur binnen vanaf
+# hetzelfde IP, als sessoes.piratas ook aan staat. false: wachtwoord bij elke verbinding.
+  auto-login-offline: true
+# Automatisch hernoemen van originele accounts met gewijzigde Mojang-naam.
+# Bij de volgende geverifieerde login volgt de opgeslagen naam Mojang;
+# wachtwoord, inventaris, permissies, 2FA en IP-vertrouwen blijven gelijk.
+  rename-original-nick: true
+
+sessoes:
+# false vereist bij elke verbinding opnieuw authenticeren voor offline accounts.
+# true staat de IP-autologin toe wanneer hierboven ingeschakeld.
+  piratas: true
+
+elyby:
+# Ely.by-authenticatie (originele Ely.by-accounts).
+# false (standaard): alleen Mojang-originelen worden geverifieerd.
+# true: bestaat de naam op Ely.by, dan komt het sessiebewijs van Ely.by;
+# anders gaat het Mojang-pad verder. Vereist offline-modus
+# (AUTO/MIXED/ONLINE_ONLY), online-mode=false en een Ely.by-geauthenticeerde client.
+  habilitado: true
+
+# Adres van de Ely.by-authenticatieserver. Alleen HTTPS (HTTP alleen localhost).
+  url-base: https://authserver.ely.by
+
+# HTTP-verbindingstimeout, in seconden (1 tot 30).
+  tempo-conexao-segundos: 3
+
+# HTTP-antwoordtimeout, in seconden (1 tot 30).
+  tempo-resposta-segundos: 5
+
+connections:
+# Gelijktijdige verbindingen vanaf hetzelfde IP (1 tot 1000). Herstart vereist.
+  maximum-per-ip: 5
+
+passwords:
+# Minimale en maximale wachtwoordlengte, in tekens.
+  minimum-length: 8
+  maximum-length: 32
+# Verboden wachtwoorden, hoofdletterongevoelig vergeleken.
+  blocked: [password, '12345678', qwerty123]
+
+storage:
+# Waar accounts worden opgeslagen. LOCAL: SQLite in de pluginmap (aanbevolen).
+# MYSQL: externe MySQL-database. Herstart vereist.
+  mode: LOCAL
+
+  local:
+# Naam van het lokale databasebestand (moet eindigen op .db).
+    file: accounts.db
+
+  mysql:
+# MySQL-instellingen (alleen bij mode: MYSQL). Databasehost.
+    host: localhost
+# MySQL-poort.
+    port: 3306
+# Databasenaam (moet al bestaan).
+    database: voidauth
+# Databasegebruikersnaam.
+    username: voidauth
+# Naam van de omgevingsvariabele met het databasewachtwoord.
+# Schrijf het wachtwoord nooit in dit bestand.
+    password-env: VOIDAUTH_DB_PASSWORD
+# Open verbindingen naar de MySQL-server.
+    pool-size: 5
+
+# Grote titels op het scherm (Paper). Opnieuw geladen met /voidauth reload.
+titles:
+# false schakelt alle titels uit en laat alleen chatberichten over.
+  enabled: true
+# Scherm getoond vóór /login of /register.
+  before-auth:
+# Verschijntijd, in ticks (20 ticks = 1 seconde).
+    fade-in: 10
+# Tijd op scherm. -1 = tot de login-timeout eindigt.
+    stay: -1
+    fade-out: 10
+# Welkomstscherm na authenticatie, met het accounttype
+# (origineel, pirata of bedrock) in de ondertitel.
+  after-auth:
+    fade-in: 10
+# Tijd op scherm.
+    stay: 80
+    fade-out: 10
+
+# ============================================================
+# Automatische updates controleren (nieuwe VoidAuth-versies op GitHub).
+# ============================================================
+atualizacao:
+# false schakelt alle updatecontroles uit.
+  habilitado: true
+# AVISAR (standaard): alleen waarschuwen. BAIXAR: download de geverifieerde jar
+# na geregistreerde autorisatie. ATUALIZAR: bij elke controle verifiëren
+# (SHA-256) en vervanging voorbereiden; op Paper herstart de server daarna zelf.
+# De actieve jar wordt nooit overschreven; herstart is altijd nodig.
+  modo: AVISAR
+# Interval tussen controles, in minuten (minimaal 30).
+  intervalo-minutos: 360
+
+
+# ============================================================
+# Anti-misbruikbescherming (accounts per IP, VPN/datacenter, auto-creatie).
+# ============================================================
+anti-abuso:
+# Hoeveel accounts vanaf hetzelfde IP mogen worden aangemaakt. 0 schakelt uit.
+# Het adres wordt nooit in platte tekst bewaard (HMAC-SHA256-tag).
+  contas-por-ip: 5
+
+# BLOQUEAR (standaard) of SOMENTE_AVISO bij het bereiken van de limiet.
+# Alleen nieuwe registraties zijn getroffen; bestaande accounts loggen gewoon in.
+  comportamento: BLOQUEAR
+
+  vpn:
+# true blokkeert VPN-/datacenteradressen.
+    habilitado: true
+# BLOQUEAR (standaard) of SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+# Publieke IP-lijsten (alleen HTTPS). Fouten blokkeren de server nooit (fail-safe).
+    listas:
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv6.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt
+      - https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt
+      - https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+      - https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt
+# Verversingsinterval van de lijsten, in minuten (minimaal 30).
+    atualizar-minutos: 360
+# Optioneel lokaal blocklistbestand (absoluut of relatief ten opzichte van de plugin).
+    arquivo-local: ''
+
+  anti-bot:
+# Nieuwe accounts vanaf hetzelfde IP binnen het venster dat de anti-bot triggert.
+    contas-novas-por-ip: 3
+# Detectievenster, in seconden.
+    janela-segundos: 60
+# BLOQUEAR (standaard) of SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+
+
+# ============================================================
+# Administratieve impersonatie (Paper: /forcelogin).
+# ============================================================
+impersonacao:
+# Geldigheid van het impersonatieticket, in seconden (10 tot 3600).
+# Eenmalig gebruik, gebonden aan de naam, met automatische vervaldatum.
+  validade-segundos: 60

@@ -1,0 +1,214 @@
+# ============================================================
+# VoidAuth - berkas konfigurasi
+# ============================================================
+# Dibuat otomatis pada startup pertama.
+# Di Paper, /voidauth reload menerapkan perubahan tanpa restart.
+# Di Fabric, restart server untuk menerapkan perubahan.
+# ============================================================
+
+# Bahasa layar registrasi/login dan pesan.
+# Tersedia: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+# Mengubah bahasa juga melokalisasi komentar ini pada restart berikutnya.
+language: pt-BR
+
+# Nama servermu di pesan dan layar plugin.
+server-name: VoidAuth
+
+# Jembatan opsional antara Velocity dan server login Paper.
+# Dalam jaringan multi-backend, atur nilai yang sama juga di proxy.
+# Rahasia bersama bukan forwarding-secret Velocity.
+proxy:
+  login-server: login
+  ponte:
+    habilitado: false
+    segredo: ''
+    segredo-arquivo: ''
+
+authentication:
+# Bagaimana VoidAuth mengidentifikasi setiap pemain.
+# AUTO (disarankan): akun asli masuk dalam keadaan terverifikasi; sisanya
+# menetapkan kata sandi. Sama seperti MIXED.
+# OFFLINE_ONLY: semua orang mendaftar dan masuk dengan kata sandi.
+# ONLINE: hanya akun asli, dengan online-mode=true.
+# ONLINE_ONLY: hanya akun Ely.by dan Mojang asli yang terverifikasi;
+# nama offline ditolak saat login.
+# NETWORK (atau PROXY): verifikasi ada di proxy; backend menggunakan
+# forwarding modern, online-mode=false, akses khusus proxy. MIXED: seperti AUTO.
+# Memerlukan restart dan harus cocok dengan online-mode.
+  identity-mode: AUTO
+
+# Cara pemain masuk: chat (default; /login dan /register di chat)
+# atau formulir (dialog sebelum bergabung). Klien sebelum 1.21.6 tidak bisa
+# membuka dialog dan otomatis memakai chat pada koneksi tersebut.
+  auth-method: chat
+
+# Paper (opsional): menahan pemain di dunia tunggu kosong (tanpa blok;
+# melayang di udara) sampai terautentikasi. Dunia utama dan koordinatnya
+# hanya dikirim setelah login. false menonaktifkan dunia tunggu.
+  waiting-world: true
+
+# Kekebalan kerusakan setelah autentikasi (termasuk asli dan Bedrock).
+# 0 menonaktifkan. Hingga 3600 detik. Di Paper diterapkan dengan /voidauth reload.
+  invulnerability-seconds: 3
+
+# Suara saat login berhasil. NONE menonaktifkannya.
+  success-sound: minecraft:entity.player.levelup
+
+# Batas percobaan kata sandi salah.
+# maximum-failures / window-seconds / cooldown-seconds: ambang, jendela, jeda dasar.
+# Setiap kegagalan tambahan menggandakan waktu tunggu, hingga 16x.
+  rate-limit:
+    maximum-failures: 1
+    window-seconds: 300
+    cooldown-seconds: 1
+
+# Waktu untuk mendaftar/masuk setelah terhubung (5 sampai 3600).
+  login-timeout-seconds: 45
+# Login otomatis untuk pemain offline dari IP yang sama.
+# true (default): setelah mendaftar/login, masuk otomatis selama 24 jam
+# dari IP yang sama, jika sessoes.piratas juga aktif. false: kata sandi pada setiap koneksi.
+  auto-login-offline: true
+# Penggantian nama otomatis akun asli yang mengubah nama Mojang.
+# Pada login terverifikasi berikutnya nama tersimpan mengikuti Mojang;
+# kata sandi, inventaris, izin, 2FA, dan kepercayaan IP tetap sama.
+  rename-original-nick: true
+
+sessoes:
+# false mengharuskan akun offline autentikasi ulang pada setiap koneksi.
+# true mengizinkan login otomatis per IP saat diaktifkan di atas.
+  piratas: true
+
+elyby:
+# Autentikasi Ely.by (akun asli Ely.by).
+# false (default): hanya asli Mojang yang diverifikasi.
+# true: jika nama ada di Ely.by, bukti sesi diminta dari Ely.by;
+# jika tidak, jalur Mojang berlanjut. Memerlukan mode offline
+# (AUTO/MIXED/ONLINE_ONLY), online-mode=false, dan klien terautentikasi Ely.by.
+  habilitado: true
+
+# Alamat server autentikasi Ely.by. Hanya HTTPS (HTTP hanya localhost).
+  url-base: https://authserver.ely.by
+
+# Timeout koneksi HTTP, dalam detik (1 sampai 30).
+  tempo-conexao-segundos: 3
+
+# Timeout respons HTTP, dalam detik (1 sampai 30).
+  tempo-resposta-segundos: 5
+
+connections:
+# Koneksi bersamaan dari IP yang sama (1 sampai 1000). Memerlukan restart.
+  maximum-per-ip: 5
+
+passwords:
+# Panjang kata sandi minimum dan maksimum, dalam karakter.
+  minimum-length: 8
+  maximum-length: 32
+# Kata sandi terlarang, dibandingkan tanpa memperdulikan huruf besar/kecil.
+  blocked: [password, '12345678', qwerty123]
+
+storage:
+# Di mana akun disimpan. LOCAL: SQLite di folder plugin (disarankan).
+# MYSQL: database MySQL eksternal. Memerlukan restart.
+  mode: LOCAL
+
+  local:
+# Nama berkas database lokal (harus berakhiran .db).
+    file: accounts.db
+
+  mysql:
+# Pengaturan MySQL (hanya saat mode: MYSQL). Host database.
+    host: localhost
+# Port MySQL.
+    port: 3306
+# Nama database (harus sudah ada).
+    database: voidauth
+# Nama pengguna database.
+    username: voidauth
+# Nama variabel lingkungan yang berisi kata sandi database.
+# Jangan pernah menulis kata sandi di berkas ini.
+    password-env: VOIDAUTH_DB_PASSWORD
+# Koneksi terbuka ke server MySQL.
+    pool-size: 5
+
+# Judul besar di layar (Paper). Dimuat ulang dengan /voidauth reload.
+titles:
+# false menonaktifkan semua judul dan menyisakan hanya pesan chat.
+  enabled: true
+# Layar yang ditampilkan sebelum /login atau /register.
+  before-auth:
+# Waktu muncul, dalam tick (20 tick = 1 detik).
+    fade-in: 10
+# Waktu di layar. -1 = sampai timeout login berakhir.
+    stay: -1
+    fade-out: 10
+# Layar selamat datang setelah autentikasi, dengan jenis akun
+# (asli, bajak laut, atau bedrock) di subjudul.
+  after-auth:
+    fade-in: 10
+# Waktu di layar.
+    stay: 80
+    fade-out: 10
+
+# ============================================================
+# Pemeriksaan pembaruan otomatis (versi VoidAuth baru di GitHub).
+# ============================================================
+atualizacao:
+# false menonaktifkan semua pemeriksaan pembaruan.
+  habilitado: true
+# AVISAR (default): hanya peringatan. BAIXAR: unduh jar terverifikasi setelah
+# otorisasi tercatat. ATUALIZAR: pada setiap pemeriksaan verifikasi (SHA-256)
+# dan siapkan penggantian; di Paper server restart sendiri sesudahnya.
+# Jar yang berjalan tidak pernah ditimpa; restart selalu diperlukan.
+  modo: AVISAR
+# Interval antar pemeriksaan, dalam menit (minimum 30).
+  intervalo-minutos: 360
+
+
+# ============================================================
+# Perlindungan anti-penyalahgunaan (akun per IP, VPN/datacenter, buat otomatis).
+# ============================================================
+anti-abuso:
+# Berapa banyak akun yang boleh dibuat dari IP yang sama. 0 menonaktifkan.
+# Alamat tidak pernah disimpan dalam teks biasa (tag HMAC-SHA256).
+  contas-por-ip: 5
+
+# BLOQUEAR (default) atau SOMENTE_AVISO saat batas tercapai.
+# Hanya pendaftaran baru yang terdampak; akun yang ada tetap masuk normal.
+  comportamento: BLOQUEAR
+
+  vpn:
+# true memblokir alamat VPN/datacenter.
+    habilitado: true
+# BLOQUEAR (default) atau SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+# Daftar IP publik (hanya HTTPS). Kegagalannya tidak pernah memblokir server.
+    listas:
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv6.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt
+      - https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt
+      - https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+      - https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt
+# Frekuensi penyegaran daftar, dalam menit (minimum 30).
+    atualizar-minutos: 360
+# Berkas blocklist lokal opsional (absolut atau relatif terhadap plugin).
+    arquivo-local: ''
+
+  anti-bot:
+# Akun baru dari IP yang sama dalam jendela yang memicu anti-bot.
+    contas-novas-por-ip: 3
+# Jendela deteksi, dalam detik.
+    janela-segundos: 60
+# BLOQUEAR (default) atau SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+
+
+# ============================================================
+# Peniruan administratif (Paper: /forcelogin).
+# ============================================================
+impersonacao:
+# Masa berlaku tiket peniruan, dalam detik (10 sampai 3600).
+# Sekali pakai, terikat nama, kedaluwarsa otomatis.
+  validade-segundos: 60

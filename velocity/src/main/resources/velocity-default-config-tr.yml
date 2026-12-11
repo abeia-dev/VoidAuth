@@ -1,0 +1,61 @@
+# ============================================================
+# VoidAuth Velocity - yapılandırma dosyası
+# ============================================================
+# Proxy'nin ilk başlatmasında otomatik oluşturulur.
+# /voidauth reload mesajları ve güncelleme ayarlarını yeniden yükler.
+# Kimlik ve proxy değişiklikleri Velocity yeniden başlatması gerektirir.
+# Bağlantı noktaları, sunucular ve forwarding velocity.toml içindedir.
+# Hesaplar, parolalar ve veritabanı Paper giriş arka ucundadır.
+# ============================================================
+
+# Proxy konsol mesajlarının dili.
+# Kullanılabilir: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+language: pt-BR
+
+# Proxy mesajlarında gösterilen sunucu adı (%server_name%).
+server-name: VoidAuth
+
+identity:
+# MIXED (varsayılan): Mojang'da hangi adların orijinal olduğunu doğrular;
+# Mojang hesabı olmayan Paper girişinde kimlik doğrular.
+# ONLINE: yalnızca geçerli Mojang oturumu olan orijinal hesaplar.
+  mode: MIXED
+# MIXED modunda eşzamanlı Mojang sorgu sınırı (1 ile 64 arası).
+  max-parallel-lookups: 8
+
+proxy:
+# velocity.toml [servers] bölümünde kayıtlı ad.
+# Paper oturumu onaylayana kadar oyuncu yalnızca bu sunucuya erişebilir.
+  login-server: login
+
+# Kimlik doğrulama onaylandıktan sonra oyuncuyu bu sunucuya gönderir.
+# AUTO, kayıtlıysa ve girişten farklıysa „lobby”yi kullanır.
+# Başka bir [servers] adı verin ya da elle aktarımlar için '' kullanın.
+# Yalnızca köprü etkinken çalışır; proxy yeniden başlatması gerekir.
+  auto-transfer-server: AUTO
+
+# Proxy <-> giriş köprüsü: giriş arka ucu kimlik doğrulamasını
+# onaylayana kadar aktarımları kilitler. Paper arka ucu identity-mode: NETWORK (veya PROXY) kullanmalıdır.
+  ponte:
+# false köprüyü kapalı bırakır; aktarımlar kilitlenmez.
+# Ayrı bir giriş sunucusu varsa (giriş + lobi/oyun) true kullanın.
+    habilitado: false
+# Paper ile paylaşılan sır, Base64 (en az 32 rastgele bayt).
+# Velocity forwarding-secret değildir. Aynı sırrı Paper'a da yazın.
+    segredo: ''
+# Alternatif: sırrı tek satırda içeren dosya. „segredo”dan önceliklidir.
+# Göreli yol eklenti veri klasöründe çözülür.
+    segredo-arquivo: ''
+# Hâlâ giriş sunucusunda olan oyuncular için oturum onay denemeleri arası aralık.
+# 1 ile 10 saniye arası.
+    retry-interval-seconds: 2
+
+atualizacao:
+# GitHub'da güncelleme denetimi. false kapatır.
+  habilitado: true
+# AVISAR = yalnızca uyar. BAIXAR = kayıtlı yetkilendirmeden sonra doğrulanmış
+# jar'ı (SHA-256) indir. ATUALIZAR = her denetimde indir.
+  modo: AVISAR
+# Denetimler arası aralık, dakika (en az 30).
+  intervalo-minutos: 360

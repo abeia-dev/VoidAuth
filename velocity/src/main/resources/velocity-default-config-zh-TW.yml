@@ -1,0 +1,60 @@
+# ============================================================
+# VoidAuth Velocity - 設定檔
+# ============================================================
+# 代理首次啟動時自動建立。
+# /voidauth reload 重新載入訊息與更新設定。
+# 身分與代理變更需要重新啟動 Velocity。
+# 連接埠、伺服器與轉送位於 velocity.toml。
+# 帳戶、密碼與資料庫位於 Paper 登入後端。
+# ============================================================
+
+# 代理主控台訊息的語言。
+# 可選：en、pt-BR、es、fr、de、it、nl、pl、ru、uk、
+# tr、ar、hi、zh-CN、zh-TW、ja、ko、vi、id、th。
+language: pt-BR
+
+# 代理訊息中顯示的伺服器名稱（%server_name%）。
+server-name: VoidAuth
+
+identity:
+# MIXED（預設）：向 Mojang 查詢哪些名稱是原始帳戶；
+# 沒有 Mojang 帳戶的人在 Paper 登入端認證。
+# ONLINE：僅具有有效 Mojang 工作階段的原始帳戶。
+  mode: MIXED
+# MIXED 模式下同時進行的 Mojang 查詢上限（1 到 64）。
+  max-parallel-lookups: 8
+
+proxy:
+# velocity.toml [servers] 區段中註冊的名稱。
+# 在 Paper 確認工作階段之前，玩家只能進入此伺服器。
+  login-server: login
+
+# 認證確認後將玩家送往此伺服器。
+# AUTO 在「lobby」已註冊且不同於登入伺服器時使用它。
+# 指定其他 [servers] 名稱，或用 '' 表示手動轉移。
+# 僅當橋樑啟用時有效；需要重新啟動代理。
+  auto-transfer-server: AUTO
+
+# 代理 <-> 登入橋樑：在登入後端確認認證之前鎖定伺服器轉移。
+# Paper 後端需要使用 identity-mode: NETWORK（或 PROXY）。
+  ponte:
+# false 保持橋樑停用；轉移不被鎖定。
+# 存在獨立登入伺服器（登入 + 大廳/遊戲）時使用 true。
+    habilitado: false
+# 與 Paper 共用的密鑰，Base64（至少 32 個隨機位元組）。
+# 不是 Velocity 轉送密鑰。在 Paper 中也設定相同密鑰。
+    segredo: ''
+# 備選：包含密鑰的一行檔案。優先於「segredo」。
+# 相對路徑在外掛資料資料夾中解析。
+    segredo-arquivo: ''
+# 玩家仍在登入伺服器時重試工作階段確認的間隔。1 到 10 秒。
+    retry-interval-seconds: 2
+
+atualizacao:
+# 在 GitHub 上檢查更新。false 停用。
+  habilitado: true
+# AVISAR = 僅警告。BAIXAR = 取得授權後下載已驗證的 jar（SHA-256）。
+# ATUALIZAR = 每次檢查都下載。
+  modo: AVISAR
+# 檢查間隔（分鐘，最少 30）。
+  intervalo-minutos: 360

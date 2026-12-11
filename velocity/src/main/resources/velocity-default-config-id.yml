@@ -1,0 +1,61 @@
+# ============================================================
+# VoidAuth Velocity - berkas konfigurasi
+# ============================================================
+# Dibuat otomatis pada startup pertama proxy.
+# /voidauth reload memuat ulang pesan dan pengaturan pembaruan.
+# Perubahan identitas dan proxy memerlukan restart Velocity.
+# Port, server, dan forwarding berada di velocity.toml.
+# Akun, kata sandi, dan database berada di backend login Paper.
+# ============================================================
+
+# Bahasa pesan konsol proxy.
+# Tersedia: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+language: pt-BR
+
+# Nama server yang ditampilkan dalam pesan proxy (%server_name%).
+server-name: VoidAuth
+
+identity:
+# MIXED (default): memeriksa ke Mojang nama mana yang asli;
+# yang tidak punya akun Mojang terautentikasi di Paper login.
+# ONLINE: hanya akun asli dengan sesi Mojang valid.
+  mode: MIXED
+# Batas kueri Mojang bersamaan dalam mode MIXED (1 sampai 64).
+  max-parallel-lookups: 8
+
+proxy:
+# Nama yang terdaftar di bagian [servers] velocity.toml.
+# Sampai Paper mengonfirmasi sesi, pemain hanya bisa mengakses server ini.
+  login-server: login
+
+# Setelah autentikasi dikonfirmasi, mengirim pemain ke server ini.
+# AUTO menggunakan "lobby" jika terdaftar dan berbeda dari login.
+# Berikan nama [servers] lain atau '' untuk transfer manual.
+# Hanya bekerja dengan jembatan aktif; restart proxy diperlukan.
+  auto-transfer-server: AUTO
+
+# Jembatan proxy <-> login: mengunci transfer sampai backend login
+# mengonfirmasi autentikasi. Backend Paper harus memakai identity-mode: NETWORK (atau PROXY).
+  ponte:
+# false membiarkan jembatan mati; transfer tidak dikunci.
+# Gunakan true jika ada server login terpisah (login + lobi/game).
+    habilitado: false
+# Rahasia bersama dengan Paper, dalam Base64 (minimal 32 byte acak).
+# Bukan forwarding-secret Velocity. Tetapkan rahasia yang sama di Paper.
+    segredo: ''
+# Alternatif: berkas berisi rahasia dalam satu baris. Diprioritaskan atas "segredo".
+# Jalur relatif diselesaikan di dalam folder data plugin.
+    segredo-arquivo: ''
+# Interval percobaan ulang konfirmasi sesi bagi yang masih di
+# server login. 1 sampai 10 detik.
+    retry-interval-seconds: 2
+
+atualizacao:
+# Pemeriksaan pembaruan di GitHub. false menonaktifkannya.
+  habilitado: true
+# AVISAR = hanya peringatan. BAIXAR = unduh jar terverifikasi (SHA-256) setelah
+# otorisasi tercatat. ATUALIZAR = unduh pada setiap pemeriksaan.
+  modo: AVISAR
+# Interval antar pemeriksaan, dalam menit (minimum 30).
+  intervalo-minutos: 360

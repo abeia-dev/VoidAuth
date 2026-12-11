@@ -11,8 +11,8 @@ repositories {
 
 dependencies {
     implementation(project(":core"))
-    implementation("com.github.retrooper:packetevents-spigot:2.14.0")
-    compileOnly("io.papermc.paper:paper-api:26.3.build.265-stable")
+    implementation("com.github.retrooper:packetevents-spigot:2.15.0")
+    compileOnly("io.papermc.paper:paper-api:26.4.build.61-alpha")
     compileOnly("org.apache.logging.log4j:log4j-core:2.26.0")
 }
 

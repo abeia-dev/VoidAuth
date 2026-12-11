@@ -32,9 +32,11 @@ public final class VoidAuthPremiumAccountService {
         if (verifiedUuid == null || name == null) throw new IllegalArgumentException("Verified profile required");
         if (identityKind == null || identityKind.isBlank()) throw new IllegalArgumentException("Identity kind required");
         if (VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM.name().equals(identityKind))
-            // Staged /premium claims are a Mojang-only linking flow; Ely.by accounts are proven
-            // directly in the handshake and have no staged claim to complete.
+            // Staged /premium claims are a Mojang-only linking flow.
             accounts.completeVerifiedPremiumClaim(verifiedUuid, name, clock.millis());
+        else if (VoidAuthAccountStore.KIND_ELYBY.equals(identityKind))
+            // Staged /elyby claims complete here on the first verified Ely.by login.
+            accounts.completeVerifiedElyClaim(verifiedUuid, name, clock.millis());
         var linked = accounts.resolveIdentity(identityKind, verifiedUuid);
         if (linked.isPresent()) return new Resolution(linked.get(), true);
 

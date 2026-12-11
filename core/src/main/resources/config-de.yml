@@ -1,0 +1,219 @@
+# ============================================================
+# VoidAuth - Konfigurationsdatei
+# ============================================================
+# Wird beim ersten Start automatisch erstellt.
+# Auf Paper wendet /voidauth reload Änderungen ohne Neustart an.
+# Auf Fabric neu starten, um Änderungen anzuwenden.
+# ============================================================
+
+# Sprache der Login-/Registrierungsbildschirme und Nachrichten.
+# Verfügbar: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+# Ein Sprachwechsel lokalisiert diese Kommentare beim nächsten Neustart.
+language: pt-BR
+
+# Name deines Servers in Plugin-Nachrichten und -Bildschirmen.
+server-name: VoidAuth
+
+# Optionale Brücke zwischen Velocity und dem Paper-Login-Server.
+# In Netzwerken mit mehreren Backends dieselben Werte auch im Proxy setzen.
+# Das geteilte Secret ist nicht das Forwarding-Secret von Velocity.
+proxy:
+  login-server: login
+  ponte:
+    habilitado: false
+    segredo: ''
+    segredo-arquivo: ''
+
+authentication:
+# Wie VoidAuth jeden Spieler erkennt.
+# AUTO (empfohlen): Originalkonten kommen verifiziert herein; alle anderen
+# setzen ein Passwort. Wie MIXED.
+# OFFLINE_ONLY: alle registrieren und melden sich mit Passwort an.
+# ONLINE: nur Originalkonten, mit online-mode=true.
+# ONLINE_ONLY: nur verifizierte Ely.by- und originale Mojang-Konten;
+# Offline-Namen werden beim Login abgewiesen.
+# NETWORK (oder PROXY): Prüfung auf dem Proxy; Backend nutzt modernes
+# Forwarding, online-mode=false, nur Proxy-Zugriff.
+# MIXED: wie AUTO. Neustart erforderlich, muss zu online-mode passen.
+  identity-mode: AUTO
+
+# Wie Spieler sich anmelden: Chat (Standard; /login und /register im Chat)
+# oder Formular (Dialog vor dem Beitritt).
+# Clients vor 1.21.6 können den Dialog nicht öffnen und nutzen auf dieser
+# Verbindung automatisch den Chat.
+# Paper: /voidauth reload gilt für neue Verbindungen; Fabric: neu starten.
+  auth-method: chat
+
+# Paper (optional): hält den Spieler bis zur Authentifizierung in einer leeren
+# Wartungswelt (keine Blöcke; schwebend in der Luft).
+# Die Spielwelt und ihre Koordinaten werden erst nach dem Login gesendet.
+# false schaltet die Wartungswelt ab. Dediziertes Login-Backend: Proxy isoliert bereits.
+  waiting-world: true
+
+# Schadenimmunitaet nach der Authentifizierung (auch Original und Bedrock).
+# 0 deaktiviert. Bis 3600 Sekunden. Auf Paper per /voidauth reload anwendbar.
+  invulnerability-seconds: 3
+
+# Sound bei erfolgreichem Login. NONE deaktiviert ihn.
+  success-sound: minecraft:entity.player.levelup
+
+# Fehlversuchs-Limit für Passwörter.
+# maximum-failures / window-seconds / cooldown-seconds: Schwelle, Fenster, Basis-Wartezeit.
+# Jeder weitere Fehler verdoppelt die Wartezeit, bis 16x.
+  rate-limit:
+    maximum-failures: 1
+    window-seconds: 300
+    cooldown-seconds: 1
+
+# Zeit zum Registrieren/Anmelden nach dem Verbinden (5 bis 3600).
+  login-timeout-seconds: 45
+# Automatische Anmeldung für Offline-Spieler von derselben IP.
+# true (Standard): nach Registrierung/Login 24 Stunden automatisch von derselben IP,
+# wenn auch sessoes.piratas aktiv ist. false: Passwort bei jeder Verbindung nötig.
+  auto-login-offline: true
+# Automatisches Umbenennen von Originalkonten mit geändertem Mojang-Namen.
+# Beim nächsten verifizierten Login folgt der gespeicherte Name Mojang;
+# Passwort, Inventar, Berechtigungen, 2FA und IP-Vertrauen bleiben gleich.
+  rename-original-nick: true
+
+sessoes:
+# false verlangt bei Offline-Konten bei jeder Verbindung eine neue Authentifizierung.
+# true erlaubt den IP-Auto-Login, wenn oben aktiviert.
+  piratas: true
+
+elyby:
+# Ely.by-Authentifizierung (originale Ely.by-Konten).
+# false (Standard): nur Mojang-Originale werden geprüft.
+# true: existiert der Name auf Ely.by, kommt der Session-Nachweis von Ely.by;
+# sonst Mojang-Weg. Erfordert Offline-Modus (AUTO/MIXED/ONLINE_ONLY),
+# online-mode=false und Ely.by-authentifizierten Client (z. B. Legacy Launcher).
+  habilitado: true
+
+# Adresse des Ely.by-Authentifizierungsservers. Nur HTTPS (HTTP nur localhost).
+  url-base: https://authserver.ely.by
+
+# HTTP-Verbindungs-Timeout, in Sekunden (1 bis 30).
+  tempo-conexao-segundos: 3
+
+# HTTP-Antwort-Timeout, in Sekunden (1 bis 30).
+  tempo-resposta-segundos: 5
+
+connections:
+# Gleichzeitige Verbindungen derselben IP (1 bis 1000). Neustart erforderlich.
+  maximum-per-ip: 5
+
+passwords:
+# Mindest- und Höchstlänge des Passworts, in Zeichen.
+  minimum-length: 8
+  maximum-length: 32
+# Verbotene Passwörter, Vergleich ohne Groß-/Kleinschreibung.
+  blocked: [password, '12345678', qwerty123]
+
+storage:
+# Wo Konten gespeichert werden. LOCAL: SQLite im Plugin-Ordner (empfohlen).
+# MYSQL: externe MySQL-Datenbank. Neustart erforderlich.
+  mode: LOCAL
+
+  local:
+# Dateiname der lokalen Datenbank (muss auf .db enden).
+    file: accounts.db
+
+  mysql:
+# MySQL-Einstellungen (nur bei mode: MYSQL). Datenbank-Host.
+    host: localhost
+# MySQL-Port.
+    port: 3306
+# Datenbankname (muss bereits existieren).
+    database: voidauth
+# Datenbank-Benutzername.
+    username: voidauth
+# Name der Umgebungsvariable mit dem Datenbankpasswort.
+# Schreib das Passwort niemals in diese Datei.
+    password-env: VOIDAUTH_DB_PASSWORD
+# Offene Verbindungen zum MySQL-Server.
+    pool-size: 5
+
+# Große Bildtitel (Paper). Werden mit /voidauth reload neu geladen.
+titles:
+# false deaktiviert alle Titel; nur Chat-Nachrichten bleiben.
+  enabled: true
+# Bildschirm vor /login oder /register.
+  before-auth:
+# Einblendzeit, in Ticks (20 Ticks = 1 Sekunde).
+    fade-in: 10
+# Anzeigezeit. -1 = bis zum Ende des Login-Timeouts.
+    stay: -1
+    fade-out: 10
+# Willkommensbildschirm nach Authentifizierung mit Kontotyp
+# (original, pirata oder bedrock) im Untertitel.
+  after-auth:
+    fade-in: 10
+# Anzeigezeit.
+    stay: 80
+    fade-out: 10
+
+# ============================================================
+# Automatische Update-Prüfung (neue VoidAuth-Versionen auf GitHub).
+# ============================================================
+atualizacao:
+# false deaktiviert jede Update-Prüfung.
+# Bei neuer Version erscheint der Hinweis bei jedem Start.
+  habilitado: true
+# AVISAR (Standard): nur warnen. BAIXAR: verifiziertes Jar nach hinterlegter
+# Autorisierung laden. ATUALIZAR: bei jeder Prüfung laden + SHA-256 prüfen
+# und Ersatz vorbereiten; auf Paper startet der Server danach selbst neu.
+# Das laufende Jar wird nie überschrieben; Neustart immer nötig.
+  modo: AVISAR
+# Intervall zwischen Prüfungen, in Minuten (mindestens 30).
+  intervalo-minutos: 360
+
+
+# ============================================================
+# Missbrauchsschutz (Konten pro IP, VPN/Rechenzentrum, Auto-Erstellung).
+# ============================================================
+anti-abuso:
+# Wie viele Konten von derselben IP erstellt werden dürfen. 0 deaktiviert.
+# Die Adresse wird nie im Klartext gespeichert (HMAC-SHA256-Tag).
+  contas-por-ip: 5
+
+# BLOQUEAR (Standard) oder SOMENTE_AVISO bei erreichtem Limit.
+# Nur Neuregistrierungen sind betroffen; Bestandskonten melden sich weiter an.
+  comportamento: BLOQUEAR
+
+  vpn:
+# true blockiert VPN-/Rechenzentrumsadressen.
+    habilitado: true
+# BLOQUEAR (Standard) oder SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+# Öffentliche IP-Listen (nur HTTPS). Fehler blockieren den Server nie (fail-safe).
+    listas:
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv6.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt
+      - https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt
+      - https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+      - https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt
+# Aktualisierungsintervall der Listen, in Minuten (mindestens 30).
+    atualizar-minutos: 360
+# Optionale lokale Blocklist-Datei (absolut oder relativ zum Plugin).
+    arquivo-local: ''
+
+  anti-bot:
+# Neue Konten derselben IP im Fenster, die den Anti-Bot auslösen.
+    contas-novas-por-ip: 3
+# Erkennungsfenster, in Sekunden.
+    janela-segundos: 60
+# BLOQUEAR (Standard) oder SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+
+
+# ============================================================
+# Administrative Impersonation (Paper: /forcelogin).
+# ============================================================
+impersonacao:
+# Gültigkeit des Impersonation-Tickets, in Sekunden (10 bis 3600).
+# Danach muss sich der Spieler mit diesem Namen neu verbinden.
+# Einmalig, an Namen gebunden, selbst ablaufend.
+  validade-segundos: 60

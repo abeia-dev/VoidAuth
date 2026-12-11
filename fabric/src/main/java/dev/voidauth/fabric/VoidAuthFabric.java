@@ -250,7 +250,10 @@ public final class VoidAuthFabric implements ModInitializer {
                 // Migrates config.yml against the shipped template before anything reads it; fail-safe.
                 VoidAuthConfigMigrator.migrate(folder,
                         FabricLoader.getInstance().getModContainer("voidauth")
-                                .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("0.0.0"));
+                                .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("0.0.0"),
+                        VoidAuthConfigMigrator.localizedTemplate(folder.resolve("config.yml"),
+                                "/config-{lang}.yml", "/config.yml"),
+                        System.getLogger("VoidAuth"));
                 identityMode = VoidAuthIdentityMode.load(folder.resolve("config.yml"));
                 VoidAuthNetworkPolicy.validateFabric(identityMode,
                         FabricLoader.getInstance().isModLoaded("fabricproxy-lite"));
@@ -272,7 +275,8 @@ public final class VoidAuthFabric implements ModInitializer {
                 VoidAuthProfileVerifier providerVerifier = new VoidAuthMojangDirectVerifier(Clock.systemUTC());
                 if (identityMode != VoidAuthIdentityMode.ONLINE)
                     offlineAdmission = new VoidAuthOfflineAdmission(accounts, providerVerifier);
-                if (identityMode == VoidAuthIdentityMode.MIXED || identityMode == VoidAuthIdentityMode.PROXY)
+                if (identityMode == VoidAuthIdentityMode.MIXED || identityMode == VoidAuthIdentityMode.PROXY
+                        || identityMode == VoidAuthIdentityMode.ONLINE_ONLY)
                     mixedVerifier = providerVerifier;
                 sessions = new VoidAuthSessionStore(Clock.systemUTC(), Duration.ofMinutes(5));
                 runtimeConfig = new VoidAuthRuntimeConfig.Holder();
@@ -331,7 +335,7 @@ public final class VoidAuthFabric implements ModInitializer {
                 handler.disconnect(Component.literal(messages.get("disconnect-verification-unavailable")));
                 return;
             }
-            if (identityMode == VoidAuthIdentityMode.MIXED) {
+            if (identityMode == VoidAuthIdentityMode.MIXED || identityMode == VoidAuthIdentityMode.ONLINE_ONLY) {
                 UUID expected = ((VoidAuthMixedLoginState) handler).voidauth$getExpectedPremiumUuid();
                 if (expected != null) {
                     if (!expected.equals(profile.id()))
@@ -393,7 +397,12 @@ public final class VoidAuthFabric implements ModInitializer {
             UUID uuid = handler.player.getUUID();
             PreJoinTicket preJoin = preJoinTickets.remove(uuid);
             boolean mixedPremium = (identityMode == VoidAuthIdentityMode.MIXED
-                    || identityMode == VoidAuthIdentityMode.PROXY) && verifiedMixed.remove(uuid);
+                    || identityMode == VoidAuthIdentityMode.PROXY
+                    || identityMode == VoidAuthIdentityMode.ONLINE_ONLY) && verifiedMixed.remove(uuid);
+            if (identityMode == VoidAuthIdentityMode.ONLINE_ONLY && !mixedPremium) {
+                handler.disconnect(Component.literal(messages.get("online-only-rejected")));
+                return;
+            }
             if (mixedPremium) mixedPremiumSessions.add(uuid);
             String address = clientAddress(handler);
             UUID connectionToken = UUID.randomUUID();
@@ -609,7 +618,7 @@ public final class VoidAuthFabric implements ModInitializer {
                     if (automatic) {
                         if (offlineGrant)
                             preJoinTickets.put(attempt.uuid, new PreJoinTicket(accountUuid, attempt.name,
-                                    attempt.address, false, true, System.currentTimeMillis() + 30000));
+                                    attempt.address, false, true, System.currentTimeMillis() + 120000));
                         attempt.finished = true;
                     } else if (chatAuthentication && !isOriginal) {
                         // Chat mode: skip the form for this connection only; the play-phase guard
@@ -813,7 +822,7 @@ public final class VoidAuthFabric implements ModInitializer {
             if (result == VoidAuthAuthService.Result.SUCCESS) {
                 limiter.success(attempt.name, attempt.address);
                 preJoinTickets.put(attempt.uuid, new PreJoinTicket(attempt.accountUuid, attempt.name,
-                        attempt.address, !attempt.registered, false, System.currentTimeMillis() + 30000));
+                        attempt.address, !attempt.registered, false, System.currentTimeMillis() + 120000));
                 attempt.handler.send(net.minecraft.network.protocol.common.ClientboundClearDialogPacket.INSTANCE);
                 attempt.finished = true;
             } else {
@@ -895,7 +904,8 @@ public final class VoidAuthFabric implements ModInitializer {
 
     public static boolean mixedLoginEnabled() {
         VoidAuthFabric current = instance;
-        return current != null && current.identityMode == VoidAuthIdentityMode.MIXED
+        return current != null && (current.identityMode == VoidAuthIdentityMode.MIXED
+                || current.identityMode == VoidAuthIdentityMode.ONLINE_ONLY)
                 && current.mixedVerifier != null && current.server != null;
     }
 
@@ -1198,7 +1208,7 @@ public final class VoidAuthFabric implements ModInitializer {
                     }
                     forcedPreJoin.add(attempt.uuid);
                     preJoinTickets.put(attempt.uuid, new PreJoinTicket(attempt.accountUuid, attempt.name,
-                            attempt.address, false, false, System.currentTimeMillis() + 30000));
+                            attempt.address, false, false, System.currentTimeMillis() + 120000));
                     attempt.handler.send(net.minecraft.network.protocol.common.ClientboundClearDialogPacket.INSTANCE);
                     attempt.finished = true;
                     source.sendSuccess(() -> Component.literal(messages.get(

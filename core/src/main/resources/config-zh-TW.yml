@@ -1,0 +1,211 @@
+# ============================================================
+# VoidAuth - 設定檔
+# ============================================================
+# 首次啟動時自動建立。
+# 在 Paper 上，/voidauth reload 套用無需重啟的變更。
+# 在 Fabric 上，重新啟動伺服器以套用變更。
+# ============================================================
+
+# 登入/註冊畫面與訊息的語言。
+# 可選：en、pt-BR、es、fr、de、it、nl、pl、ru、uk、
+# tr、ar、hi、zh-CN、zh-TW、ja、ko、vi、id、th。
+# 變更語言也會在下次重新啟動時本地化這些註解。
+language: pt-BR
+
+# 外掛訊息與畫面中顯示的伺服器名稱。
+server-name: VoidAuth
+
+# Velocity 與 Paper 登入伺服器之間的可選橋樑。
+# 在多後端網路中，也要在代理上設定相同的值。
+# 共用密鑰不是 Velocity 的轉送密鑰。
+proxy:
+  login-server: login
+  ponte:
+    habilitado: false
+    segredo: ''
+    segredo-arquivo: ''
+
+authentication:
+# VoidAuth 如何識別每位玩家。
+# AUTO（推薦）：原始帳戶直接驗證進入；其餘設定密碼。與 MIXED 相同。
+# OFFLINE_ONLY：所有人都註冊並用密碼登入。
+# ONLINE：僅原始帳戶，需 online-mode=true。
+# ONLINE_ONLY：僅已驗證的 Ely.by 與原始 Mojang 帳戶；
+# 離線名稱在登入時會被拒絕。
+# NETWORK（或 PROXY）：驗證位於代理上；後端使用現代轉送、
+# online-mode=false、僅代理存取。MIXED：同 AUTO。
+# 需要重新啟動，且必須與 online-mode 一致。
+  identity-mode: AUTO
+
+# 玩家如何登入：聊天（預設；聊天中 /login 與 /register）
+# 或表單（進入前對話框）。1.21.6 之前的用戶端無法開啟對話框，
+# 會在該連線自動使用聊天。
+  auth-method: chat
+
+# Paper（可選）：認證前將玩家留在空的等待世界（沒有方塊；
+# 停留在空中）。主世界及其座標只在登入後傳送。false 停用等待世界。
+  waiting-world: true
+
+# 認證後的傷害免疫（包括原始與 Bedrock 帳戶）。
+# 0 停用。最多 3600 秒。Paper 上透過 /voidauth reload 套用。
+  invulnerability-seconds: 3
+
+# 登入成功時播放的聲音。NONE 停用。
+  success-sound: minecraft:entity.player.levelup
+
+# 錯誤密碼嘗試上限。
+# maximum-failures / window-seconds / cooldown-seconds：門檻、視窗、基礎冷卻。
+# 每次額外失敗都會使等待加倍，最多 16 倍。
+  rate-limit:
+    maximum-failures: 1
+    window-seconds: 300
+    cooldown-seconds: 1
+
+# 連線後註冊/登入的允許時間（5 到 3600）。
+  login-timeout-seconds: 45
+# 同一 IP 離線玩家的自動登入。
+# true（預設）：註冊/登入後同一 IP 24 小時內自動進入，
+# 前提是 sessoes.piratas 也啟用。false：每次連線都要密碼。
+  auto-login-offline: true
+# 原始帳戶更改 Mojang 名稱時的自動重新命名。
+# 下次驗證登入時儲存的名稱會跟隨 Mojang；
+# 密碼、物品欄、權限、2FA 與 IP 信任保持不變。
+  rename-original-nick: true
+
+sessoes:
+# false 要求離線帳戶每次連線重新認證。
+# true 在上方啟用時允許 IP 自動登入。
+  piratas: true
+
+elyby:
+# Ely.by 認證（原始 Ely.by 帳戶）。
+# false（預設）：僅驗證 Mojang 原始帳戶。
+# true：如果名稱存在於 Ely.by，工作階段證明來自 Ely.by；
+# 否則走 Mojang 路徑。需要離線模式（AUTO/MIXED/ONLINE_ONLY）、
+# online-mode=false 以及透過 Ely.by 認證的用戶端。
+  habilitado: true
+
+# Ely.by 認證伺服器地址。僅 HTTPS（HTTP 僅限 localhost）。
+  url-base: https://authserver.ely.by
+
+# HTTP 連線逾時（秒，1 到 30）。
+  tempo-conexao-segundos: 3
+
+# HTTP 回應逾時（秒，1 到 30）。
+  tempo-resposta-segundos: 5
+
+connections:
+# 同一 IP 的同時連線數（1 到 1000）。需要重新啟動。
+  maximum-per-ip: 5
+
+passwords:
+# 密碼的最小與最大長度（字元）。
+  minimum-length: 8
+  maximum-length: 32
+# 禁止的密碼，大小寫不敏感比較。
+  blocked: [password, '12345678', qwerty123]
+
+storage:
+# 帳戶儲存位置。LOCAL：外掛資料夾中的 SQLite（推薦）。
+# MYSQL：外部 MySQL 資料庫。需要重新啟動。
+  mode: LOCAL
+
+  local:
+# 本地資料庫檔案名稱（必須以 .db 結尾）。
+    file: accounts.db
+
+  mysql:
+# MySQL 設定（僅 mode: MYSQL 時）。資料庫主機。
+    host: localhost
+# MySQL 連接埠。
+    port: 3306
+# 資料庫名稱（必須已存在）。
+    database: voidauth
+# 資料庫使用者名稱。
+    username: voidauth
+# 存放資料庫密碼的環境變數名稱。
+# 切勿將密碼寫入此檔案。
+    password-env: VOIDAUTH_DB_PASSWORD
+# 到 MySQL 伺服器的開啟連線數。
+    pool-size: 5
+
+# 螢幕上的大標題（Paper）。透過 /voidauth reload 重新載入。
+titles:
+# false 停用所有標題，僅保留聊天訊息。
+  enabled: true
+# /login 或 /register 前顯示的畫面。
+  before-auth:
+# 淡入時間（tick；20 tick = 1 秒）。
+    fade-in: 10
+# 顯示時間。-1 = 直到登入逾時結束。
+    stay: -1
+    fade-out: 10
+# 認證後的歡迎畫面，副標題顯示帳戶類型
+#（原始、盜版或 Bedrock）。
+  after-auth:
+    fade-in: 10
+# 顯示時間。
+    stay: 80
+    fade-out: 10
+
+# ============================================================
+# 自動更新檢查（GitHub 上的新 VoidAuth 版本）。
+# ============================================================
+atualizacao:
+# false 停用所有更新檢查。
+  habilitado: true
+# AVISAR（預設）：僅警告。BAIXAR：取得授權後下載已驗證的 jar。
+# ATUALIZAR：每次檢查都驗證（SHA-256）並準備替換；Paper 上隨後會
+# 自動重新啟動伺服器。執行中的 jar 永不覆寫；始終需要重新啟動。
+  modo: AVISAR
+# 檢查間隔（分鐘，最少 30）。
+  intervalo-minutos: 360
+
+
+# ============================================================
+# 防濫用保護（依 IP 的帳戶、VPN/資料中心、自動建立）。
+# ============================================================
+anti-abuso:
+# 同一 IP 可建立多少帳戶。0 停用。
+# 位址永不以明文儲存（HMAC-SHA256 標籤）。
+  contas-por-ip: 5
+
+# 達到上限時 BLOQUEAR（預設）或 SOMENTE_AVISO。
+# 僅影響新註冊；現有帳戶仍可正常登入。
+  comportamento: BLOQUEAR
+
+  vpn:
+# true 封鎖 VPN/資料中心位址。
+    habilitado: true
+# BLOQUEAR（預設）或 SOMENTE_AVISO。
+    comportamento: BLOQUEAR
+# 公開 IP 清單（僅 HTTPS）。其失敗永不封鎖伺服器（故障安全）。
+    listas:
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv6.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt
+      - https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt
+      - https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+      - https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt
+# 清單刷新頻率（分鐘，最少 30）。
+    atualizar-minutos: 360
+# 可選的本地封鎖清單檔案（絕對或相對外掛）。
+    arquivo-local: ''
+
+  anti-bot:
+# 觸發反機器人的同一 IP 新增帳戶數。
+    contas-novas-por-ip: 3
+# 偵測視窗（秒）。
+    janela-segundos: 60
+# BLOQUEAR（預設）或 SOMENTE_AVISO。
+    comportamento: BLOQUEAR
+
+
+# ============================================================
+# 管理員模擬（Paper：/forcelogin）。
+# ============================================================
+impersonacao:
+# 模擬票據有效期（秒，10 到 3600）。
+# 一次性、綁定名稱、自動過期。
+  validade-segundos: 60

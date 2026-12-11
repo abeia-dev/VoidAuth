@@ -1,0 +1,238 @@
+# ============================================================
+# VoidAuth - configuration file
+# ============================================================
+# Created automatically on first startup.
+# On Paper, /voidauth reload applies changes that do not need a restart.
+# On Fabric, restart to apply any change.
+# Identity and waiting-world changes need a restart (Paper included).
+# ============================================================
+
+# Language of the login/register screens and messages.
+# Available: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+# Changing the language also localizes these comments on the next restart.
+language: pt-BR
+
+# Your server name in plugin messages and screens.
+# Instead of "Join VoidAuth", players see "Join <this name>".
+# Example: VoidCraft, MySurvival.
+server-name: VoidAuth
+
+# Optional bridge between Velocity and the Paper login server.
+# In multi-backend networks, set the same values in the proxy plugin too.
+# The shared secret is not the Velocity forwarding secret.
+proxy:
+  login-server: login
+  ponte:
+    habilitado: false
+    segredo: ''
+    segredo-arquivo: ''
+
+authentication:
+# How VoidAuth identifies each player.
+# AUTO (recommended): original accounts enter verified; everyone else
+# sets a password. Same as MIXED.
+# OFFLINE_ONLY: everyone registers and logs in with a password.
+# ONLINE: original accounts only, with online-mode=true.
+# ONLINE_ONLY: verified Ely.by and original Mojang accounts only;
+# offline names are refused at login (no password accounts).
+# NETWORK (or PROXY): verification lives on the proxy; the backend
+# uses modern forwarding, online-mode=false, proxy-only access.
+# MIXED: same as AUTO.
+# Requires restart and must match online-mode in server.properties.
+  identity-mode: AUTO
+
+# How players log in/register: chat (default; /login and /register
+# in chat) or form (dialog before joining).
+# Clients older than 1.21.6 cannot open the dialog and use chat
+# automatically on that connection.
+# Examples: auth-method: form | auth-method: chat
+# On Paper, /voidauth reload applies to new connections; on Fabric, restart.
+  auth-method: chat
+
+# Paper (optional): keeps the player in an empty waiting world
+# (no blocks at all; hovering in the air) until authenticated.
+# The gameplay world and its coordinates are only sent after login.
+# false disables the waiting world and uses the normal server spawn.
+# On a dedicated login backend with the bridge active, the proxy
+# already isolates the player. Requires restart.
+  waiting-world: true
+
+# Damage immunity after authenticating (original and Bedrock included).
+# 0 disables. Up to 3600 seconds. On Paper, /voidauth reload applies.
+  invulnerability-seconds: 3
+
+# Sound played on successful login.
+# Use minecraft:... names or a legacy Bukkit name. NONE disables it.
+  success-sound: minecraft:entity.player.levelup
+
+# Wrong-password attempt limit.
+# maximum-failures: failures in the window that trigger the cooldown.
+# window-seconds / cooldown-seconds: counting window and base cooldown.
+# Each extra failure doubles the wait, up to 16x.
+  rate-limit:
+    maximum-failures: 1
+    window-seconds: 300
+    cooldown-seconds: 1
+
+# Time allowed to register or log in after connecting (5 to 3600).
+# Example: 90 = one minute and a half.
+  login-timeout-seconds: 45
+# Automatic login for offline players from the same IP.
+# true (default): after registering/logging in, the player enters
+# automatically for 24 hours from the same IP, while sessoes.piratas
+# is also enabled. false: password required on every connection.
+# Original (premium) accounts are not affected either way.
+  auto-login-offline: true
+# Automatic renaming of original accounts that changed Mojang nicknames.
+# On the next verified login the stored name follows the Mojang name;
+# password, inventory, permissions, 2FA and IP trust stay the same
+# because the account is keyed by the Mojang UUID.
+  rename-original-nick: true
+
+sessoes:
+# false makes offline accounts authenticate on every connection.
+# true allows the IP automatic-login grant when enabled above.
+# On Paper, /voidauth reload applies to new connections; on Fabric, restart.
+  piratas: true
+
+elyby:
+# Ely.by authentication (original Ely.by accounts).
+# false (default): only Mojang originals are verified.
+# true: when the nickname exists on Ely.by, the session proof is
+# requested from Ely.by; otherwise the Mojang path continues.
+# Requires offline identity mode (AUTO/MIXED/ONLINE_ONLY), online-mode=false,
+# and a client authenticated through Ely.by (e.g. Legacy Launcher).
+  habilitado: true
+
+# Ely.by authentication server address.
+# Only HTTPS is accepted (HTTP only on localhost, for tests).
+  url-base: https://authserver.ely.by
+
+# HTTP connection timeout, in seconds (1 to 30).
+  tempo-conexao-segundos: 3
+
+# HTTP response timeout, in seconds (1 to 30).
+  tempo-resposta-segundos: 5
+
+connections:
+# How many simultaneous connections the same IP may keep (1 to 1000).
+# Example: 2 = at most two players per IP. Requires restart.
+  maximum-per-ip: 5
+
+passwords:
+# Password length limits (minimum and maximum, in characters).
+  minimum-length: 8
+  maximum-length: 32
+# Blocked passwords, compared case-insensitively.
+  blocked: [password, '12345678', qwerty123]
+
+storage:
+# Where accounts are stored.
+# LOCAL: SQLite file in the plugin data folder (recommended).
+# MYSQL: external MySQL database. Requires restart.
+  mode: LOCAL
+
+  local:
+# Local database file name inside the plugin data folder (must end in .db).
+    file: accounts.db
+
+  mysql:
+# MySQL settings (used only when mode: MYSQL). Database host.
+    host: localhost
+# MySQL port.
+    port: 3306
+# Database name (must already exist).
+    database: voidauth
+# Database username.
+    username: voidauth
+# Name of the environment variable holding the database password.
+# Never write the password in this file.
+    password-env: VOIDAUTH_DB_PASSWORD
+# Open connections to the MySQL server.
+    pool-size: 5
+
+# Large on-screen titles (Paper). Reloaded with /voidauth reload.
+titles:
+# false disables all titles and keeps chat messages only.
+  enabled: true
+# Screen shown before /login or /register.
+  before-auth:
+# Fade-in time, in ticks (20 ticks = 1 second).
+    fade-in: 10
+# Time on screen. -1 = until the login timeout ends.
+    stay: -1
+    fade-out: 10
+# Welcome screen after authenticating, with the account type
+# (original, pirate or bedrock) in the subtitle.
+  after-auth:
+    fade-in: 10
+# Time on screen.
+    stay: 80
+    fade-out: 10
+
+# ============================================================
+# Automatic update checks (new VoidAuth versions on GitHub).
+# ============================================================
+atualizacao:
+# false disables all update checking.
+# When a new version exists, the console warning appears on every start.
+  habilitado: true
+# AVISAR (default): warn only. BAIXAR: download the verified jar after
+# a recorded authorization (update-authorized.txt). ATUALIZAR: check,
+# verify (SHA-256) and prepare replacement on every check, without
+# authorization; on Paper the server restarts itself right after.
+# The running jar is never overwritten; a restart is always required.
+  modo: AVISAR
+# Interval between checks, in minutes (minimum 30).
+  intervalo-minutos: 360
+
+
+# ============================================================
+# Anti-abuse protection (accounts per IP, VPN/datacenter, auto-creation).
+# ============================================================
+anti-abuso:
+# How many accounts may be created from the same IP.
+# 0 disables. The address is never stored in plain text (HMAC-SHA256 tag).
+  contas-por-ip: 5
+
+# BLOQUEAR (default) or SOMENTE_AVISO when the limit is hit.
+# Only new registrations are affected; existing accounts still log in.
+  comportamento: BLOQUEAR
+
+  vpn:
+# true blocks VPN/datacenter addresses.
+    habilitado: true
+# BLOQUEAR (default) or SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+# Public IP lists (HTTPS only). Failures never block the server (fail-safe).
+    listas:
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv6.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt
+      - https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt
+      - https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+      - https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt
+# How often lists are refreshed, in minutes (minimum 30).
+    atualizar-minutos: 360
+# Optional local blocklist file (absolute or relative to the plugin folder).
+    arquivo-local: ''
+
+  anti-bot:
+# New accounts from the same IP inside the window that trigger anti-bot.
+    contas-novas-por-ip: 3
+# Detection window, in seconds.
+    janela-segundos: 60
+# BLOQUEAR (default) or SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+
+
+# ============================================================
+# Administrative impersonation (Paper: /forcelogin).
+# ============================================================
+impersonacao:
+# Impersonation ticket validity, in seconds (10 to 3600).
+# After issuing a ticket the player must reconnect with that nickname
+# within the deadline. Single-use, nickname-bound, self-expiring.
+  validade-segundos: 60

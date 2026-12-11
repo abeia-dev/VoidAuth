@@ -1,0 +1,62 @@
+# ============================================================
+# VoidAuth Velocity - archivo de configuración
+# ============================================================
+# Se crea automáticamente en el primer inicio del proxy.
+# /voidauth reload recarga mensajes y actualización.
+# Los cambios de identidad y proxy requieren reiniciar Velocity.
+# Puertos, servidores y forwarding viven en velocity.toml.
+# Cuentas, contraseñas y BD viven en el Paper de inicio de sesión.
+# ============================================================
+
+# Idioma de los mensajes de consola del proxy.
+# Disponibles: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+language: pt-BR
+
+# Nombre del servidor mostrado en los mensajes del proxy (%server_name%).
+server-name: VoidAuth
+
+identity:
+# MIXED (predeterminado): verifica en Mojang qué nombres son originales;
+# quien no tiene cuenta Mojang se autentica en el Paper de login.
+# ONLINE: solo acepta cuentas originales con sesión Mojang válida.
+  mode: MIXED
+# Límite de consultas simultáneas a Mojang en modo MIXED (1 a 64).
+  max-parallel-lookups: 8
+
+proxy:
+# Nombre registrado en la sección [servers] de velocity.toml.
+# Hasta que Paper confirme la sesión, el jugador solo puede ir a este servidor.
+  login-server: login
+
+# Tras confirmar la autenticación, envía al jugador a este servidor.
+# AUTO usa «lobby» si está registrado y es distinto del login.
+# Indica otro nombre de [servers] o '' para transferencias manuales.
+# Solo funciona con el puente activado y requiere reiniciar el proxy.
+  auto-transfer-server: AUTO
+
+# Puente proxy <-> login: bloquea las transferencias hasta que el backend
+# de login confirme la autenticación. El backend Paper debe usar
+# identity-mode: NETWORK (o PROXY).
+  ponte:
+# false deja el puente apagado; las transferencias no se bloquean.
+# Usa true si hay un servidor de login separado del lobby/juego.
+    habilitado: false
+# Secreto compartido con Paper, en Base64 (mínimo 32 bytes aleatorios).
+# No es el forwarding-secret de Velocity. Usa el mismo en el Paper.
+    segredo: ''
+# Alternativa: archivo con el secreto en una línea. Si se define, tiene
+# prioridad sobre «segredo». Ruta relativa dentro de la carpeta del plugin.
+    segredo-arquivo: ''
+# Intervalo entre reintentos de confirmar la sesión de quienes aún están
+# en el servidor de login. De 1 a 10 segundos.
+    retry-interval-seconds: 2
+
+atualizacao:
+# Comprobación de actualizaciones en GitHub. false la desactiva.
+  habilitado: true
+# AVISAR = solo avisa. BAIXAR = descarga el jar verificado (SHA-256)
+# tras autorización registrada. ATUALIZAR = descarga en cada comprobación.
+  modo: AVISAR
+# Intervalo entre comprobaciones, en minutos (mínimo 30).
+  intervalo-minutos: 360

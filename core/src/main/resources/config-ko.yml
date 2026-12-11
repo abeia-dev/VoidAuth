@@ -1,0 +1,214 @@
+# ============================================================
+# VoidAuth - 설정 파일
+# ============================================================
+# 첫 실행 시 자동으로 생성됩니다.
+# Paper에서는 /voidauth reload가 재시작 없는 변경을 적용합니다.
+# Fabric에서는 변경을 적용하려면 서버를 재시작하세요.
+# ============================================================
+
+# 등록/로그인 화면과 메시지의 언어.
+# 사용 가능: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+# 언어를 바꾸면 다음 재시작 때 이 주석도 현지화됩니다.
+language: pt-BR
+
+# 플러그인 메시지와 화면에 표시되는 서버 이름.
+server-name: VoidAuth
+
+# Velocity와 Paper 로그인 서버 사이의 선택적 브리지.
+# 여러 백엔드 네트워크에서는 프록시에도 같은 값을 설정하세요.
+# 공유 비밀은 Velocity forwarding-secret이 아닙니다.
+proxy:
+  login-server: login
+  ponte:
+    habilitado: false
+    segredo: ''
+    segredo-arquivo: ''
+
+authentication:
+# VoidAuth가 각 플레이어를 식별하는 방법.
+# AUTO(권장): 정품 계정은 검증되어 입장하고, 나머지는
+# 비밀번호를 설정합니다. MIXED와 동일합니다.
+# OFFLINE_ONLY: 모두 등록하고 비밀번호로 로그인합니다.
+# ONLINE: 정품 계정만, online-mode=true 필요.
+# ONLINE_ONLY: 검증된 Ely.by와 정품 Mojang 계정만 허용;
+# 오프라인 이름은 로그인 시 거부됩니다.
+# NETWORK(또는 PROXY): 검증은 프록시에 위치; 백엔드는 현대식 포워딩,
+# online-mode=false, 프록시 전용 액세스를 사용합니다. MIXED: AUTO와 동일.
+# 재시작이 필요하며 online-mode와 일치해야 합니다.
+  identity-mode: AUTO
+
+# 플레이어 로그인 방식: 채팅(기본값; 채팅에서 /login과 /register)
+# 또는 양식(입장 전 대화상자). 1.21.6보다 오래된 클라이언트는
+# 대화상자를 열 수 없어 해당 연결에서는 자동으로 채팅을 사용합니다.
+  auth-method: chat
+
+# Paper(선택): 인증될 때까지 플레이어를 빈 대기 월드(블록 없음;
+# 공중에 정지)에 유지합니다. 메인 월드와 좌표는 로그인 후에만 전송됩니다.
+# false면 대기 월드를 끄고 일반 스폰을 사용합니다.
+  waiting-world: true
+
+# 인증 후 피해 면역(정품 및 Bedrock 포함).
+# 0이면 비활성화. 최대 3600초. Paper에서는 /voidauth reload로 적용됩니다.
+  invulnerability-seconds: 3
+
+# 로그인 성공 시 재생되는 사운드. NONE이면 비활성화됩니다.
+  success-sound: minecraft:entity.player.levelup
+
+# 잘못된 비밀번호 시도 제한.
+# maximum-failures / window-seconds / cooldown-seconds: 임계값, 창, 기본 대기.
+# 실패가 추가될 때마다 대기가 두 배가 되며 최대 16배까지 증가합니다.
+  rate-limit:
+    maximum-failures: 1
+    window-seconds: 300
+    cooldown-seconds: 1
+
+# 연결 후 등록/로그인 허용 시간(5~3600).
+  login-timeout-seconds: 45
+# 같은 IP의 오프라인 플레이어 자동 로그인.
+# true(기본값): 등록/로그인 후 같은 IP에서 24시간 자동 입장,
+# sessoes.piratas도 활성화된 경우. false: 연결마다 비밀번호 필요.
+  auto-login-offline: true
+# Mojang 닉네임이 바뀐 정품 계정의 자동 이름 변경.
+# 다음 검증된 로그인 시 저장된 이름이 Mojang을 따릅니다;
+# 비밀번호, 인벤토리, 권한, 2FA, IP 신뢰는 유지됩니다.
+  rename-original-nick: true
+
+sessoes:
+# false면 오프라인 계정은 연결마다 다시 인증해야 합니다.
+# true면 위에서 활성화했을 때 IP 자동 로그인을 허용합니다.
+  piratas: true
+
+elyby:
+# Ely.by 인증(정품 Ely.by 계정).
+# false(기본값): Mojang 정품만 검증합니다.
+# true: 닉네임이 Ely.by에 있으면 세션 증명이 Ely.by에서 요청되고,
+# 없으면 Mojang 경로를 계속합니다. 오프라인 모드
+# (AUTO/MIXED/ONLINE_ONLY), online-mode=false, Ely.by 인증 클라이언트가 필요합니다.
+  habilitado: true
+
+# Ely.by 인증 서버 주소. HTTPS 전용(HTTP는 localhost만).
+  url-base: https://authserver.ely.by
+
+# HTTP 연결 시간 초과(초, 1~30).
+  tempo-conexao-segundos: 3
+
+# HTTP 응답 시간 초과(초, 1~30).
+  tempo-resposta-segundos: 5
+
+connections:
+# 같은 IP에서 동시 연결 수(1~1000). 재시작이 필요합니다.
+  maximum-per-ip: 5
+
+passwords:
+# 비밀번호 최소/최대 길이(문자).
+  minimum-length: 8
+  maximum-length: 32
+# 금지 비밀번호(대소문자 구분 없이 비교).
+  blocked: [password, '12345678', qwerty123]
+
+storage:
+# 계정 저장 위치. LOCAL: 플러그인 폴더의 SQLite(권장).
+# MYSQL: 외부 MySQL 데이터베이스. 재시작이 필요합니다.
+  mode: LOCAL
+
+  local:
+# 로컬 데이터베이스 파일 이름(.db로 끝나야 함).
+    file: accounts.db
+
+  mysql:
+# MySQL 설정(mode: MYSQL일 때만). 데이터베이스 호스트.
+    host: localhost
+# MySQL 포트.
+    port: 3306
+# 데이터베이스 이름(이미 존재해야 함).
+    database: voidauth
+# 데이터베이스 사용자 이름.
+    username: voidauth
+# 데이터베이스 비밀번호가 담긴 환경 변수 이름.
+# 이 파일에 비밀번호를 절대 쓰지 마세요.
+    password-env: VOIDAUTH_DB_PASSWORD
+# MySQL 서버로 열린 연결 수.
+    pool-size: 5
+
+# 화면의 큰 타이틀(Paper). /voidauth reload로 다시 로드됩니다.
+titles:
+# false면 모든 타이틀을 끄고 채팅 메시지만 남습니다.
+  enabled: true
+# /login 또는 /register 전에 표시되는 화면.
+  before-auth:
+# 나타나는 시간(틱 단위; 20틱 = 1초).
+    fade-in: 10
+# 화면 표시 시간. -1 = 로그인 시간 초과가 끝날 때까지.
+    stay: -1
+    fade-out: 10
+# 인증 후 환영 화면으로, 부제목에 계정 유형
+#(정품, 해적 또는 bedrock)이 표시됩니다.
+  after-auth:
+    fade-in: 10
+# 화면 표시 시간.
+    stay: 80
+    fade-out: 10
+
+# ============================================================
+# 자동 업데이트 확인(GitHub의 새 VoidAuth 버전).
+# ============================================================
+atualizacao:
+# false면 모든 업데이트 확인을 끕니다.
+  habilitado: true
+# AVISAR(기본값): 경고만. BAIXAR: 기록된 승인 후 검증된 jar 다운로드.
+# ATUALIZAR: 확인할 때마다 검증(SHA-256)하고 교체를 준비합니다;
+# Paper에서는 이후 서버가 스스로 재시작합니다.
+# 실행 중인 jar는 절대 덮어쓰지 않으며, 재시작이 항상 필요합니다.
+  modo: AVISAR
+# 확인 간격(분, 최소 30).
+  intervalo-minutos: 360
+
+
+# ============================================================
+# 남용 방지(IP별 계정, VPN/데이터센터, 자동 생성).
+# ============================================================
+anti-abuso:
+# 같은 IP에서 만들 수 있는 계정 수. 0이면 비활성화됩니다.
+# 주소는 평문으로 절대 저장되지 않습니다(HMAC-SHA256 태그).
+  contas-por-ip: 5
+
+# BLOQUEAR(기본값) 또는 SOMENTE_AVISO(한도에 도달했을 때).
+# 새 등록만 영향을 받으며, 기존 계정은 정상 로그인합니다.
+  comportamento: BLOQUEAR
+
+  vpn:
+# true면 VPN/데이터센터 주소를 차단합니다.
+    habilitado: true
+# BLOQUEAR(기본값) 또는 SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+# 공개 IP 목록(HTTPS 전용). 그 실패가 서버를 절대 차단하지 않습니다.
+    listas:
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv6.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt
+      - https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt
+      - https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+      - https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt
+# 목록 새로고침 빈도(분, 최소 30).
+    atualizar-minutos: 360
+# 선택적 로컬 차단 목록 파일(절대 또는 플러그인 상대 경로).
+    arquivo-local: ''
+
+  anti-bot:
+# 안티봇을 유발하는 동일 IP의 새 계정 수.
+    contas-novas-por-ip: 3
+# 탐지 창(초).
+    janela-segundos: 60
+# BLOQUEAR(기본값) 또는 SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+
+
+# ============================================================
+# 관리자 가장(Impersonation) (Paper: /forcelogin).
+# ============================================================
+impersonacao:
+# 가장 티켓 유효 기간(초, 10~3600).
+# 일회용, 이름에 묶이며 자동 만료됩니다.
+  validade-segundos: 60

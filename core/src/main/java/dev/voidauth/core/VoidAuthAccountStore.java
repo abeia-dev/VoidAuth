@@ -466,6 +466,14 @@ public final class VoidAuthAccountStore implements AutoCloseable {
                     """);
 
                 statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS elyby_claims (
+                        account_uuid VARCHAR(36) PRIMARY KEY,
+                        ely_uuid VARCHAR(36) NOT NULL UNIQUE,
+                        expires_at BIGINT NOT NULL
+                    )
+                    """);
+
+                statement.executeUpdate("""
                     CREATE TABLE IF NOT EXISTS premium_auto_accounts (
                         account_uuid VARCHAR(36) PRIMARY KEY
                     )
@@ -984,6 +992,207 @@ public final class VoidAuthAccountStore implements AutoCloseable {
         ) > 0);
     }
 
+    public boolean stageElyClaim(
+            UUID accountUuid,
+            UUID elyUuid,
+            String name,
+            long expiresAt
+    ) throws SQLException {
+
+        if (accountUuid == null
+                || elyUuid == null
+                || !validName(name)
+                || expiresAt <= 0) {
+            return false;
+        }
+
+        try {
+
+            return booleanTransaction(connection -> {
+
+                if (!lockAccount(connection, accountUuid)) {
+                    return false;
+                }
+
+                Optional<String> accountName = query(
+                        connection,
+                        """
+                        SELECT a.name
+                        FROM accounts a
+                        JOIN account_identities i
+                          ON i.account_uuid = a.uuid
+                        WHERE a.uuid = ?
+                          AND i.kind = 'JAVA_OFFLINE'
+                        """,
+                        row -> row.getString(1),
+                        accountUuid
+                );
+
+                if (accountName.isEmpty()
+                        || !accountName.get().equalsIgnoreCase(name)) {
+                    return false;
+                }
+
+                if (exists(
+                        connection,
+                        """
+                        SELECT 1
+                        FROM account_identities
+                        WHERE kind = 'ELYBY'
+                          AND (
+                              external_uuid = ?
+                              OR account_uuid = ?
+                          )
+                        """,
+                        elyUuid,
+                        accountUuid
+                )) {
+                    return false;
+                }
+
+                execute(
+                        connection,
+                        """
+                        DELETE FROM elyby_claims
+                        WHERE account_uuid = ?
+                        """,
+                        accountUuid
+                );
+
+                return execute(
+                        connection,
+                        """
+                        INSERT INTO elyby_claims (
+                            account_uuid, ely_uuid, expires_at
+                        )
+                        VALUES (?, ?, ?)
+                        """,
+                        accountUuid,
+                        elyUuid,
+                        expiresAt
+                ) == 1;
+            });
+
+        } catch (SQLException ex) {
+            if (isDuplicate(ex)) {
+                return false;
+            }
+
+            throw ex;
+        }
+    }
+
+    public boolean completeVerifiedElyClaim(
+            UUID elyUuid,
+            String verifiedName,
+            long now
+    ) throws SQLException {
+
+        if (elyUuid == null || !validName(verifiedName)) {
+            return false;
+        }
+
+        try {
+
+            return booleanTransaction(connection -> {
+
+                Optional<UUID> claim = query(
+                        connection,
+                        """
+                        SELECT c.account_uuid
+                        FROM elyby_claims c
+                        JOIN accounts a ON a.uuid = c.account_uuid
+                        WHERE c.ely_uuid = ?
+                          AND c.expires_at > ?
+                          AND LOWER(a.name) = ?
+                        """,
+                        row -> UUID.fromString(row.getString(1)),
+                        elyUuid,
+                        now,
+                        nameKey(verifiedName)
+                );
+
+                if (claim.isEmpty()) {
+                    return false;
+                }
+
+                UUID accountUuid = claim.get();
+
+                if (!lockAccount(connection, accountUuid)) {
+                    return false;
+                }
+
+                if (execute(
+                        connection,
+                        """
+                        DELETE FROM elyby_claims
+                        WHERE account_uuid = ?
+                          AND ely_uuid = ?
+                          AND expires_at > ?
+                          AND EXISTS (
+                              SELECT 1 FROM accounts
+                              WHERE uuid = ?
+                                AND LOWER(name) = ?
+                          )
+                        """,
+                        accountUuid,
+                        elyUuid,
+                        now,
+                        accountUuid,
+                        nameKey(verifiedName)
+                ) != 1) {
+                    return false;
+                }
+
+                execute(
+                        connection,
+                        """
+                        INSERT INTO account_identities (
+                            kind, external_uuid, account_uuid
+                        )
+                        VALUES ('ELYBY', ?, ?)
+                        """,
+                        elyUuid,
+                        accountUuid
+                );
+
+                execute(
+                        connection,
+                        """
+                        INSERT INTO premium_auto_accounts (
+                            account_uuid
+                        )
+                        VALUES (?)
+                        """,
+                        accountUuid
+                );
+
+                clearTrust(connection, accountUuid);
+
+                return true;
+            });
+
+        } catch (SQLException ex) {
+
+            if (isDuplicate(ex)) {
+                return false;
+            }
+
+            throw ex;
+        }
+    }
+
+    public boolean cancelElyClaim(
+            UUID accountUuid
+    ) throws SQLException {
+
+        return read(connection -> execute(
+                connection,
+                "DELETE FROM elyby_claims WHERE account_uuid = ?",
+                accountUuid
+        ) > 0);
+    }
+
     public boolean enablePremiumAuto(
             UUID accountUuid,
             UUID premiumUuid
@@ -1070,9 +1279,10 @@ public final class VoidAuthAccountStore implements AutoCloseable {
                 JOIN account_identities i
                   ON i.account_uuid = p.account_uuid
                 WHERE p.account_uuid = ?
-                  AND i.kind = 'JAVA_PREMIUM'
+                  AND i.kind IN ('JAVA_PREMIUM', ?)
                 """,
-                accountUuid
+                accountUuid,
+                KIND_ELYBY
         ));
     }
 

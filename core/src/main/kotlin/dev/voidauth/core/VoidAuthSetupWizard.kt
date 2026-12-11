@@ -53,6 +53,9 @@ class VoidAuthSetupWizard private constructor(val configFile: Path) {
         loadPersisted()
     }
 
+    /** Current step for the player, or null when no setup session is active. */
+    fun stepOf(uuid: UUID): Step? = states[uuid]?.step
+
     /** Reports whether a setup session is active for the player. */
     fun isActive(uuid: UUID): Boolean = states.containsKey(uuid)
 
@@ -310,9 +313,9 @@ class VoidAuthSetupWizard private constructor(val configFile: Path) {
         const val DEFAULT_SERVER_NAME = "VoidAuth"
         const val DEFAULT_LANGUAGE = "pt-BR"
         const val DEFAULT_IDENTITY_MODE = "AUTO"
-        const val DEFAULT_AUTH_METHOD = "form"
+        const val DEFAULT_AUTH_METHOD = "chat"
 
-        private val IDENTITY_MODES = setOf("AUTO", "OFFLINE_ONLY", "ONLINE", "PROXY", "MIXED")
+        private val IDENTITY_MODES = setOf("AUTO", "OFFLINE_ONLY", "ONLINE", "ONLINE_ONLY", "PROXY", "MIXED")
         private val UI_METHODS = setOf("form", "chat")
 
         /** Creates a setup wizard for the given config file path. */

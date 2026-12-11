@@ -69,6 +69,42 @@ public final class VoidAuthConfigMigrator {
     /** Summary of one migration attempt; {@code backup} is null when no backup was written. */
     public record Result(Outcome outcome, int keysAdded, int keysKept, Path backup) { }
 
+    private static final Pattern LANGUAGE_LINE = Pattern.compile("(?m)^language:\\s*(\\S+).*");
+
+    /**
+     * Template supplier that follows the {@code language:} value already written in the
+     * installed config, so changing the language (in the YAML or through the setup wizard)
+     * localizes the shipped comments on the next restart. Unknown languages fall back to
+     * the default template; variable names themselves never change.
+     */
+    public static TemplateSupplier localizedTemplate(Path configFile, String resourceTemplate,
+            String defaultResource) {
+        return () -> {
+            String language = canonicalLanguage(readLanguage(configFile));
+            String resource = resourceTemplate.replace("{lang}", language);
+            InputStream in = VoidAuthConfigMigrator.class.getResourceAsStream(resource);
+            return in != null ? in : VoidAuthConfigMigrator.class.getResourceAsStream(defaultResource);
+        };
+    }
+
+    private static String canonicalLanguage(String language) {
+        for (String known : VoidAuthI18n.LANGUAGES)
+            if (known.equalsIgnoreCase(language)) return known;
+        return "pt-BR";
+    }
+
+    private static String readLanguage(Path configFile) {
+        try {
+            if (Files.isRegularFile(configFile)) {
+                var matcher = LANGUAGE_LINE.matcher(Files.readString(configFile, StandardCharsets.UTF_8));
+                if (matcher.find()) return matcher.group(1).trim();
+            }
+        } catch (Exception ignored) {
+            // Fall through to the default template.
+        }
+        return "pt-BR";
+    }
+
     private VoidAuthConfigMigrator() { }
 
     /**

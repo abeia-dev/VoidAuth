@@ -1,0 +1,214 @@
+# ============================================================
+# VoidAuth - plik konfiguracyjny
+# ============================================================
+# Tworzony automatycznie przy pierwszym uruchomieniu.
+# Na Paper /voidauth reload stosuje zmiany bez restartu.
+# Na Fabric restartuj, aby zastosować zmiany.
+# ============================================================
+
+# Język ekranów logowania/rejestracji i wiadomości.
+# Dostępne: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+# Zmiana języka lokalizuje także te komentarze przy następnym restarcie.
+language: pt-BR
+
+# Nazwa twojego serwera w wiadomościach i ekranach pluginu.
+server-name: VoidAuth
+
+# Opcjonalny most między Velocity a serwerem logowania Paper.
+# W sieciach z wieloma backendami ustaw te same wartości w proxy.
+# Współdzielony sekret to nie forwarding-secret Velocity.
+proxy:
+  login-server: login
+  ponte:
+    habilitado: false
+    segredo: ''
+    segredo-arquivo: ''
+
+authentication:
+# Jak VoidAuth identyfikuje każdego gracza.
+# AUTO (zalecane): konta oryginalne wchodzą zweryfikowane; pozostali
+# ustawiają hasło. To samo co MIXED.
+# OFFLINE_ONLY: wszyscy rejestrują się i logują hasłem.
+# ONLINE: tylko konta oryginalne, z online-mode=true.
+# ONLINE_ONLY: tylko zweryfikowane konta Ely.by i oryginalne Mojang;
+# nazwy offline są odrzucane przy logowaniu.
+# NETWORK (lub PROXY): weryfikacja na proxy; backend używa nowoczesnego
+# forwardingu, online-mode=false, dostęp tylko z proxy. MIXED: jak AUTO.
+# Wymaga restartu i zgodności z online-mode.
+  identity-mode: AUTO
+
+# Jak gracze się logują: czat (domyślnie; /login i /register na czacie)
+# lub formularz (okno przed wejściem). Klienci starsi niż 1.21.6 nie otworzą
+# okna i automatycznie użyją czatu w tym połączeniu.
+  auth-method: chat
+
+# Paper (opcjonalnie): trzyma gracza w pustym świecie oczekiwania (bez
+# bloków; zawieszony w powietrzu) do uwierzytelnienia. Świat główny i jego
+# współrzędne docierają dopiero po zalogowaniu. false wyłącza świat oczekiwania.
+  waiting-world: true
+
+# Odporność na obrażenia po uwierzytelnieniu (także oryginalne i Bedrock).
+# 0 wyłącza. Maks. 3600 sekund.
+  invulnerability-seconds: 3
+
+# Dźwięk po udanym logowaniu. NONE go wyłącza.
+  success-sound: minecraft:entity.player.levelup
+
+# Limit błędnych prób hasła.
+# maximum-failures / window-seconds / cooldown-seconds: próg, okno, bazowe oczekiwanie.
+# Każda kolejna porażka podwaja oczekiwanie, maks. 16x.
+  rate-limit:
+    maximum-failures: 1
+    window-seconds: 300
+    cooldown-seconds: 1
+
+# Czas na rejestrację/logowanie po połączeniu (5 do 3600).
+  login-timeout-seconds: 45
+# Automatyczne logowanie graczy offline z tego samego IP.
+# true (domyślnie): po rejestracji/logowaniu automatyczne wejście przez 24 h
+# z tego samego IP, gdy sessoes.piratas jest też włączone. false: hasło przy każdym połączeniu.
+  auto-login-offline: true
+# Automatyczna zmiana nazwy kont oryginalnych po zmianie nicka w Mojang.
+# Przy następnym zweryfikowanym logowaniu zapisana nazwa podąża za Mojang;
+# hasło, ekwipunek, uprawnienia, 2FA i zaufanie IP pozostają bez zmian.
+  rename-original-nick: true
+
+sessoes:
+# false wymaga ponownego uwierzytelnienia kont offline przy każdym połączeniu.
+# true pozwala na automatyczne logowanie po IP, gdy jest włączone powyżej.
+  piratas: true
+
+elyby:
+# Uwierzytelnianie Ely.by (oryginalne konta Ely.by).
+# false (domyślnie): weryfikowane są tylko oryginały Mojang.
+# true: jeśli nick istnieje na Ely.by, dowód sesji pochodzi z Ely.by;
+# w przeciwnym razie ścieżka Mojang. Wymaga trybu offline
+# (AUTO/MIXED/ONLINE_ONLY), online-mode=false i klienta uwierzytelnionego w Ely.by.
+  habilitado: true
+
+# Adres serwera uwierzytelniającego Ely.by. Tylko HTTPS (HTTP tylko localhost).
+  url-base: https://authserver.ely.by
+
+# Timeout połączenia HTTP, w sekundach (1 do 30).
+  tempo-conexao-segundos: 3
+
+# Timeout odpowiedzi HTTP, w sekundach (1 do 30).
+  tempo-resposta-segundos: 5
+
+connections:
+# Równoczesne połączenia z tego samego IP (1 do 1000). Wymaga restartu.
+  maximum-per-ip: 5
+
+passwords:
+# Minimalna i maksymalna długość hasła, w znakach.
+  minimum-length: 8
+  maximum-length: 32
+# Hasła zabronione, porównywane bez względu na wielkość liter.
+  blocked: [password, '12345678', qwerty123]
+
+storage:
+# Gdzie przechowywane są konta. LOCAL: SQLite w folderze pluginu (zalecane).
+# MYSQL: zewnętrzna baza MySQL. Wymaga restartu.
+  mode: LOCAL
+
+  local:
+# Nazwa pliku lokalnej bazy (musi kończyć się na .db).
+    file: accounts.db
+
+  mysql:
+# Ustawienia MySQL (tylko przy mode: MYSQL). Host bazy.
+    host: localhost
+# Port MySQL.
+    port: 3306
+# Nazwa bazy (musi już istnieć).
+    database: voidauth
+# Użytkownik bazy.
+    username: voidauth
+# Nazwa zmiennej środowiskowej z hasłem do bazy.
+# Nigdy nie wpisuj hasła w tym pliku.
+    password-env: VOIDAUTH_DB_PASSWORD
+# Otwarte połączenia z serwerem MySQL.
+    pool-size: 5
+
+# Duże tytuły na ekranie (Paper). Przeładowywane przez /voidauth reload.
+titles:
+# false wyłącza wszystkie tytuły i zostawia tylko wiadomości czatu.
+  enabled: true
+# Ekran pokazywany przed /login lub /register.
+  before-auth:
+# Czas pojawiania się, w tickach (20 ticków = 1 sekunda).
+    fade-in: 10
+# Czas na ekranie. -1 = do końca limitu logowania.
+    stay: -1
+    fade-out: 10
+# Ekran powitalny po uwierzytelnieniu, z typem konta
+# (oryginalne, pirackie lub bedrock) w podtytule.
+  after-auth:
+    fade-in: 10
+# Czas na ekranie.
+    stay: 80
+    fade-out: 10
+
+# ============================================================
+# Automatyczne sprawdzanie aktualizacji (nowe wersje VoidAuth na GitHubie).
+# ============================================================
+atualizacao:
+# false wyłącza wszelkie sprawdzanie aktualizacji.
+  habilitado: true
+# AVISAR (domyślnie): tylko ostrzeganie. BAIXAR: pobierz zweryfikowany jar
+# po zapisanej autoryzacji. ATUALIZAR: przy każdym sprawdzeniu weryfikuj
+# (SHA-256) i przygotuj wymianę; na Paper serwer sam się restartuje potem.
+# Działający jar nigdy nie jest nadpisywany; restart zawsze wymagany.
+  modo: AVISAR
+# Interwał między sprawdzeniami, w minutach (minimum 30).
+  intervalo-minutos: 360
+
+
+# ============================================================
+# Ochrona anty-abuse (konta po IP, VPN/datacenter, auto-tworzenie).
+# ============================================================
+anti-abuso:
+# Ile kont można utworzyć z tego samego IP. 0 wyłącza.
+# Adres nigdy nie jest zapisywany w postaci jawnej (tag HMAC-SHA256).
+  contas-por-ip: 5
+
+# BLOQUEAR (domyślnie) lub SOMENTE_AVISO po osiągnięciu limitu.
+# Dotyczy tylko nowych rejestracji; istniejące konta logują się normalnie.
+  comportamento: BLOQUEAR
+
+  vpn:
+# true blokuje adresy VPN/datacenter.
+    habilitado: true
+# BLOQUEAR (domyślnie) lub SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+# Publiczne listy IP (tylko HTTPS). Ich błędy nigdy nie blokują serwera (fail-safe).
+    listas:
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv6.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt
+      - https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt
+      - https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+      - https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt
+# Częstotliwość odświeżania list, w minutach (minimum 30).
+    atualizar-minutos: 360
+# Opcjonalny lokalny plik blocklisty (bezwzględny lub względny wobec pluginu).
+    arquivo-local: ''
+
+  anti-bot:
+# Nowe konta z tego samego IP w oknie, które uruchamia anti-bot.
+    contas-novas-por-ip: 3
+# Okno wykrywania, w sekundach.
+    janela-segundos: 60
+# BLOQUEAR (domyślnie) lub SOMENTE_AVISO.
+    comportamento: BLOQUEAR
+
+
+# ============================================================
+# Podszywanie się administratora (Paper: /forcelogin).
+# ============================================================
+impersonacao:
+# Ważność biletu podszywania się, w sekundach (10 do 3600).
+# Jednorazowy, powiązany z nickiem, z automatycznym wygaśnięciem.
+  validade-segundos: 60

@@ -1,0 +1,61 @@
+# ============================================================
+# VoidAuth Velocity - Konfigurationsdatei
+# ============================================================
+# Wird beim ersten Proxy-Start automatisch erstellt.
+# /voidauth reload lädt Nachrichten und Update-Einstellungen neu.
+# Identitäts- und Proxy-Änderungen erfordern einen Velocity-Neustart.
+# Ports, Server und Forwarding stehen in velocity.toml.
+# Konten, Passwörter und Datenbank liegen im Paper-Login-Backend.
+# ============================================================
+
+# Sprache der Proxy-Konsolennachrichten.
+# Verfügbar: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+language: pt-BR
+
+# Servername in Proxy-Nachrichten (%server_name%).
+server-name: VoidAuth
+
+identity:
+# MIXED (Standard): prüft bei Mojang, welche Namen Originalkonten sind;
+# wer kein Mojang-Konto hat, authentifiziert sich auf dem Paper-Login.
+# ONLINE: nur Originalkonten mit gültiger Mojang-Session.
+  mode: MIXED
+# Limit gleichzeitiger Mojang-Abfragen im MIXED-Modus (1 bis 64).
+  max-parallel-lookups: 8
+
+proxy:
+# Name aus dem [servers]-Bereich der velocity.toml.
+# Bis Paper die Session bestätigt, darf der Spieler nur diesen Server betreten.
+  login-server: login
+
+# Sendet den Spieler nach bestätigter Authentifizierung zu diesem Server.
+# AUTO nutzt „lobby“, wenn registriert und != Login-Server.
+# Andernfalls anderer [servers]-Name oder '' für manuelle Transfers.
+# Nur mit aktivierter Brücke; Proxy-Neustart erforderlich.
+  auto-transfer-server: AUTO
+
+# Proxy<->Login-Brücke: sperrt Transfers, bis das Login-Backend die
+# Authentifizierung bestätigt. Das Paper-Backend braucht identity-mode: NETWORK (oder PROXY).
+  ponte:
+# false lässt die Brücke aus; Transfers werden nicht gesperrt.
+# true nutzen, wenn ein separater Login-Server existiert (Login + Lobby/Spiel).
+    habilitado: false
+# Mit Paper geteiltes Secret, Base64 (mindestens 32 Zufallsbytes).
+# Nicht das Velocity-Forwarding-Secret. Dasselbe Secret im Paper setzen.
+    segredo: ''
+# Alternative: Datei mit dem Secret in einer Zeile. Hat Vorrang vor „segredo“.
+# Relativer Pfad wird im Plugin-Datenordner aufgelöst.
+    segredo-arquivo: ''
+# Intervall für erneute Session-Bestätigungsversuche, solange Spieler noch
+# auf dem Login-Server sind. 1 bis 10 Sekunden.
+    retry-interval-seconds: 2
+
+atualizacao:
+# Update-Prüfung auf GitHub. false deaktiviert sie.
+  habilitado: true
+# AVISAR = nur warnen. BAIXAR = verifiziertes Jar (SHA-256) nach hinterlegter
+# Autorisierung laden. ATUALIZAR = bei jeder Prüfung ohne Autorisierung laden.
+  modo: AVISAR
+# Intervall zwischen Prüfungen, in Minuten (mindestens 30).
+  intervalo-minutos: 360

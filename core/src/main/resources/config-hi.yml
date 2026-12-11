@@ -1,0 +1,214 @@
+# ============================================================
+# VoidAuth - कॉन्फ़िगरेशन फ़ाइल
+# ============================================================
+# पहली शुरुआत पर स्वचालित रूप से बनाई जाती है।
+# Paper पर, /voidauth reload बिना रीस्टार्ट के बदलाव लागू करता है।
+# Fabric पर, कोई भी बदलाव लागू करने के लिए सर्वर रीस्टार्ट करें।
+# ============================================================
+
+# पंजीकरण/लॉगिन स्क्रीन और संदेशों की भाषा।
+# उपलब्ध: en, pt-BR, es, fr, de, it, nl, pl, ru, uk,
+# tr, ar, hi, zh-CN, zh-TW, ja, ko, vi, id, th.
+# भाषा बदलने से अगले रीस्टार्ट पर ये टिप्पणियाँ भी स्थानीयकृत होती हैं।
+language: pt-BR
+
+# प्लगइन संदेशों और स्क्रीन में आपके सर्वर का नाम।
+server-name: VoidAuth
+
+# Velocity और Paper लॉगिन सर्वर के बीच वैकल्पिक ब्रिज।
+# कई बैकएंड वाले नेटवर्क में प्रॉक्सी पर भी यही मान सेट करें।
+# साझा रहस्य Velocity का forwarding-secret नहीं है।
+proxy:
+  login-server: login
+  ponte:
+    habilitado: false
+    segredo: ''
+    segredo-arquivo: ''
+
+authentication:
+# VoidAuth प्रत्येक खिलाड़ी की पहचान कैसे करता है।
+# AUTO (अनुशंसित): मूल खाते सत्यापित होकर प्रवेश करते हैं; बाकी
+# पासवर्ड बनाते हैं। MIXED के समान।
+# OFFLINE_ONLY: सभी पंजीकरण और पासवर्ड से लॉगिन करते हैं।
+# ONLINE: केवल मूल खाते, online-mode=true के साथ।
+# ONLINE_ONLY: केवल सत्यापित Ely.by और मूल Mojang खाते;
+# ऑफ़लाइन नाम लॉगिन पर अस्वीकार किए जाते हैं।
+# NETWORK (या PROXY): सत्यापन प्रॉक्सी पर; बैकएंड आधुनिक फ़ॉरवर्डिंग,
+# online-mode=false, केवल प्रॉक्सी पहुँच उपयोग करता है। MIXED: AUTO जैसा।
+# रीस्टार्ट आवश्यक है और online-mode से मेल खाना चाहिए।
+  identity-mode: AUTO
+
+# खिलाड़ी कैसे लॉगिन करते हैं: चैट (डिफ़ॉल्ट; चैट में /login और /register)
+# या फ़ॉर्म (जुड़ने से पहले डायलॉग)। 1.21.6 से पुराने क्लाइंट डायलॉग
+# नहीं खोल सकते और उस कनेक्शन पर स्वचालित रूप से चैट उपयोग करते हैं।
+  auth-method: chat
+
+# Paper (वैकल्पिक): प्रमाणीकरण तक खिलाड़ी को खाली प्रतीक्षा दुनिया में
+# (कोई ब्लॉक नहीं; हवा में स्थिर) रखता है। मुख्य दुनिया और उसके
+# निर्देशांक केवल लॉगिन के बाद भेजे जाते हैं। false प्रतीक्षा दुनिया बंद करता है।
+  waiting-world: true
+
+# प्रमाणीकरण के बाद क्षति-अप्रवेश्यता (मूल और Bedrock सहित)।
+# 0 बंद करता है। 3600 सेकंड तक। Paper पर /voidauth reload लागू करता है।
+  invulnerability-seconds: 3
+
+# सफल लॉगिन पर बजने वाली ध्वनि। NONE इसे बंद करता है।
+  success-sound: minecraft:entity.player.levelup
+
+# गलत पासवर्ड प्रयासों की सीमा।
+# maximum-failures / window-seconds / cooldown-seconds: सीमा, विंडो, आधार प्रतीक्षा।
+# हर अतिरिक्त विफलता प्रतीक्षा दोगुनी करती है, 16 गुना तक।
+  rate-limit:
+    maximum-failures: 1
+    window-seconds: 300
+    cooldown-seconds: 1
+
+# कनेक्ट होने के बाद पंजीकरण/लॉगिन का समय (5 से 3600)।
+  login-timeout-seconds: 45
+# उसी IP से ऑफ़लाइन खिलाड़ियों के लिए स्वतः लॉगिन।
+# true (डिफ़ॉल्ट): पंजीकरण/लॉगिन के बाद उसी IP से 24 घंटे स्वतः प्रवेश,
+# यदि sessoes.piratas भी सक्षम है। false: हर कनेक्शन पर पासवर्ड।
+  auto-login-offline: true
+# Mojang निक बदले मूल खातों का स्वतः पुनर्नामकरण।
+# अगले सत्यापित लॉगिन पर सहेजा नाम Mojang का अनुसरण करता है;
+# पासवर्ड, इन्वेंटरी, अनुमतियाँ, 2FA और IP विश्वास बने रहते हैं।
+  rename-original-nick: true
+
+sessoes:
+# false ऑफ़लाइन खातों को हर कनेक्शन पर नया प्रमाणीकरण माँगता है।
+# true ऊपर सक्षम होने पर IP स्वतः लॉगिन की अनुमति देता है।
+  piratas: true
+
+elyby:
+# Ely.by प्रमाणीकरण (मूल Ely.by खाते)।
+# false (डिफ़ॉल्ट): केवल Mojang मूल सत्यापित होते हैं।
+# true: यदि नाम Ely.by पर मौजूद है, सत्र प्रमाण Ely.by से माँगा जाता है;
+# अन्यथा Mojang मार्ग। ऑफ़लाइन मोड (AUTO/MIXED/ONLINE_ONLY),
+# online-mode=false और Ely.by प्रमाणित क्लाइंट आवश्यक है।
+  habilitado: true
+
+# Ely.by प्रमाणीकरण सर्वर पता। केवल HTTPS (HTTP केवल localhost पर)।
+  url-base: https://authserver.ely.by
+
+# HTTP कनेक्शन टाइमआउट, सेकंड में (1 से 30)।
+  tempo-conexao-segundos: 3
+
+# HTTP प्रतिक्रिया टाइमआउट, सेकंड में (1 से 30)।
+  tempo-resposta-segundos: 5
+
+connections:
+# उसी IP से एक साथ कनेक्शन (1 से 1000)। रीस्टार्ट आवश्यक है।
+  maximum-per-ip: 5
+
+passwords:
+# पासवर्ड की न्यूनतम और अधिकतम लंबाई, वर्णों में।
+  minimum-length: 8
+  maximum-length: 32
+# प्रतिबंधित पासवर्ड, केस-असंवेदनशील तुलना।
+  blocked: [password, '12345678', qwerty123]
+
+storage:
+# खाते कहाँ संग्रहीत हैं। LOCAL: प्लगइन फ़ोल्डर में SQLite (अनुशंसित)।
+# MYSQL: बाहरी MySQL डेटाबेस। रीस्टार्ट आवश्यक है।
+  mode: LOCAL
+
+  local:
+# स्थानीय डेटाबेस फ़ाइल नाम (.db में समाप्त होना चाहिए)।
+    file: accounts.db
+
+  mysql:
+# MySQL सेटिंग्स (केवल mode: MYSQL पर)। डेटाबेस होस्ट।
+    host: localhost
+# MySQL पोर्ट।
+    port: 3306
+# डेटाबेस नाम (पहले से मौजूद होना चाहिए)।
+    database: voidauth
+# डेटाबेस उपयोगकर्ता नाम।
+    username: voidauth
+# डेटाबेस पासवर्ड वाली पर्यावरण चर का नाम।
+# पासवर्ड कभी इस फ़ाइल में न लिखें।
+    password-env: VOIDAUTH_DB_PASSWORD
+# MySQL सर्वर से खुले कनेक्शन।
+    pool-size: 5
+
+# स्क्रीन पर बड़े शीर्षक (Paper)। /voidauth reload से फिर से लोड होते हैं।
+titles:
+# false सभी शीर्षक बंद करता है और केवल चैट संदेश रखता है।
+  enabled: true
+# /login या /register से पहले दिखाई जाने वाली स्क्रीन।
+  before-auth:
+# दिखने का समय, टिक में (20 टिक = 1 सेकंड)।
+    fade-in: 10
+# स्क्रीन पर समय। -1 = लॉगिन टाइमआउट समाप्त होने तक।
+    stay: -1
+    fade-out: 10
+# प्रमाणीकरण के बाद स्वागत स्क्रीन, उपशीर्षक में खाता प्रकार
+# (मूल, पायरेट या bedrock) के साथ।
+  after-auth:
+    fade-in: 10
+# स्क्रीन पर समय।
+    stay: 80
+    fade-out: 10
+
+# ============================================================
+# स्वचालित अपडेट जाँच (GitHub पर नए VoidAuth संस्करण)।
+# ============================================================
+atualizacao:
+# false सभी अपडेट जाँच बंद करता है।
+  habilitado: true
+# AVISAR (डिफ़ॉल्ट): केवल चेतावनी। BAIXAR: दर्ज प्राधिकरण के बाद सत्यापित
+# jar डाउनलोड करें। ATUALIZAR: हर जाँच पर सत्यापित (SHA-256) करें और
+# प्रतिस्थापन तैयार करें; Paper पर सर्वर स्वयं रीस्टार्ट होता है।
+# चल रहा jar कभी अधिलिखित नहीं होता; रीस्टार्ट हमेशा आवश्यक है।
+  modo: AVISAR
+# जाँचों के बीच अंतराल, मिनट में (कम से कम 30)।
+  intervalo-minutos: 360
+
+
+# ============================================================
+# दुरुपयोग सुरक्षा (IP प्रति खाते, VPN/डेटासेंटर, स्वचालित निर्माण)।
+# ============================================================
+anti-abuso:
+# उसी IP से कितने खाते बनाए जा सकते हैं। 0 बंद करता है।
+# पता कभी सादे पाठ में संग्रहीत नहीं होता (HMAC-SHA256 टैग)।
+  contas-por-ip: 5
+
+# BLOQUEAR (डिफ़ॉल्ट) या SOMENTE_AVISO सीमा पहुँचने पर।
+# केवल नए पंजीकरण प्रभावित होते हैं; मौजूदा खाते सामान्य रूप से लॉगिन करते हैं।
+  comportamento: BLOQUEAR
+
+  vpn:
+# true VPN/डेटासेंटर पतों को ब्लॉक करता है।
+    habilitado: true
+# BLOQUEAR (डिफ़ॉल्ट) या SOMENTE_AVISO।
+    comportamento: BLOQUEAR
+# सार्वजनिक IP सूचियाँ (केवल HTTPS)। उनकी विफलताएँ सर्वर को कभी ब्लॉक नहीं करतीं।
+    listas:
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv6.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt
+      - https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv6.txt
+      - https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt
+      - https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+      - https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt
+# सूचियों के ताज़ा होने की आवृत्ति, मिनट में (कम से कम 30)।
+    atualizar-minutos: 360
+# वैकल्पिक स्थानीय ब्लॉकलिस्ट फ़ाइल (निरपेक्ष या प्लगइन के सापेक्ष)।
+    arquivo-local: ''
+
+  anti-bot:
+# उसी IP से एंटी-बॉट ट्रिगर करने वाले नए खाते।
+    contas-novas-por-ip: 3
+# पहचान विंडो, सेकंड में।
+    janela-segundos: 60
+# BLOQUEAR (डिफ़ॉल्ट) या SOMENTE_AVISO।
+    comportamento: BLOQUEAR
+
+
+# ============================================================
+# प्रशासनिक प्रतिरूपण (Paper: /forcelogin)।
+# ============================================================
+impersonacao:
+# प्रतिरूपण टिकट वैधता, सेकंड में (10 से 3600)।
+# एकल-उपयोग, नाम से बंधा, स्व-समाप्त。
+  validade-segundos: 60
