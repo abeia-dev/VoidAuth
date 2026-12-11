@@ -212,3 +212,15 @@ impersonacao:
 # Hiệu lực vé giả mạo, tính bằng giây (10 đến 3600).
 # Dùng một lần, gắn với tên, tự hết hạn.
   validade-segundos: 60
+
+
+# ============================================================
+# Tin nhắn trò chuyện: kiểu tiền tố tên máy chủ mở đầu mỗi dòng.
+# ============================================================
+mensagens:
+  # Phông tiền tố (không gian:lối). Trống = phông mặc định của trò chơi.
+  prefixo-fonte: "minecraft:uniform"
+  # Màu tiền tố: white, black, dark_blue, dark_green, dark_aqua, dark_red, dark_purple, gold, gray, dark_gray, blue, green, aqua, red, light_purple, yellow hoặc "#RRGGBB".
+  prefixo-cor: "white"
+  # Tiền tố đậm.
+  prefixo-negrito: true

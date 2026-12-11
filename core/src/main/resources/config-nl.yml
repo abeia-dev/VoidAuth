@@ -212,3 +212,15 @@ impersonacao:
 # Geldigheid van het impersonatieticket, in seconden (10 tot 3600).
 # Eenmalig gebruik, gebonden aan de naam, met automatische vervaldatum.
   validade-segundos: 60
+
+
+# ============================================================
+# Chatberichten: stijl van het servernaam-prefix waarmee elke regel begint.
+# ============================================================
+mensagens:
+  # Prefixlettertype (namespace:pad). Leeg = standaardlettertype van het spel.
+  prefixo-fonte: "minecraft:uniform"
+  # Prefixkleur: white, black, dark_blue, dark_green, dark_aqua, dark_red, dark_purple, gold, gray, dark_gray, blue, green, aqua, red, light_purple, yellow of "#RRGGBB".
+  prefixo-cor: "white"
+  # Prefix vet.
+  prefixo-negrito: true

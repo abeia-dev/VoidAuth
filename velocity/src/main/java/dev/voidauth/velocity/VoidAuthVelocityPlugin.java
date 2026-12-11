@@ -227,6 +227,14 @@ public final class VoidAuthVelocityPlugin {
                 invocation.source().sendMessage(Component.text(reloadMessagesAndUpdater()));
                 return;
             }
+            if (arguments[0].equalsIgnoreCase("import") || arguments[0].equalsIgnoreCase("export")) {
+                // Accounts live on the backend; players without proxy-admin rights are forwarded
+                // there by hasPermission below, so this branch answers console/proxy admins.
+                invocation.source().sendMessage(Component.text(console.resolve(
+                        "command-import-backend-only", java.util.Map.of(),
+                        "VoidAuth: imports and exports run on the backend server, where the accounts live. Run /voidauth import there.")));
+                return;
+            }
             if (!arguments[0].equalsIgnoreCase("update")) {
                 sendUsage(invocation, "/voidauth help");
                 return;
@@ -237,19 +245,24 @@ public final class VoidAuthVelocityPlugin {
             }
             if (invocation.source() != proxy.getConsoleCommandSource()
                     && !invocation.source().hasPermission("voidauth.command.update")) {
-                invocation.source().sendMessage(Component.text("VoidAuth: update permission required."));
+                invocation.source().sendMessage(Component.text(console.resolve(
+                        "command-update-permission", java.util.Map.of(),
+                        "VoidAuth: update permission required.")));
                 return;
             }
             VoidAuthVelocityUpdater currentUpdater = updater;
             if (currentUpdater == null) {
-                invocation.source().sendMessage(Component.text("VoidAuth: update checker is unavailable."));
+                invocation.source().sendMessage(Component.text(console.resolve(
+                        "command-update-unavailable", java.util.Map.of(),
+                        "VoidAuth: update checker is unavailable.")));
                 return;
             }
             String option = arguments.length >= 2 ? arguments[1] : "status";
             currentUpdater.runUpdateAsync(option).whenComplete((result, failure) -> {
                 if (failure != null) {
-                    invocation.source().sendMessage(Component.text(
-                            "VoidAuth: update command failed: " + failure));
+                    invocation.source().sendMessage(Component.text(console.resolve(
+                            "command-update-failed", java.util.Map.of("error", String.valueOf(failure)),
+                            "VoidAuth: update command failed: {error}")));
                     return;
                 }
                 result.lines().forEach(line -> invocation.source().sendMessage(Component.text(line)));
@@ -258,7 +271,7 @@ public final class VoidAuthVelocityPlugin {
 
         @Override public List<String> suggest(Invocation invocation) {
             String[] arguments = invocation.arguments();
-            if (arguments.length <= 1) return List.of("status", "reload", "update", "help");
+            if (arguments.length <= 1) return List.of("status", "reload", "update", "import", "export", "help");
             if (arguments.length == 2 && arguments[0].equalsIgnoreCase("update")) {
                 return VoidAuthVelocityUpdater.updateOptions();
             }
@@ -266,10 +279,12 @@ public final class VoidAuthVelocityPlugin {
         }
 
         @Override public boolean hasPermission(Invocation invocation) {
+            // The console always reaches execute() (import/export answer there with the
+            // backend-only explanation instead of a forwarding failure).
+            if (invocation.source() == proxy.getConsoleCommandSource()) return true;
             // Velocity forwards a SimpleCommand to the backend when hasPermission is false.
             // Do not swallow the Paper-only management family on authenticated proxy admins.
             if (VoidAuthVelocityCommandRoute.isBackendCommand(invocation.arguments())) return false;
-            if (invocation.source() == proxy.getConsoleCommandSource()) return true;
             VoidAuthVelocityProxyBridge bridge = proxyBridge;
             return invocation.source() instanceof Player player
                     && player.hasPermission("voidauth.admin")
@@ -285,6 +300,8 @@ public final class VoidAuthVelocityPlugin {
     /** Reload only components that can be replaced without invalidating active bridge sessions. */
     private synchronized String reloadMessagesAndUpdater() {
         try {
+            // Relocalize the config comments when the language changed (same as on Bukkit).
+            migrateConfig();
             VoidAuthMessageResolver replacement = VoidAuthMessageResolver.from(VoidAuthI18n.load(dataDirectory));
             Path pluginsDir = dataDirectory.getParent() != null ? dataDirectory.getParent() : dataDirectory;
             VoidAuthVelocityUpdater next = VoidAuthVelocityUpdater.start(
@@ -371,7 +388,8 @@ public final class VoidAuthVelocityPlugin {
             var lookups = current.getLookups();
             if (!lookups.tryAcquire()) {
                 event.setResult(PreLoginEvent.PreLoginComponentResult.denied(
-                        Component.text("VoidAuth: account verification is busy. Try again shortly.")));
+                        Component.text(console.resolve("disconnect-verification-busy", java.util.Map.of(),
+                                "VoidAuth: account verification is busy. Try again shortly."))));
                 return;
             }
             try {
@@ -396,8 +414,9 @@ public final class VoidAuthVelocityPlugin {
         });
     }
 
-    private static void deny(PreLoginEvent event) {
+    private void deny(PreLoginEvent event) {
         event.setResult(PreLoginEvent.PreLoginComponentResult.denied(
-                Component.text("VoidAuth: account verification is unavailable. Try again later.")));
+                Component.text(console.resolve("kick-name-verification-unavailable", java.util.Map.of(),
+                        "VoidAuth: account verification is unavailable. Try again later."))));
     }
 }

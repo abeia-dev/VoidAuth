@@ -29,7 +29,8 @@ internal object VoidAuthSetupButtons {
                 player.sendMessage(described(messages, "setup.mode-proxy", NamedTextColor.GRAY))
                 player.sendMessage(heading(messages, "setup.welcome-language"))
                 player.sendMessage(heading(messages, "setup.welcome-name"))
-                player.sendMessage(button(messages.get("setup.button-start"), "start"))
+                player.sendMessage(Component.empty())
+                player.sendMessage(button(messages.get("setup.button-start"), "start", messages))
             }
             Step.SERVER_NAME -> {
                 player.sendMessage(titled(messages, "setup.server-name-prompt"))
@@ -38,32 +39,42 @@ internal object VoidAuthSetupButtons {
             }
             Step.LANGUAGE -> {
                 player.sendMessage(titled(messages, "setup.language-prompt"))
-                VoidAuthI18n.LANGUAGES.chunked(5).forEach { languages ->
-                    player.sendMessage(row(languages.map { button(it, it) }))
+                player.sendMessage(Component.empty())
+                VoidAuthI18n.LANGUAGES.chunked(4).forEach { languages ->
+                    player.sendMessage(row(languages.map { button(it, it, messages) }))
                 }
             }
             Step.AUTH_MODE -> {
                 player.sendMessage(titled(messages, "setup.auth-mode-prompt"))
+                player.sendMessage(described(messages, "setup.mode-auto", NamedTextColor.GREEN))
+                player.sendMessage(described(messages, "setup.mode-offline", NamedTextColor.YELLOW))
+                player.sendMessage(described(messages, "setup.mode-online", NamedTextColor.BLUE))
                 player.sendMessage(described(messages, "setup.mode-online-only", NamedTextColor.LIGHT_PURPLE))
-                player.sendMessage(row(listOf("AUTO", "OFFLINE_ONLY", "ONLINE", "ONLINE_ONLY", "PROXY")
-                    .map { button(it, it) }))
+                player.sendMessage(described(messages, "setup.mode-proxy", NamedTextColor.GRAY))
+                player.sendMessage(Component.empty())
+                listOf("AUTO", "OFFLINE_ONLY", "ONLINE", "ONLINE_ONLY", "PROXY")
+                    .forEach { player.sendMessage(button(it, it, messages)) }
             }
             Step.AUTH_METHOD -> {
                 player.sendMessage(titled(messages, "setup.auth-method-prompt"))
                 player.sendMessage(described(messages, "setup.method-chat-desc", NamedTextColor.GREEN))
                 player.sendMessage(described(messages, "setup.method-form-desc", NamedTextColor.GOLD))
-                player.sendMessage(row(listOf(
-                    button(messages.get("setup.option-form"), "form"),
-                    button(messages.get("setup.option-chat"), "chat")
-                )))
+                player.sendMessage(Component.empty())
+                player.sendMessage(button(messages.get("setup.option-chat"), "chat", messages))
+                player.sendMessage(button(messages.get("setup.option-form"), "form", messages))
             }
             Step.COMPLETED -> player.sendMessage(titled(messages, "setup.completed"))
         }
         if (step != Step.COMPLETED) {
-            val cancel = Component.text("[${messages.get("setup.button-cancel")}]", NamedTextColor.GRAY)
+            val cancelLabel = messages.get("setup.button-cancel")
+            val cancel = Component.text("▶ [ $cancelLabel ]", NamedTextColor.RED)
+                .decoration(TextDecoration.BOLD, true)
+                .decoration(TextDecoration.UNDERLINED, true)
                 .clickEvent(ClickEvent.runCommand("/voidauth setup cancel"))
-                .hoverEvent(HoverEvent.showText(Component.text("cancel", NamedTextColor.RED)
-                    .decoration(TextDecoration.UNDERLINED, true)))
+                .hoverEvent(HoverEvent.showText(
+                    Component.text("${messages.get("setup.button-hover")}: $cancelLabel", NamedTextColor.RED)
+                        .decoration(TextDecoration.UNDERLINED, true)))
+            player.sendMessage(Component.empty())
             player.sendMessage(cancel)
         }
     }
@@ -85,11 +96,19 @@ internal object VoidAuthSetupButtons {
             .append(Component.text(text.substring(split), NamedTextColor.YELLOW))
     }
 
-    private fun button(label: String, value: String): Component =
-        Component.text("▶ [$label] ", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, true)
+    /**
+     * A wizard choice. Deliberately unlike the explanatory text around it: aqua, bold and
+     * underlined, wrapped in brackets on its own line (or its own cell in a language row), so
+     * it can never be mistaken for a description. The hover spells out that it is clickable.
+     */
+    private fun button(label: String, value: String, messages: VoidAuthMessages): Component =
+        Component.text("▶ [ $label ]", NamedTextColor.AQUA)
+            .decoration(TextDecoration.BOLD, true)
+            .decoration(TextDecoration.UNDERLINED, true)
             .clickEvent(ClickEvent.runCommand("/voidauth setup choose $value"))
-            .hoverEvent(HoverEvent.showText(Component.text(value, NamedTextColor.GOLD)
-                .decoration(TextDecoration.UNDERLINED, true)))
+            .hoverEvent(HoverEvent.showText(
+                Component.text("${messages.get("setup.button-hover")}: $label", NamedTextColor.GOLD)
+                    .decoration(TextDecoration.UNDERLINED, true)))
 
     private fun row(buttons: List<Component>): Component =
         Component.join(JoinConfiguration.separator(Component.space()), buttons)

@@ -211,3 +211,15 @@ impersonacao:
 # صلاحية تذكرة الانتحال بالثواني (من 10 إلى 3600).
 # استخدام واحد، مرتبط بالاسم، ينتهي تلقائيًا.
   validade-segundos: 60
+
+
+# ============================================================
+# رسائل الدردشة: أسلوب بادئة اسم الخادم في بداية كل سطر.
+# ============================================================
+mensagens:
+  # خط البادئة (المساحة:المسار). فارغ = خط اللعبة الافتراضي.
+  prefixo-fonte: "minecraft:uniform"
+  # لون البادئة: white أو black أو dark_blue أو dark_green أو dark_aqua أو dark_red أو dark_purple أو gold أو gray أو dark_gray أو blue أو green أو aqua أو red أو light_purple أو yellow أو "#RRGGBB".
+  prefixo-cor: "white"
+  # بادئة عريضة.
+  prefixo-negrito: true

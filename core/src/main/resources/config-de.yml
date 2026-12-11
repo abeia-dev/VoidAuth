@@ -217,3 +217,15 @@ impersonacao:
 # Danach muss sich der Spieler mit diesem Namen neu verbinden.
 # Einmalig, an Namen gebunden, selbst ablaufend.
   validade-segundos: 60
+
+
+# ============================================================
+# Chatnachrichten: Stil des Servername-Präfix, mit dem jede Zeile beginnt.
+# ============================================================
+mensagens:
+  # Präfix-Schriftart (Namespace:Pfad). Leer = Standard-Schriftart des Spiels.
+  prefixo-fonte: "minecraft:uniform"
+  # Präfix-Farbe: white, black, dark_blue, dark_green, dark_aqua, dark_red, dark_purple, gold, gray, dark_gray, blue, green, aqua, red, light_purple, yellow oder "#RRGGBB".
+  prefixo-cor: "white"
+  # Präfix fett.
+  prefixo-negrito: true

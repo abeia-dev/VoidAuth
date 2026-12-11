@@ -213,3 +213,15 @@ impersonacao:
 # Validité du ticket d'impersonation, en secondes (10 à 3600).
 # Usage unique, lié au pseudo, expiration automatique.
   validade-segundos: 60
+
+
+# ============================================================
+# Messages du chat : style du préfixe avec le nom du serveur qui ouvre chaque ligne.
+# ============================================================
+mensagens:
+  # Police du préfixe (namespace:chemin). Vide = police par défaut du jeu.
+  prefixo-fonte: "minecraft:uniform"
+  # Couleur du préfixe : white, black, dark_blue, dark_green, dark_aqua, dark_red, dark_purple, gold, gray, dark_gray, blue, green, aqua, red, light_purple, yellow ou "#RRGGBB".
+  prefixo-cor: "white"
+  # Préfixe en gras.
+  prefixo-negrito: true

@@ -78,7 +78,7 @@ final class VoidAuthAccessLockTest {
         for (var message : new String[] {VoidAuthAccessLock.REGISTRATION_LOCKED_MESSAGE,
                 VoidAuthAccessLock.FULLY_LOCKED_MESSAGE, VoidAuthAccessLock.BYPASS_REQUIRED_MESSAGE}) {
             assertFalse(message.isBlank());
-            assertTrue(message.startsWith("VoidAuth:"));
+            assertTrue(message.startsWith("VoidAuth »"));
         }
     }
 

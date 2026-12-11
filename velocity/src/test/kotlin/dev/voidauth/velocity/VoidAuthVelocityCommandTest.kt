@@ -77,7 +77,12 @@ class VoidAuthVelocityCommandTest {
         command.execute(invocation(console, "status", "extra"))
         assertTrue(lines.any { it.contains("/voidauth status") && it.contains("Usage") })
         assertTrue(command.suggest(invocation(console)).containsAll(listOf("status", "reload", "update", "help")))
-        assertFalse(command.hasPermission(invocation(console, "import", "nlogin", "accounts.db")))
+        // The console always reaches execute(): import/export answer with the backend-only
+        // explanation instead of being forwarded (players still forward to the backend).
+        assertTrue(command.hasPermission(invocation(console, "import", "nlogin", "accounts.db")))
+        lines.clear()
+        command.execute(invocation(console, "import", "nlogin", "accounts.db"))
+        assertTrue(lines.any { it.contains("/voidauth import") })
 
         val admin: Player = stub { method, _ -> if (method == "hasPermission") true else null }
         assertFalse(command.hasPermission(invocation(admin, "status")))

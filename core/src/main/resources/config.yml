@@ -318,3 +318,15 @@ impersonacao:
   # com esse nick dentro do prazo. O bilhete vale uma única vez,
   # é preso ao nick e expira sozinho.
   validade-segundos: 60
+
+
+# ============================================================
+# Mensagens no chat: estilo do prefixo com o nome do servidor que abre cada linha.
+# ============================================================
+mensagens:
+  # Fonte do prefixo (namespace:caminho). Vazio = fonte padrão do jogo.
+  prefixo-fonte: "minecraft:uniform"
+  # Cor do prefixo: white, black, dark_blue, dark_green, dark_aqua, dark_red, dark_purple, gold, gray, dark_gray, blue, green, aqua, red, light_purple, yellow ou "#RRGGBB".
+  prefixo-cor: "white"
+  # Prefixo em negrito.
+  prefixo-negrito: true

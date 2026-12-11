@@ -34,15 +34,15 @@ public final class VoidAuthAccessLock {
 
     /** Message shown while new accounts are refused and existing accounts may still log in. */
     public static final String REGISTRATION_LOCKED_MESSAGE =
-            "VoidAuth: registration is locked on this server. Only accounts that already exist can log in.";
+            "VoidAuth » registration is locked on this server. Only accounts that already exist can log in.";
 
     /** Message shown while the server refuses every registration and login. */
     public static final String FULLY_LOCKED_MESSAGE =
-            "VoidAuth: the server is fully locked. Registration and login are disabled for everyone.";
+            "VoidAuth » the server is fully locked. Registration and login are disabled for everyone.";
 
     /** Message shown when the only reason a player is blocked is the missing bypass permission. */
     public static final String BYPASS_REQUIRED_MESSAGE =
-            "VoidAuth: the server is fully locked. You need the '" + BYPASS_PERMISSION
+            "VoidAuth » the server is fully locked. You need the '" + BYPASS_PERMISSION
                     + "' permission to enter.";
 
     /** Lock modes accepted by the console command. */

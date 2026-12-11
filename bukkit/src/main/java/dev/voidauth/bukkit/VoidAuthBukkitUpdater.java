@@ -201,7 +201,8 @@ public final class VoidAuthBukkitUpdater {
             VoidAuthUpdateManager.CommandResult outcome = result;
             if (plugin.isEnabled()) {
                 Bukkit.getScheduler().runTask(plugin, () -> outcome.lines()
-                        .forEach(line -> sender.sendMessage("VoidAuth: " + line)));
+                        .forEach(line -> sender.sendMessage(
+                                ((VoidAuthBukkitPlugin) plugin).currentMessages().prefixedLine(line))));
             }
         });
     }

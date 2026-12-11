@@ -212,3 +212,15 @@ impersonacao:
 # Masa berlaku tiket peniruan, dalam detik (10 sampai 3600).
 # Sekali pakai, terikat nama, kedaluwarsa otomatis.
   validade-segundos: 60
+
+
+# ============================================================
+# Pesan obrolan: gaya awalan nama server di awal setiap baris.
+# ============================================================
+mensagens:
+  # Fonta awalan (namespace:jalur). Kosong = fonta bawaan gim.
+  prefixo-fonte: "minecraft:uniform"
+  # Warna awalan: white, black, dark_blue, dark_green, dark_aqua, dark_red, dark_purple, gold, gray, dark_gray, blue, green, aqua, red, light_purple, yellow atau "#RRGGBB".
+  prefixo-cor: "white"
+  # Awalan tebal.
+  prefixo-negrito: true

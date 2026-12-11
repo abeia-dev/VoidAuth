@@ -212,3 +212,15 @@ impersonacao:
 # อายุตั๋วการแอบอ้าง เป็นวินาที (10 ถึง 3600)
 # ใช้ได้ครั้งเดียว ผูกกับชื่อ หมดอายุเอง
   validade-segundos: 60
+
+
+# ============================================================
+# ข้อความแชท: รูปแบบคำนำหน้าชื่อเซิร์ฟเวอร์ที่ขึ้นต้นแต่ละบรรทัด
+# ============================================================
+mensagens:
+  # แบบอักษรคำนำหน้า (เนมสเปซ:พาธ) ว่าง = แบบอักษรเริ่มต้นของเกม
+  prefixo-fonte: "minecraft:uniform"
+  # สีคำนำหน้า: white, black, dark_blue, dark_green, dark_aqua, dark_red, dark_purple, gold, gray, dark_gray, blue, green, aqua, red, light_purple, yellow หรือ "#RRGGBB"
+  prefixo-cor: "white"
+  # คำนำหน้าตัวหนา
+  prefixo-negrito: true

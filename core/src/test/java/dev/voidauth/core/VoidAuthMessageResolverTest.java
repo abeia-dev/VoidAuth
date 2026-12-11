@@ -23,7 +23,7 @@ final class VoidAuthMessageResolverTest {
                 resolver.resolve("console.update.available",
                         Map.of("version", "0.1.2", "url", "https://example.invalid/rel"),
                         "not the bundled update message"));
-        assertEquals("VoidAuth: IP blocklist loaded with 68886 networks from 5 source(s).",
+        assertEquals("VoidAuth » IP blocklist loaded with 68886 networks from 5 source(s).",
                 resolver.resolve("console.blocklist.loaded",
                         Map.of("count", "68886", "sources", "5"),
                         "not the bundled blocklist message"));
@@ -37,13 +37,13 @@ final class VoidAuthMessageResolverTest {
 
     @Test void englishOnlyUsesTheBundledEnglishTextWhenTheKeyExists() throws Exception {
         // "authenticated" is an existing bundled key: en.properties wins over the fallback.
-        assertEquals("VoidAuth: authenticated.",
+        assertEquals("VoidAuth » authenticated.",
                 VoidAuthMessageResolver.englishOnly().resolve("authenticated",
                         "some fallback that must be ignored"));
         // a configured server name replaces %server_name% in the bundled English text
         Files.writeString(directory.resolve("config.yml"), "language: en\nserver-name: VoidCraft\n", StandardCharsets.UTF_8);
         Files.writeString(directory.resolve("messages.yml"), "language: en\n", StandardCharsets.UTF_8);
-        assertEquals("VoidCraft: authenticated.",
+        assertEquals("VoidCraft » authenticated.",
                 VoidAuthMessageResolver.from(VoidAuthI18n.load(directory))
                         .resolve("authenticated", "some fallback that must be ignored"));
     }
@@ -82,7 +82,7 @@ final class VoidAuthMessageResolverTest {
         Files.writeString(directory.resolve("config.yml"), "language: pt-BR\nserver-name: VoidCraft\n",
                 StandardCharsets.UTF_8);
         VoidAuthMessageResolver resolver = VoidAuthMessageResolver.from(VoidAuthI18n.load(directory));
-        assertEquals("VoidCraft: lista de bloqueio de IP carregada com 12 redes de 3 fontes.",
+        assertEquals("VoidCraft » lista de bloqueio de IP carregada com 12 redes de 3 fontes.",
                 resolver.resolve("console.blocklist.loaded", Map.of("count", "12", "sources", "3"),
                         "not the bundled blocklist message"));
     }

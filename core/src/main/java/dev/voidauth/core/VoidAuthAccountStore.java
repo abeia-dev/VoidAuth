@@ -1214,10 +1214,11 @@ public final class VoidAuthAccountStore implements AutoCloseable {
                         connection,
                         """
                         SELECT 1 FROM account_identities
-                        WHERE kind = 'JAVA_PREMIUM'
+                        WHERE kind IN ('JAVA_PREMIUM', ?)
                           AND account_uuid = ?
                           AND external_uuid = ?
                         """,
+                        KIND_ELYBY,
                         accountUuid,
                         premiumUuid
                 )) {
@@ -1252,10 +1253,14 @@ public final class VoidAuthAccountStore implements AutoCloseable {
             if (isDuplicate(ex)) {
 
                 return premiumAutoEnabled(accountUuid)
-                        && findIdentity(
-                                IdentityKind.JAVA_PREMIUM,
-                                accountUuid
-                        ).filter(premiumUuid::equals).isPresent();
+                        && (findIdentity(
+                                        IdentityKind.JAVA_PREMIUM,
+                                        accountUuid
+                                ).filter(premiumUuid::equals).isPresent()
+                                || findIdentity(
+                                        KIND_ELYBY,
+                                        accountUuid
+                                ).filter(premiumUuid::equals).isPresent());
             }
 
             throw ex;

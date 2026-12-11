@@ -212,3 +212,15 @@ impersonacao:
 # 가장 티켓 유효 기간(초, 10~3600).
 # 일회용, 이름에 묶이며 자동 만료됩니다.
   validade-segundos: 60
+
+
+# ============================================================
+# 채팅 메시지: 각 줄 시작 부분의 서버 이름 접두사 스타일.
+# ============================================================
+mensagens:
+  # 접두사 글꼴(네임스페이스:경로). 비어 있음 = 게임 기본 글꼴.
+  prefixo-fonte: "minecraft:uniform"
+  # 접두사 색상: white, black, dark_blue, dark_green, dark_aqua, dark_red, dark_purple, gold, gray, dark_gray, blue, green, aqua, red, light_purple, yellow 또는 "#RRGGBB".
+  prefixo-cor: "white"
+  # 굵은 접두사.
+  prefixo-negrito: true

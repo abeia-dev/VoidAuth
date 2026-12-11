@@ -97,7 +97,15 @@ public final class VoidAuthConfigMigrator {
         try {
             if (Files.isRegularFile(configFile)) {
                 var matcher = LANGUAGE_LINE.matcher(Files.readString(configFile, StandardCharsets.UTF_8));
-                if (matcher.find()) return matcher.group(1).trim();
+                if (matcher.find()) {
+                    String value = matcher.group(1).trim();
+                    if (value.length() >= 2
+                            && ((value.startsWith("\"") && value.endsWith("\""))
+                            || (value.startsWith("'") && value.endsWith("'")))) {
+                        value = value.substring(1, value.length() - 1);
+                    }
+                    return value;
+                }
             }
         } catch (Exception ignored) {
             // Fall through to the default template.

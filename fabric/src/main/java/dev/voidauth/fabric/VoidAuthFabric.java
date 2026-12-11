@@ -13,6 +13,7 @@ import dev.voidauth.core.VoidAuthConfigMigrator;
 import dev.voidauth.core.VoidAuthConnectionLimiter;
 import dev.voidauth.core.VoidAuthI18n;
 import dev.voidauth.core.VoidAuthIdentityMode;
+import dev.voidauth.core.VoidAuthLegacyImport;
 import dev.voidauth.core.VoidAuthNetworkConfigurationException;
 import dev.voidauth.core.VoidAuthNetworkPolicy;
 import dev.voidauth.core.VoidAuthSetupWizard;
@@ -118,6 +119,7 @@ public final class VoidAuthFabric implements ModInitializer {
     private int ticks;
     /** Administrative snapshots only accept plain file names inside the exports directory. */
     private static final Pattern EXPORT_FILE_NAME = Pattern.compile("[A-Za-z0-9_-]+\\.json");
+    private static final Pattern LEGACY_FILE_NAME = Pattern.compile("[A-Za-z0-9_.-]+\\.(db|sqlite|sqlite3|json)");
     private static final int ACCOUNT_PAGE_SIZE = 100;
     private record PreJoinTicket(UUID accountUuid, String name, String address, boolean registration,
             boolean automatic, long expiresAt) { }
@@ -196,8 +198,8 @@ public final class VoidAuthFabric implements ModInitializer {
                     .then(net.minecraft.commands.Commands.literal("cancel")
                             .executes(context -> cancelPremium(context.getSource()))));
             dispatcher.register(net.minecraft.commands.Commands.literal("forcelogin")
-                    .requires(source -> source.getEntity() == null || source.permissions().hasPermission(
-                            net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN))
+                    .requires(net.minecraft.commands.Commands.hasPermission(
+                            net.minecraft.commands.CommandPermissionLevels.LEVEL_ADMINS))
                     .then(net.minecraft.commands.Commands.argument("player", word())
                             .executes(context -> forceLogin(context.getSource(),
                                     StringArgumentType.getString(context, "player"))))
@@ -207,8 +209,10 @@ public final class VoidAuthFabric implements ModInitializer {
                     .then(typedForceloginBranch("original"))
                     .then(typedForceloginBranch("bedrock")));
             dispatcher.register(net.minecraft.commands.Commands.literal("voidauth")
-                    .requires(source -> source.getEntity() == null)
+                    .requires(net.minecraft.commands.Commands.hasPermission(
+                            net.minecraft.commands.CommandPermissionLevels.LEVEL_OWNERS))
                     .then(net.minecraft.commands.Commands.literal("status").executes(context -> {
+                        if (!consoleOnly(context.getSource())) return 0;
                         String status = accounts == null ? "unavailable" : accounts.status().toString();
                         context.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
                             Objects.requireNonNull(messages.get("command-status").replace("{status}", status))), false);
@@ -221,10 +225,16 @@ public final class VoidAuthFabric implements ModInitializer {
                     .then(net.minecraft.commands.Commands.literal("import")
                           .then(net.minecraft.commands.Commands.argument("file", word())
                                     .executes(context -> importAccounts(context.getSource(),
-                                            StringArgumentType.getString(context, "file")))))
+                                            StringArgumentType.getString(context, "file"))))
+                          .then(net.minecraft.commands.Commands.argument("source", word())
+                                    .then(net.minecraft.commands.Commands.argument("file", word())
+                                              .executes(context -> legacyImportAccounts(context.getSource(),
+                                                      StringArgumentType.getString(context, "source"),
+                                                      StringArgumentType.getString(context, "file"))))))
                     // The detailed help: one line per command, translated in the configured language.
                     .then(net.minecraft.commands.Commands.literal("help")
                           .executes(context -> {
+                              if (!consoleOnly(context.getSource())) return 0;
                               new dev.voidauth.core.VoidAuthCommandHelp(console).fabric().forEach(line ->
                                       context.getSource().sendSuccess(
                                               () -> Component.literal(Objects.requireNonNull(line)), false));
@@ -235,12 +245,8 @@ public final class VoidAuthFabric implements ModInitializer {
                           .executes(context -> runUpdate(context.getSource(), "status"))
                           .then(net.minecraft.commands.Commands.argument("option",
                                           greedyString())
-                                    .suggests((context, builder) -> {
-                                        for (String option : VoidAuthFabricUpdater.updateOptions()) {
-                                            builder.suggest(option);
-                                        }
-                                        return builder.buildFuture();
-                                    })
+                                    .suggests(net.minecraft.commands.suggestions.SuggestLiteralString.suggestLiteral(
+                                            VoidAuthFabricUpdater.updateOptions().toArray(new String[0])))
                                     .executes(context -> runUpdate(context.getSource(),
                                             StringArgumentType.getString(context, "option"))))));
         });
@@ -563,12 +569,27 @@ public final class VoidAuthFabric implements ModInitializer {
         }
     }
 
-    private static @NonNull StringArgumentType greedyString() {
-        return Objects.requireNonNull(StringArgumentType.greedyString());
+    private static com.mojang.brigadier.arguments.@NonNull ArgumentType<String> greedyString() {
+        // Minecraft 26.4 argument types must be SerializableArgument wrappers; the Mojang
+        // StringArgument factories return those (raw Brigadier types are rejected).
+        return Objects.requireNonNull(net.minecraft.commands.arguments.StringArgument.greedyString());
     }
 
-    private static @NonNull StringArgumentType word() {
-        return Objects.requireNonNull(StringArgumentType.word());
+    private static com.mojang.brigadier.arguments.@NonNull ArgumentType<String> word() {
+        return Objects.requireNonNull(net.minecraft.commands.arguments.StringArgument.word());
+    }
+
+    /**
+     * The {@code /voidauth} tree is console-only. Minecraft 26.4 requires serializable
+     * permission checks, so the literal only filters visibility by level; the exact
+     * console-only rule is enforced here in every handler.
+     */
+    private boolean consoleOnly(net.minecraft.commands.CommandSourceStack source) {
+        if (source.getEntity() != null) {
+            source.sendFailure(Component.literal(messages.get("command-permission-denied")));
+            return false;
+        }
+        return true;
     }
 
     private @NonNull VoidAuthI18n currentMessages() {
@@ -857,7 +878,7 @@ public final class VoidAuthFabric implements ModInitializer {
 
     private @NonNull String cancellationMessage(Optional<String> cancellation, String actionKey) {
         String reason = cancellation.map(value -> value.trim()).orElse("");
-        return reason.isEmpty() ? messages.get(actionKey) : "VoidAuth: " + reason;
+        return reason.isEmpty() ? messages.get(actionKey) : messages.serverName() + " » " + reason;
     }
 
     private void recordLoginIpAsync(UUID uuid, String address) {
@@ -1230,6 +1251,7 @@ public final class VoidAuthFabric implements ModInitializer {
 
     /** Writes an account snapshot into the administrative exports directory. */
     private int exportAccounts(net.minecraft.commands.CommandSourceStack source, String fileName) {
+        if (!consoleOnly(source)) return 0;
         MinecraftServer currentServer = server;
         if (currentServer == null || accounts == null || passwordWorkers == null) {
             source.sendFailure(Component.literal(messages.get("auth-unavailable")));
@@ -1279,17 +1301,18 @@ public final class VoidAuthFabric implements ModInitializer {
      * silently repeating the status.
      */
     private int runUpdate(net.minecraft.commands.CommandSourceStack source, String option) {
+        if (!consoleOnly(source)) return 0;
         MinecraftServer currentServer = server;
         VoidAuthFabricUpdater currentUpdater = updater;
         if (currentServer == null || currentUpdater == null) {
-            source.sendFailure(Component.literal("VoidAuth: update checker is unavailable."));
+            source.sendFailure(Component.literal(messages.get("command-update-unavailable")));
             return 0;
         }
         String normalized = option == null ? "" : option.trim().split("\\s+")[0];
         currentUpdater.runUpdateAsync(normalized).whenComplete((result, failure) -> {
             if (failure != null) {
                 currentServer.execute(() -> source.sendFailure(Component.literal(
-                        "VoidAuth: update command failed: " + failure)));
+                        messages.get("command-update-failed", Map.of("error", String.valueOf(failure))))));
                 return;
             }
             currentServer.execute(() -> result.lines().forEach(line ->
@@ -1300,6 +1323,7 @@ public final class VoidAuthFabric implements ModInitializer {
 
     /** Applies an account snapshot from the administrative exports directory. */
     private int importAccounts(net.minecraft.commands.CommandSourceStack source, String fileName) {
+        if (!consoleOnly(source)) return 0;
         MinecraftServer currentServer = server;
         if (currentServer == null || accounts == null || passwordWorkers == null) {
             source.sendFailure(Component.literal(messages.get("auth-unavailable")));
@@ -1349,6 +1373,77 @@ public final class VoidAuthFabric implements ModInitializer {
                                 "identities", String.valueOf(outcome.identitiesImported()),
                                 "recoveries", String.valueOf(outcome.recoveriesImported()),
                                 "premium", String.valueOf(outcome.premiumAutoImported())))), false));
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            source.sendFailure(Component.literal(messages.get("authentication-busy")));
+            return 0;
+        }
+        return 1;
+    }
+
+    /**
+     * Applies a legacy plugin database (AuthMe/nLogin/OpenLogin/FastLogin/LibreLogin) from the
+     * administrative imports directory. Mirrors the Paper handler: existing accounts are never
+     * overwritten and a failed import rolls back what it created.
+     */
+    private int legacyImportAccounts(net.minecraft.commands.CommandSourceStack source,
+            String sourceName, String fileName) {
+        if (!consoleOnly(source)) return 0;
+        MinecraftServer currentServer = server;
+        if (currentServer == null || accounts == null || passwordWorkers == null) {
+            source.sendFailure(Component.literal(messages.get("auth-unavailable")));
+            return 0;
+        }
+        if (!LEGACY_FILE_NAME.matcher(fileName).matches()) {
+            source.sendFailure(Component.literal(messages.get("command-import-file-name")));
+            return 0;
+        }
+        Path directory = FabricLoader.getInstance().getConfigDir().resolve("voidauth")
+                .resolve("imports").normalize();
+        Path file = directory.resolve(fileName).normalize();
+        if (!directory.equals(file.getParent())) {
+            source.sendFailure(Component.literal(messages.get("command-import-invalid-path")));
+            return 0;
+        }
+        VoidAuthLegacyImport.Source legacySource;
+        try {
+            legacySource = VoidAuthLegacyImport.Source.parse(sourceName);
+        } catch (IllegalArgumentException ex) {
+            source.sendFailure(Component.literal(messages.get("command-import-source-error",
+                    Map.of("error", String.valueOf(ex.getMessage())))));
+            return 0;
+        }
+        VoidAuthAccountStore store = accounts;
+        try {
+            passwordWorkers.execute(() -> {
+                VoidAuthLegacyImport.Result result;
+                try {
+                    Files.createDirectories(directory);
+                    result = new VoidAuthLegacyImport(store, new VoidAuthPasswordStorage())
+                            .run(legacySource, file);
+                } catch (VoidAuthLegacyImport.ImportConflictException ex) {
+                    currentServer.execute(() -> source.sendFailure(Component.literal(
+                            messages.get("command-import-legacy-conflict",
+                                    Map.of("error", String.valueOf(ex.getMessage()))))));
+                    return;
+                } catch (VoidAuthLegacyImport.InvalidSourceException ex) {
+                    currentServer.execute(() -> source.sendFailure(Component.literal(
+                            messages.get("command-import-source-failed",
+                                    Map.of("source", sourceName,
+                                            "error", String.valueOf(ex.getMessage()))))));
+                    return;
+                } catch (Exception ex) {
+                    currentServer.execute(() -> source.sendFailure(Component.literal(
+                            messages.get("command-import-failed-rollback"))));
+                    return;
+                }
+                VoidAuthLegacyImport.Result outcome = result;
+                currentServer.execute(() -> source.sendSuccess(() -> Component.literal(
+                        messages.get("command-import-legacy-success", Map.of(
+                                "accounts", String.valueOf(outcome.accountsImported()),
+                                "source", sourceName.toLowerCase(java.util.Locale.ROOT),
+                                "skipped", String.valueOf(outcome.rowsSkipped()),
+                                "kept", String.valueOf(outcome.accountsKept())))), false));
             });
         } catch (java.util.concurrent.RejectedExecutionException ex) {
             source.sendFailure(Component.literal(messages.get("authentication-busy")));

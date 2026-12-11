@@ -8,13 +8,13 @@ O VoidAuth existe para resolver um problema específico: servidores que aceitam 
 
 **Use versões recentes de tudo: plugin, servidor e cliente. Isso não é preferência, é requisito de funcionamento e segurança.**
 
-O fluxo principal de autenticação é um diálogo pré-join, disponível em clientes compatíveis. O fallback automático para clientes antigos e um botão para passar do diálogo ao chat ainda não estão implementados.
+O padrão inicial de login é o **chat** (sem menu): quem entra digita `/register` ou `/login` no chat. O diálogo pré-join continua disponível com `authentication.auth-method: form` em clientes compatíveis; nesses clientes, fechar o menu continua pelo chat somente naquela conexão.
 
 O plugin utiliza a API de Dialog e de conexão de configuração do Paper. Servidores desatualizados que não possuem esses métodos não são compatíveis. A verificação premium depende de detalhes do protocolo de login, criptografia e `hasJoined`, que podem mudar entre versões do Minecraft. Por isso, o VoidAuth é compilado contra uma versão específica e precisa ser atualizado junto com o servidor.
 
 Correções de segurança são disponibilizadas nas versões mais recentes, e utilizar um plugin de autenticação desatualizado pode colocar as senhas dos jogadores em risco.
 
-O plugin é compilado contra `paper-api 26.4`, com `api-version: 26.4`. Executá-lo em versões anteriores do Paper não é suportado. A compatibilidade do diálogo com clientes antigos, inclusive usando ViaVersion ou ViaBackwards, não está garantida.
+O plugin é compilado contra `paper-api 26.4`, mas declara `api-version: '26.3'`, então **o mesmo JAR do Paper roda no 26.3 e no 26.4**. O módulo Fabric mira o Minecraft 26.4. A compatibilidade do diálogo com clientes antigos, inclusive usando ViaVersion ou ViaBackwards, não está garantida.
 
 ### Readme feito por IA.
 
@@ -24,6 +24,10 @@ O plugin é compilado contra `paper-api 26.4`, com `api-version: 26.4`. Executá
 - Diálogo pré-join com botões para entrar, registrar e recuperar.
 - Verificação de identidade Mojang no handshake com `online-mode=false`.
 - `/premium` para vincular a conta original e habilitar o auto-login premium por conta.
+- `/elyby` para vincular a conta Ely.by à conta com senha (com o mesmo fluxo de confirmação do `/premium`).
+- Modo `ONLINE_ONLY`: aceita somente contas Ely.by verificadas e contas originais Mojang.
+- Pré-configuração guiada automática na primeira entrada de um operador/admin (sem comando), explicando cada opção antes de perguntar.
+- Prefixo das mensagens de chat personalizável (`mensagens.prefixo-fonte/cor/negrito`), com o separador elevado `»`.
 - Recuperação de senha com TOTP por `/2fa`, com segredo cifrado em AES-GCM. O login normal não solicita o código TOTP: isso ainda não é um segundo fator no login.
 - Hash de senha em Argon2id, com política de senha configurável e lista de senhas bloqueadas.
 - Títulos de tela configuráveis ao entrar e ao registrar.
@@ -31,9 +35,99 @@ O plugin é compilado contra `paper-api 26.4`, com `api-version: 26.4`. Executá
 - Sessão persistente com auto-login e política de vínculo por IP.
 - QR code em mapa para cadastrar um autenticador de recuperação.
 - SQLite local, H2 ou MySQL com HikariCP.
-- Exportação e importação de contas em JSON, além de importadores de outros plugins.
+- Exportação e importação de contas em JSON, além de importadores de AuthMe, nLogin, OpenLogin, LibreLogin e FastLogin (Paper e Fabric).
+- Contagem regressiva do tempo de login na barra de XP enquanto o jogador digita `/login` ou `/register` no chat.
 - Suporte a 20 idiomas, incluindo `pt-BR`.
 - Filtro de log para evitar o vazamento de senhas no console.
+
+## Novidades e tutorial (0.1.6)
+
+### Minecraft 26.4
+
+O Paper é compilado contra a API 26.4, mas declara `api-version: '26.3'`: **o mesmo JAR roda no Paper 26.3 e no 26.4**. O Fabric mira o Minecraft 26.4 (Fabric API 0.169.3+). Mantenha plugin, servidor e cliente atualizados.
+
+### Primeira configuração guiada (sem comando)
+
+Numa instalação nova, o login padrão é o **chat** (sem menu). Na primeira entrada de um **operador ou jogador com `voidauth.admin` já autenticado**, a pré-configuração abre **sozinha, sem nenhum comando digitado**, com o jogador retido no mundo de espera vazio:
+
+1. A tela **confirma o operador/admin** na tela e explica a permissão necessária.
+2. **Cada opção é explicada antes de ser perguntada** — método de login (chat ou menu+chat), modos de identidade, idioma e nome do servidor — com a marca do VoidAuth em branco e as descrições em amarelo.
+3. **Botões são inconfundíveis**: aqua, negrito e sublinhados, um por linha (`▶ [ AUTO ]`). Texto explicativo nunca parece botão; `[ Cancelar ]` fica em vermelho.
+4. Durante o wizard, **os mobs não miram no jogador** (nada de turbas esperando dano ser liberado).
+5. Ao concluir, o plugin executa o **`/voidauth reload` no console sozinho** e só então libera o jogador para o jogo.
+
+O progresso é salvo em `setup-state.properties`: se cair no meio, reconectar (ou reiniciar) retoma de onde parou. Valores já configurados explicitamente nunca são perguntados de novo nem sobrescritos.
+
+### Modos de identidade
+
+| Modo | Comportamento |
+| --- | --- |
+| `AUTO` (ou `MIXED`) | Contas originais entram verificadas; quem não tem conta original registra uma senha. |
+| `OFFLINE_ONLY` | Todos registram e entram com senha. |
+| `ONLINE` | Somente contas originais Mojang (exige `online-mode=true`). |
+| `ONLINE_ONLY` | **Somente contas Ely.by verificadas e contas originais Mojang.** Nomes offline são recusados na entrada. |
+| `NETWORK` (ou `PROXY`) | A verificação acontece no proxy Velocity (redes com vários servidores). |
+
+### Vincular conta Ely.by com `/elyby`
+
+Espelha o `/premium`, para quem tem conta com senha e uma conta Ely.by com o **mesmo nome**:
+
+- Se você já entrou com uma **sessão Ely.by verificada** (ex.: Legacy Launcher), `/elyby` vincula na hora e habilita o auto-login Ely.by.
+- Se você está com a **conta offline (senha)**, rode `/elyby` para solicitar o vínculo e **reconecte com seu cliente Ely.by (mesmo nome) em até 10 minutos** para concluir. `/elyby cancel` cancela a solicitação.
+- Logins Ely.by confirmados exibem **“Ely.by account verified and authenticated”** (com o nome do servidor na frente), em vez da mensagem genérica de conta original.
+- **Nomes são únicos entre todos os tipos de conta** (offline, original e Ely.by, sem diferenciar maiúsculas/minúsculas): ninguém consegue criar uma segunda conta com um nome já usado por outro tipo. No Fabric, sessões Ely.by não são classificadas (limitação conhecida); o vínculo Ely.by funciona no Paper.
+
+### Prefixo das mensagens no chat
+
+Toda mensagem do plugin no chat começa com o nome do servidor (`server-name`) em **branco negrito**, numa **fonte diferente** da fonte padrão do jogo, seguido do separador elevado `»`:
+
+```text
+VoidAuth » autenticação concluída.
+```
+
+O estilo é personalizável no `config.yml` (aplica com `/voidauth reload`):
+
+```yaml
+mensagens:
+  prefixo-fonte: "minecraft:uniform"   # namespace:caminho; vazio = fonte padrão do jogo
+  prefixo-cor: "white"                 # nome de cor do Adventure ou "#RRGGBB"
+  prefixo-negrito: true
+```
+
+### Idioma e comentários do `config.yml`
+
+São 20 idiomas. Mudar `language:` — no YAML ou pelo wizard — **relocaliza os comentários do `config.yml` junto**: no Paper e no Velocity já no `/voidauth reload`; no Fabric, no próximo restart. Todos os valores salvos são preservados (um backup `config.yml.bak-...` é escrito antes), o arquivo continua se chamando `config.yml` e os nomes das variáveis não mudam.
+
+### Contagem regressiva na barra de XP
+
+Enquanto o jogador ainda precisa digitar `/login` ou `/register` no chat, a **barra de XP desce com o tempo restante**: o número do nível é exatamente a quantidade de segundos que faltam até o tempo limite de login acabar. Ao autenticar (ou sair), a experiência real do jogador é restaurada — a contagem nunca consome nem concede XP de verdade.
+
+### Importar contas de outros plugins
+
+Fontes aceitas: `authme`, `nlogin`, `openlogin`, `librelogin`, `fastlogin` (bancos SQLite legados) e `voidauth` (backup JSON do próprio VoidAuth).
+
+```text
+# Paper (console ou admin em jogo) — arquivos em plugins/VoidAuth/imports/
+/voidauth import authme authme.db
+/voidauth import nlogin nlogin.db
+/voidauth export backup.json        # para exports/
+/voidauth import backup.json        # backup JSON exportado
+
+# Fabric (console) — arquivos em config/voidauth/imports/ e exports/
+/voidauth import authme authme.db
+/voidauth import backup.json
+/voidauth export backup.json
+```
+
+No **Velocity** não há banco de contas (elas vivem no backend): digitar `/voidauth import ...` em jogo pelo proxy **encaminha ao backend atual** (Paper/Fabric) e executa lá; no console do proxy, a resposta explica isso.
+
+Garantias da importação:
+
+- **Nunca sobrescreve** uma conta existente: conflito de UUID, nome ou identidade mantém a conta atual intacta e as demais linhas ainda importam.
+- Se algo falhar no meio, **tudo que esta importação criou é desfeito** (rollback).
+- Os jogadores entram com a **mesma senha de antes**: hashes legados (bcrypt, SHA-256/SHA-512/MD5, PBKDF2, AuthMe `$SHA$`, crypt) são reconhecidos e promovidos a Argon2id no primeiro login bem-sucedido. Valor em texto puro/não reconhecido é **quarentenado** — nunca vira senha literal.
+- Contas FastLogin premium são importadas sem senha, vinculadas à identidade original (auto-login premium).
+- O export JSON exige hashes Argon2id: se ainda houver contas legadas não promovidas (que nunca logaram desde o import) ou sem senha (premium), o export é recusado com aviso no console — depois do primeiro login de cada conta, elas são promovidas e o export volta a funcionar.
 
 ## Requisitos
 
@@ -166,7 +260,7 @@ O arquivo `plugins/VoidAuth/config.yml` contém comentários para cada chave. Re
 language: pt-BR
 server-name: VoidAuth   # nome do servidor nas mensagens e telas
 authentication:
-  identity-mode: AUTO   # ONLINE | OFFLINE_ONLY | MIXED | AUTO | NETWORK (ou PROXY)
+  identity-mode: AUTO   # ONLINE | ONLINE_ONLY | OFFLINE_ONLY | MIXED | AUTO | NETWORK (ou PROXY)
   login-timeout-seconds: 45
   rate-limit:
     maximum-failures: 1
@@ -180,6 +274,7 @@ passwords:
 | Modo | Comportamento |
 | --- | --- |
 | `ONLINE` | Somente contas originais, com `online-mode=true`. |
+| `ONLINE_ONLY` | Somente contas Ely.by verificadas e contas originais Mojang; nomes offline recusados. |
 | `OFFLINE_ONLY` | Exige senha de todos os jogadores, passando pelo registro e login. |
 | `MIXED` / `AUTO` | Contas originais entram verificadas; as demais registram uma senha. |
 | `NETWORK` / `PROXY` | Identidade verificada pelo proxy, com forwarding moderno no backend. |
@@ -246,6 +341,7 @@ Crie o banco e o usuário antes de iniciar o servidor: o VoidAuth cria as tabela
 | `/unregister <senha> <senha>` | — | `voidauth.command.unregister` |
 | `/2fa <setup\|confirm\|cancel [player]\|recover>` | `recovery` | — |
 | `/premium` | — | — |
+| `/elyby [cancel]` | — | — |
 | `/forcelogin [pirata\|original\|bedrock] <nick>` | — | `voidauth.impersonate` |
 | `/voidauth <status\|reload\|debug\|admin\|verify\|forcelogin\|delete\|dupeip\|export\|import\|setup [cancel\|choose <valor>]>` | — | `voidauth.admin` |
 | `/voidauth update [download\|authorize\|revoke\|apply]` | - | `voidauth.command.update` |
@@ -275,7 +371,7 @@ Não existe concessão automática de OP ou de `voidauth.admin`. Para autorizar 
 confirme primeiro sua identidade e autenticação, restrinja o acesso inicial ao servidor e conceda
 `voidauth.admin` por um plugin de permissões confiável; como alternativa, o console pode conceder
 OP com `op <nick>`. Em servidor offline, nunca confie apenas no apelido como prova de identidade.
-O assistente de primeira configuração (`/voidauth setup`, também oferecido automaticamente a operadores/admin com identidade comprovada em uma instalação nova sem contas) guía por botões clicáveis no chat — texto livre só para o nome do servidor. Ele pergunta somente os valores que faltam (nome do servidor, idioma, modo de identidade, formulário/chat em `authentication.auth-method`), nunca sobrescreve valores já configurados explicitamente, persiste o progresso em `setup-state.properties` (retomando após reiniciar) e nunca concede OP ou permissões. Em modo offline, um apelido não verificado nunca é confiado: é preciso sessão autenticada ou conta original verificada. Clientes anteriores a 1.21.6, que não abrem o formulário, usam o chat automaticamente naquela conexão.
+O assistente de primeira configuração abre **automaticamente** para o primeiro operador/`voidauth.admin` autenticado numa instalação nova — **sem comando algum** — e guia por botões clicáveis no chat (texto livre só para o nome do servidor), explicando cada opção antes de perguntar e executando o reload final no console sozinho. Ele pergunta somente os valores que faltam (nome do servidor, idioma, modo de identidade, chat/menu+chat em `authentication.auth-method`), nunca sobrescreve valores já configurados explicitamente, persiste o progresso em `setup-state.properties` (retomando após reiniciar) e nunca concede OP ou permissões. Em modo offline, um apelido não verificado nunca é confiado: é preciso sessão autenticada ou conta verificada. Clientes anteriores a 1.21.6, que não abrem o formulário, usam o chat automaticamente naquela conexão.
 
 Todas as permissões abaixo possuem `default: op`:
 
@@ -309,7 +405,7 @@ Exemplo: `plugins/AuthMe/authme.db`
 **4.** Pronto. Vai aparecer:
 
 ```text
-VoidAuth: imported 120 account(s) from authme (0 row(s) skipped).
+VoidAuth » importadas 120 conta(s) de authme, 0 linha(s) ignorada(s), 0 conta(s) existente(s) mantida(s).
 ```
 
 Os jogadores entram com a **mesma senha de antes**.
@@ -332,7 +428,7 @@ Esta versão de desenvolvimento do Paper encerra o servidor ao detectar Floodgat
 
 **O servidor não inicia:** a versão do Paper pode estar abaixo da `api-version` suportada, ou o Floodgate pode estar em um build antigo. Atualize o servidor.
 
-**Cliente antigo não exibe o formulário:** o fallback automático para chat ainda não está implementado. Use um cliente compatível com os diálogos.
+**Cliente antigo não exibe o formulário:** ele usa o chat automaticamente naquela conexão. Para dispensar o formulário para todos, use o padrão `authentication.auth-method: chat`.
 
 **O plugin não inicia com `online-mode=true`:** `AUTO` exige `online-mode=false`; para o modo online, selecione `identity-mode: ONLINE` e reinicie.
 

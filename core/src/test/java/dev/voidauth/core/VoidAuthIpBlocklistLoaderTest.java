@@ -158,6 +158,6 @@ final class VoidAuthIpBlocklistLoaderTest {
             loader.refreshNow();
         }
         assertTrue(logger.messages.stream().anyMatch(m -> m.contains(
-                "VoidAuth: IP blocklist loaded with 1 networks from 1 source(s).")));
+                "VoidAuth » IP blocklist loaded with 1 networks from 1 source(s).")));
     }
 }

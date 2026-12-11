@@ -209,3 +209,15 @@ impersonacao:
 # 模擬票據有效期（秒，10 到 3600）。
 # 一次性、綁定名稱、自動過期。
   validade-segundos: 60
+
+
+# ============================================================
+# 聊天訊息：每行開頭的伺服器名稱前綴樣式。
+# ============================================================
+mensagens:
+  # 前綴字體（命名空間:路徑）。空白 = 遊戲預設字體。
+  prefixo-fonte: "minecraft:uniform"
+  # 前綴顏色：white、black、dark_blue、dark_green、dark_aqua、dark_red、dark_purple、gold、gray、dark_gray、blue、green、aqua、red、light_purple、yellow 或 "#RRGGBB"。
+  prefixo-cor: "white"
+  # 粗體前綴。
+  prefixo-negrito: true

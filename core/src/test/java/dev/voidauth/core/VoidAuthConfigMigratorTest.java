@@ -160,6 +160,37 @@ final class VoidAuthConfigMigratorTest {
         assertEquals(1, backups(directory).size());
     }
 
+    @Test void languageChangeRelocalizesCommentsPreservingValues() throws Exception {
+        var supplier = VoidAuthConfigMigrator.localizedTemplate(directory.resolve("config.yml"),
+                "/config-{lang}.yml", "/config.yml");
+        var first = VoidAuthConfigMigrator.migrate(directory, "0.1.0", supplier, new RecordingLogger());
+        assertEquals(VoidAuthConfigMigrator.Outcome.FRESH_INSTALL, first.outcome());
+        String portuguese = Files.readString(directory.resolve("config.yml"), StandardCharsets.UTF_8);
+        assertFalse(portuguese.contains("VoidAuth - configuration file"), "expected pt-BR comments");
+        // The owner switches the language (and a custom timeout), then the server restarts.
+        String edited = portuguese
+                .replace("language: pt-BR", "language: en")
+                .replace("login-timeout-seconds: 45", "login-timeout-seconds: 90");
+        Files.writeString(directory.resolve("config.yml"), edited, StandardCharsets.UTF_8);
+        var second = VoidAuthConfigMigrator.migrate(directory, "0.1.0", supplier, new RecordingLogger());
+        assertEquals(VoidAuthConfigMigrator.Outcome.MIGRATED, second.outcome());
+        String english = Files.readString(directory.resolve("config.yml"), StandardCharsets.UTF_8);
+        assertTrue(english.contains("VoidAuth - configuration file"), "expected en comments");
+        assertTrue(english.contains("login-timeout-seconds: 90"), "user value must be preserved");
+        assertTrue(english.contains("language: en"), "user language must be preserved");
+    }
+
+    @Test void quotedLanguageStillSelectsTheLocalizedTemplate() throws Exception {
+        Files.writeString(directory.resolve("config.yml"), "language: \"en\"\n", StandardCharsets.UTF_8);
+        var result = VoidAuthConfigMigrator.migrate(directory, "0.1.0",
+                VoidAuthConfigMigrator.localizedTemplate(directory.resolve("config.yml"),
+                        "/config-{lang}.yml", "/config.yml"),
+                new RecordingLogger());
+        assertEquals(VoidAuthConfigMigrator.Outcome.MIGRATED, result.outcome());
+        String text = Files.readString(directory.resolve("config.yml"), StandardCharsets.UTF_8);
+        assertTrue(text.contains("VoidAuth - configuration file"), "expected en comments");
+    }
+
     @Test void missingTemplateLeavesUserConfigUntouchedWithWarning() throws Exception {
         Files.writeString(directory.resolve("config.yml"), OLD_CONFIG);
         RecordingLogger logger = new RecordingLogger();

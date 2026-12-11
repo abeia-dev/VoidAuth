@@ -44,14 +44,14 @@ import net.kyori.adventure.text.Component;
 /** Per-connection Mojang proof for direct mixed login on an offline-mode Paper server. */
 final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
     /** Fallback disconnect texts used until the localized message snapshot is installed. */
-    private static final String MSG_PREMIUM_PROOF = "VoidAuth: this original account requires a valid Microsoft "
+    private static final String MSG_PREMIUM_PROOF = "VoidAuth » this original account requires a valid Microsoft "
             + "session. Connect with your original account.";
-    private static final String MSG_ELYBY_PROOF = "VoidAuth: this Ely.by account requires a valid Ely.by "
+    private static final String MSG_ELYBY_PROOF = "VoidAuth » this Ely.by account requires a valid Ely.by "
             + "session. Connect with your Ely.by account.";
-    private static final String MSG_UNAVAILABLE = "VoidAuth: account verification is temporarily unavailable. "
+    private static final String MSG_UNAVAILABLE = "VoidAuth » account verification is temporarily unavailable. "
             + "Please try again in a moment.";
-    private static final String MSG_REJECTED = "VoidAuth: login rejected.";
-    private static final String MSG_BUSY = "VoidAuth: another login is already in progress.";
+    private static final String MSG_REJECTED = "VoidAuth » login rejected.";
+    private static final String MSG_BUSY = "VoidAuth » another login is already in progress.";
 
     private record Pending(String name, UUID clientUuid, UUID mojangUuid, ClientVersion version,
             VoidAuthLoginChallenge challenge) { }

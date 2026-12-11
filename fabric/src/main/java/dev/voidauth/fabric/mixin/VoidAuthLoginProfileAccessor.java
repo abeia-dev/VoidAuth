@@ -7,5 +7,5 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 
 @Mixin(ServerLoginPacketListenerImpl.class)
 public interface VoidAuthLoginProfileAccessor {
-    @Accessor("authenticatedProfile") GameProfile voidauth$getAuthenticatedProfile();
+    @Accessor("resolvedUserProfile") GameProfile voidauth$getAuthenticatedProfile();
 }

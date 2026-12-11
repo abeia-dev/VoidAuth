@@ -212,3 +212,15 @@ impersonacao:
 # Taklit biletinin geçerlilik süresi, saniye (10 ile 3600 arası).
 # Tek kullanımlık, ada bağlı, kendiliğinden süre dolan.
   validade-segundos: 60
+
+
+# ============================================================
+# Sohbet mesajları: her satırın başındaki sunucu adı önek stili.
+# ============================================================
+mensagens:
+  # Önek yazı tipi (ad alanı:yol). Boş = oyunun varsayılan yazı tipi.
+  prefixo-fonte: "minecraft:uniform"
+  # Önek rengi: white, black, dark_blue, dark_green, dark_aqua, dark_red, dark_purple, gold, gray, dark_gray, blue, green, aqua, red, light_purple, yellow veya "#RRGGBB".
+  prefixo-cor: "white"
+  # Kalın önek.
+  prefixo-negrito: true
