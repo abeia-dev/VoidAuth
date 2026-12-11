@@ -11,6 +11,7 @@ import com.velocitypowered.api.proxy.ProxyServer
 import com.velocitypowered.api.proxy.ServerConnection
 import com.velocitypowered.api.proxy.messages.ChannelMessageSink
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier
+import com.velocitypowered.api.proxy.server.RegisteredServer
 import dev.voidauth.core.VoidAuthMessageResolver
 import dev.voidauth.core.VoidAuthProxyAdmission
 import dev.voidauth.core.VoidAuthProxyProof
@@ -37,7 +38,8 @@ class VoidAuthVelocityProxyBridge(
     private val loginServer: String,
     secret: ByteArray,
     private val logger: Logger,
-    @Volatile private var console: VoidAuthMessageResolver
+    @Volatile private var console: VoidAuthMessageResolver,
+    private val transferTarget: RegisteredServer? = null
 ) {
     private val proof = VoidAuthProxyProof(secret)
     private val gate = VoidAuthProxyAdmission(loginServer)
@@ -123,6 +125,9 @@ class VoidAuthVelocityProxyBridge(
                 "console.velocity.bridge-player-authenticated",
                 java.util.Map.of("player", player.username),
                 "%server_name%: {player} authenticated at the login backend; server transfers unlocked"))
+        val destination = transferTarget ?: return
+        if (!player.isActive || player.currentServer.orElse(null) !== source) return
+        player.createConnectionRequest(destination).connectWithIndication()
     }
 
     /** Keeps the player on the login backend until the backend confirmed the session. */

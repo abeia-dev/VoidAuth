@@ -3,6 +3,7 @@ package dev.voidauth.velocity
 import com.velocitypowered.api.event.connection.LoginEvent
 import com.velocitypowered.api.event.connection.PluginMessageEvent
 import com.velocitypowered.api.event.player.ServerPreConnectEvent
+import com.velocitypowered.api.proxy.ConnectionRequestBuilder
 import com.velocitypowered.api.proxy.Player
 import com.velocitypowered.api.proxy.ProxyServer
 import com.velocitypowered.api.proxy.ServerConnection
@@ -14,6 +15,7 @@ import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.util.Optional
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -35,19 +37,26 @@ class VoidAuthVelocityProxyBridgeTest {
         return T::class.java.cast(value)
     }
 
-    private inner class Fixture {
+    private inner class Fixture(transferAutomatically: Boolean = false) {
         val id: UUID = UUID.randomUUID()
         val key = ByteArray(32) { 7 }
         var connection: ServerConnection? = null
         var challenge: ByteArray? = null
         var disconnected = false
+        val automaticTransfers = mutableListOf<RegisteredServer>()
         val login = server("login")
         val lobby = server("lobby")
-        val player: Player = stub { method, _ ->
+        val player: Player = stub { method, args ->
             when (method) {
                 "getUniqueId" -> id
                 "getUsername" -> "VaTest"
                 "getCurrentServer" -> Optional.ofNullable(connection)
+                "isActive" -> !disconnected
+                "createConnectionRequest" -> stub<ConnectionRequestBuilder> { operation, _ ->
+                    if (operation != "connectWithIndication") return@stub null
+                    automaticTransfers.add(args[0] as RegisteredServer)
+                    CompletableFuture.completedFuture(true)
+                }
                 "disconnect" -> { disconnected = true; null }
                 else -> null
             }
@@ -69,7 +78,8 @@ class VoidAuthVelocityProxyBridgeTest {
             }
         }
         val bridge = VoidAuthVelocityProxyBridge(
-            proxy, "login", key, LoggerFactory.getLogger("bridge-test"), VoidAuthMessageResolver.englishOnly()
+            proxy, "login", key, LoggerFactory.getLogger("bridge-test"), VoidAuthMessageResolver.englishOnly(),
+            if (transferAutomatically) lobby else null
         )
 
         private fun server(name: String): RegisteredServer = stub { method, _ ->
@@ -139,6 +149,23 @@ class VoidAuthVelocityProxyBridgeTest {
         denied.result = ServerPreConnectEvent.ServerResult.denied()
         f.bridge.onServerPreConnect(denied)
         assertFalse(denied.result.isAllowed)
+    }
+
+    @Test
+    fun `an authenticated connection is sent to the lobby exactly once`() {
+        val f = Fixture(transferAutomatically = true)
+        val token = f.start()
+        val response = f.response(token)
+        assertFalse(f.transfer().result.isAllowed)
+        f.bridge.onPluginMessage(PluginMessageEvent(f.player, f.player, VoidAuthVelocityProxyBridge.CHANNEL, response))
+        assertTrue(f.automaticTransfers.isEmpty())
+
+        repeat(2) {
+            f.bridge.onPluginMessage(
+                PluginMessageEvent(f.actualConnection, f.player, VoidAuthVelocityProxyBridge.CHANNEL, response)
+            )
+        }
+        assertEquals(listOf(f.lobby), f.automaticTransfers)
     }
 
     @Test

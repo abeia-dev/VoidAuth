@@ -84,6 +84,7 @@ class VoidAuthCommandHelp(private val console: VoidAuthMessageResolver) {
             "usage-changepass",
             "usage-unregister",
             "usage-2fa",
+            "usage-recovery",
             "usage-logout",
             "usage-premium",
             "usage-forcelogin")

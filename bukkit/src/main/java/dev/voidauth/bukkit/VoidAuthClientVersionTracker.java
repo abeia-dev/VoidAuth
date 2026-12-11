@@ -42,8 +42,9 @@ final class VoidAuthClientVersionTracker extends PacketListenerAbstract {
     }
 
     /** True when the connection is known to support dialogs; an unknown version also returns true. */
-    boolean supportsDialogs(SocketAddress address) {
-        Integer protocol = address == null ? null : versions.get(address);
+    boolean supportsDialogs(SocketAddress address, Integer translatedClientProtocol) {
+        Integer protocol = translatedClientProtocol != null
+                ? translatedClientProtocol : address == null ? null : versions.get(address);
         return protocol == null || protocol >= DIALOG_PROTOCOL;
     }
 }

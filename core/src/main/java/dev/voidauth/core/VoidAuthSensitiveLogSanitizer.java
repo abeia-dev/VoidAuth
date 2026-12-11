@@ -18,12 +18,12 @@ public final class VoidAuthSensitiveLogSanitizer {
 
     private static final String MASK = "***";
 
-    /** A command token at a word boundary: "/label arg1 arg2 ...". Quoted arguments stay whole. */
-    private static final Pattern COMMAND = Pattern.compile(
-            "(?<!\\S)/([A-Za-z0-9_.:-]+)((?:\\s+(?:\"[^\"]*\"|'[^']*'|(?!/)\\S+))*)");
-
-    /** A single argument token inside a command's argument list. */
-    private static final Pattern ARGUMENT = Pattern.compile("\"[^\"]*\"|'[^']*'|(?!/)\\S+");
+    private static final Pattern COMMAND = Pattern.compile("(?<!\\S)/([A-Za-z0-9_.:-]+)");
+    private static final String QUOTED_ARGUMENT = "\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'";
+    private static final Pattern ARGUMENT = Pattern.compile(QUOTED_ARGUMENT + "|(?!/)\\S+");
+    private static final Pattern RECOVERY_ARGUMENT = Pattern.compile(QUOTED_ARGUMENT + "|\\S+");
+    private static final Pattern ARGUMENTS = Pattern.compile("(?:\\h+(?:" + ARGUMENT.pattern() + "))*");
+    private static final Pattern RECOVERY_ARGUMENTS = Pattern.compile("(?:\\h+(?:" + RECOVERY_ARGUMENT.pattern() + "))*");
 
     private VoidAuthSensitiveLogSanitizer() { }
 
@@ -36,24 +36,30 @@ public final class VoidAuthSensitiveLogSanitizer {
     public static String sanitize(String line) {
         if (line == null || line.isEmpty()) return line;
         Matcher matcher = COMMAND.matcher(line);
-        if (!matcher.find()) return line;
         StringBuilder result = new StringBuilder(line.length() + 8);
-        do {
-            String replacement = "/" + matcher.group(1) + maskArguments(matcher.group(1), matcher.group(2));
-            matcher.appendReplacement(result, Matcher.quoteReplacement(replacement));
-        } while (matcher.find());
-        matcher.appendTail(result);
-        return result.toString();
+        int position = 0;
+        while (matcher.find(position)) {
+            String name = commandName(matcher.group(1));
+            boolean recovery = name.equals("recovery");
+            // A recovery password may begin with '/', so its arguments cannot be
+            // split at the next apparent command.
+            Matcher arguments = (recovery ? RECOVERY_ARGUMENTS : ARGUMENTS).matcher(line);
+            arguments.region(matcher.end(), line.length()).lookingAt();
+            result.append(line, position, matcher.end())
+                    .append(maskArguments(name, arguments.group(), recovery ? RECOVERY_ARGUMENT : ARGUMENT));
+            position = arguments.end();
+        }
+        return position == 0 ? line : result.append(line, position, line.length()).toString();
     }
 
-    private static String maskArguments(String label, String args) {
+    private static String maskArguments(String name, String args, Pattern argument) {
         if (args.isEmpty()) return args;
         List<int[]> spans = new ArrayList<>();
-        Matcher tokens = ARGUMENT.matcher(args);
+        Matcher tokens = argument.matcher(args);
         while (tokens.find()) spans.add(new int[] { tokens.start(), tokens.end() });
         if (spans.isEmpty()) return args;
 
-        Set<Integer> secrets = secretIndexes(commandName(label), spans, args);
+        Set<Integer> secrets = secretIndexes(name, spans, args);
         if (secrets.isEmpty()) return args;
 
         StringBuilder masked = new StringBuilder(args.length() + 8);
@@ -90,10 +96,10 @@ public final class VoidAuthSensitiveLogSanitizer {
             case "mudarsenha":
             case "unregister":
             case "unreg":
+            case "recovery":
                 maskAll(secrets, spans.size());
                 break;
             case "2fa":
-            case "recovery":
                 maskRecoveryArguments(secrets, spans, args);
                 break;
             case "voidauth":
@@ -110,7 +116,7 @@ public final class VoidAuthSensitiveLogSanitizer {
         for (int index = 0; index < count; index++) secrets.add(index);
     }
 
-    /** /2fa recover <code> <new-password> <new-password> and /2fa confirm <code>. */
+    /** Redacts confirmation codes and old recovery commands that players might still try. */
     private static void maskRecoveryArguments(Set<Integer> secrets, List<int[]> spans, String args) {
         String sub = argumentText(args, spans.get(0)).toLowerCase(Locale.ROOT);
         if (sub.equals("recover") || sub.equals("confirm")) {

@@ -28,6 +28,8 @@ import dev.voidauth.core.VoidAuthRateLimiter;
 import dev.voidauth.core.VoidAuthRecoveryCrypto;
 import dev.voidauth.core.VoidAuthRecoveryKey;
 import dev.voidauth.core.VoidAuthRecoveryService;
+import dev.voidauth.core.VoidAuthRecoveryCommand;
+import dev.voidauth.core.VoidAuthLoginProtection;
 import dev.voidauth.core.VoidAuthRuntimeConfig;
 import dev.voidauth.core.VoidAuthSessionStore;
 import dev.voidauth.core.VoidAuthStorageConfig;
@@ -99,6 +101,7 @@ public final class VoidAuthFabric implements ModInitializer {
     private final Set<UUID> mixedPremiumSessions = ConcurrentHashMap.newKeySet();
     private VoidAuthRateLimiter limiter;
     private VoidAuthRuntimeConfig.Holder runtimeConfig;
+    private final VoidAuthLoginProtection loginProtection = new VoidAuthLoginProtection();
     private VoidAuthFabricUpdater updater;
     private VoidAuthConnectionLimiter connectionLimiter;
     private final java.util.Map<UUID, UUID> connectionTokens = new ConcurrentHashMap<>();
@@ -164,6 +167,9 @@ public final class VoidAuthFabric implements ModInitializer {
 
     @Override public void onInitialize() {
         instance = this;
+        net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) ->
+                !(entity instanceof net.minecraft.server.level.ServerPlayer player)
+                        || !loginProtection.isProtected(player.getUUID()));
         VoidAuthFabricChatGuard.register(() -> recovery, () -> messages);
         net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback.EVENT.register((dispatcher, registry, environment) -> {
             // Client command tree entries; packets are intercepted before the dispatcher sees the password.
@@ -183,7 +189,7 @@ public final class VoidAuthFabric implements ModInitializer {
                     .then(net.minecraft.commands.Commands.argument("action", greedyString())
                             .executes(context -> 0)));
             dispatcher.register(net.minecraft.commands.Commands.literal("recovery")
-                    .then(net.minecraft.commands.Commands.argument("action", greedyString())
+                    .then(net.minecraft.commands.Commands.argument("credentials", greedyString())
                             .executes(context -> 0)));
             dispatcher.register(net.minecraft.commands.Commands.literal("premium")
                     .executes(context -> activatePremium(context.getSource()))
@@ -292,7 +298,7 @@ public final class VoidAuthFabric implements ModInitializer {
                         new VoidAuthRecoveryCrypto(recoveryKey, new java.security.SecureRandom()),
                         Clock.systemUTC(), new java.security.SecureRandom());
                 autoLogin = new VoidAuthAutoLoginService(accounts, sessions, Clock.systemUTC(), recoveryKey,
-                        runtime.autoLoginOffline());
+                        runtime.autoLoginOffline(), runtime.pirateSessions());
                 Arrays.fill(recoveryKey, (byte) 0);
                 messages = VoidAuthI18n.load(folder);
                 console = VoidAuthMessageResolver.from(messages);
@@ -444,7 +450,7 @@ public final class VoidAuthFabric implements ModInitializer {
                                 handler.disconnect(Component.literal(messages.get("disconnect-prejoin-expired")));
                                 return;
                             }
-                            if (!sessions.authenticate(uuid, address)) {
+                            if (!authenticate(uuid, address)) {
                                 handler.disconnect(Component.literal(messages.get("disconnect-auth-session-expired")));
                                 return;
                             }
@@ -468,7 +474,7 @@ public final class VoidAuthFabric implements ModInitializer {
                             return;
                         }
                         if (automaticPremium) {
-                            if (sessions.authenticate(uuid, address)) {
+                            if (authenticate(uuid, address)) {
                                 handler.player.sendSystemMessage(Component.literal(
                                         messages.get("premium-verified")));
                                 recordLoginIpAsync(uuid, address);
@@ -486,7 +492,7 @@ public final class VoidAuthFabric implements ModInitializer {
                                 if (eligible) server.execute(() -> {
                                     if (connections.get(uuid) == handler && sessions != null
                                             && !sessions.isAuthenticated(uuid)
-                                            && sessions.authenticate(uuid, address)) {
+                                            && authenticate(uuid, address)) {
                                         handler.player.sendSystemMessage(Component.literal(messages.get("login-automatic-ip")));
                                         recordLoginIpAsync(uuid, address);
                                     }
@@ -501,6 +507,7 @@ public final class VoidAuthFabric implements ModInitializer {
             }
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            loginProtection.clear(handler.player.getUUID());
             // An unconfirmed 2FA enrollment must never outlive its session: drop the QR map.
             VoidAuthFabricQrMap.discardEnrollment(handler.player, recovery);
             UUID token = connectionTokens.remove(handler.player.getUUID());
@@ -1137,7 +1144,7 @@ public final class VoidAuthFabric implements ModInitializer {
                         source.sendFailure(Component.literal(messages.get("command-already-authenticated")));
                         return;
                     }
-                    if (!sessions.authenticate(uuid, clientAddress(handler))) {
+                    if (!authenticate(uuid, clientAddress(handler))) {
                         source.sendFailure(Component.literal(messages.get("command-session-expired")));
                         return;
                     }
@@ -1358,16 +1365,23 @@ public final class VoidAuthFabric implements ModInitializer {
         return current != null && current.api != null && current.api.isAuthenticated(playerId);
     }
 
+    private boolean authenticate(UUID uuid, String address) {
+        if (!sessions.authenticate(uuid, address)) return false;
+        loginProtection.start(uuid, runtimeConfig.current().invulnerabilitySeconds());
+        return true;
+    }
+
     /** Called before vanilla parses or logs a password-bearing command packet. */
     public static boolean interceptCommand(ServerGamePacketListenerImpl handler, String raw) {
         VoidAuthFabric current = instance;
         if (raw == null || raw.length() > 512) return true;
         String label = VoidAuthCommandLabel.normalize(raw);
         if (label.equals("login") || label.equals("register")
-                || label.equals("changepassword") || label.equals("unregister") || label.equals("2fa")) {
+                || label.equals("changepassword") || label.equals("unregister")
+                || label.equals("2fa") || label.equals("recovery")) {
             if (current != null && current.server != null)
                 current.server.execute(() -> {
-                    if (label.equals("2fa")) current.processRecovery(handler, raw);
+                    if (label.equals("2fa") || label.equals("recovery")) current.processRecovery(handler, label, raw);
                     else current.processPassword(handler, raw);
                 });
             return true;
@@ -1375,7 +1389,7 @@ public final class VoidAuthFabric implements ModInitializer {
         return current == null || !isAuthenticated(handler.player.getUUID());
     }
 
-    private void processRecovery(ServerGamePacketListenerImpl handler, String raw) {
+    private void processRecovery(ServerGamePacketListenerImpl handler, String label, String raw) {
         UUID uuid = handler.player.getUUID();
         if (connections.get(uuid) != handler || recovery == null || sessions == null) return;
         if (sessions.accountUuid(uuid).isEmpty()) {
@@ -1383,34 +1397,24 @@ public final class VoidAuthFabric implements ModInitializer {
             return;
         }
         String[] parts = raw.split(" ", -1);
-        if (parts.length < 2) {
-            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-usage")));
+        var action = VoidAuthRecoveryCommand.action(label, parts);
+        if (action == null) {
+            handler.player.sendSystemMessage(Component.literal(messages.get(VoidAuthRecoveryCommand.usageKey(label, parts))));
             return;
         }
-        String action = parts[1].toLowerCase(Locale.ROOT);
-        if (action.equals("cancel")) {
-            if (parts.length > 3) {
-                handler.player.sendSystemMessage(Component.literal(messages.get("2fa-invalid-arguments")));
-                return;
-            }
+        if (action == VoidAuthRecoveryCommand.Action.CANCEL) {
             // A pure cleanup: no worker thread, no database, and no login requirement,
             // so a stuck QR map can always be released.
             processEnrollmentCancel(handler, parts.length == 3 ? parts[2] : null);
             return;
         }
-        int expected = action.equals("setup") ? 2 : action.equals("confirm") ? 3
-                : action.equals("recover") ? 5 : -1;
-        if (parts.length != expected) {
-            handler.player.sendSystemMessage(Component.literal(messages.get("2fa-invalid-arguments")));
-            return;
-        }
-        boolean authenticated = sessions.isAuthenticated(uuid);
-        if ((action.equals("recover") && authenticated) || (!action.equals("recover") && !authenticated)) {
-            handler.player.sendSystemMessage(Component.literal(messages.get(action.equals("recover")
+        boolean recovering = action == VoidAuthRecoveryCommand.Action.RECOVER;
+        if (recovering == sessions.isAuthenticated(uuid)) {
+            handler.player.sendSystemMessage(Component.literal(messages.get(recovering
                     ? "2fa-recovery-logged-out" : "2fa-login-required")));
             return;
         }
-        if (action.equals("setup") && !handler.player.getMainHandItem().isEmpty()) {
+        if (action == VoidAuthRecoveryCommand.Action.SETUP && !handler.player.getMainHandItem().isEmpty()) {
             handler.player.sendSystemMessage(Component.literal(messages.get("2fa-map-hand-not-empty")));
             return;
         }
@@ -1418,8 +1422,9 @@ public final class VoidAuthFabric implements ModInitializer {
             handler.player.sendSystemMessage(Component.literal(messages.get("2fa-operation-busy")));
             return;
         }
-        char[][] secrets = new char[Math.max(0, parts.length - 2)][];
-        for (int i = 2; i < parts.length; i++) secrets[i - 2] = parts[i].toCharArray();
+        int firstArgument = recovering ? 1 : 2;
+        char[][] secrets = new char[parts.length - firstArgument][];
+        for (int i = firstArgument; i < parts.length; i++) secrets[i - firstArgument] = parts[i].toCharArray();
         String address = clientAddress(handler);
         VoidAuthRecoveryService service = recovery;
         try {
@@ -1427,10 +1432,10 @@ public final class VoidAuthFabric implements ModInitializer {
                 Object outcome = null;
                 try {
                     outcome = switch (action) {
-                        case "setup" -> service.beginEnrollment(uuid, messages.serverName()).orElse(null);
-                        case "confirm" -> service.confirmEnrollment(uuid, secrets[0], address);
-                        case "recover" -> service.recover(uuid, secrets[0], secrets[1], secrets[2], address);
-                        default -> null;
+                        case SETUP -> service.beginEnrollment(uuid, messages.serverName()).orElse(null);
+                        case CONFIRM -> service.confirmEnrollment(uuid, secrets[0], address);
+                        case RECOVER -> service.recover(uuid, secrets[0], secrets[1], secrets[2], address);
+                        case CANCEL -> null;
                     };
                 } catch (Exception ignored) {
                     // Never show a recovery secret or database error to other players.
@@ -1463,7 +1468,7 @@ public final class VoidAuthFabric implements ModInitializer {
                                             "player", handler.player.getGameProfile().name()),
                                     "Issued authenticator QR map {map} to {player}."));
                         } else if (result == VoidAuthRecoveryService.Result.SUCCESS) {
-                            if (action.equals("confirm")) {
+                            if (action == VoidAuthRecoveryCommand.Action.CONFIRM) {
                                 int removed = VoidAuthFabricQrMap.remove(handler.player);
                                 System.getLogger("VoidAuth").log(System.Logger.Level.INFO, console.resolve(
                                         "console.qrmap.removed-confirmed",
@@ -1471,7 +1476,7 @@ public final class VoidAuthFabric implements ModInitializer {
                                                 "player", handler.player.getGameProfile().name()),
                                         "Removed {count} authenticator QR map(s) for {player} after confirmation"));
                             }
-                            handler.player.sendSystemMessage(Component.literal(messages.get(action.equals("recover")
+                            handler.player.sendSystemMessage(Component.literal(messages.get(recovering
                                     ? "2fa-password-reset" : "2fa-enabled")));
                         } else handler.player.sendSystemMessage(Component.literal(messages.get("2fa-failed")));
                     } finally {
@@ -1508,7 +1513,7 @@ public final class VoidAuthFabric implements ModInitializer {
         }
         if (!requester.createCommandSourceStack().permissions().hasPermission(
                 net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN)) {
-            requester.sendSystemMessage(Component.literal(messages.get("2fa-usage")));
+            requester.sendSystemMessage(Component.literal(messages.get("usage-2fa")));
             return;
         }
         net.minecraft.server.level.ServerPlayer target =
@@ -1620,7 +1625,7 @@ public final class VoidAuthFabric implements ModInitializer {
                                 handler.disconnect(Component.literal(messages.get("account-removed")));
                             } else if (action.equals("changepassword")) {
                                 handler.player.sendSystemMessage(Component.literal(messages.get("password-changed")));
-                            } else if (sessions.authenticate(uuid, address)) {
+                            } else if (authenticate(uuid, address)) {
                                 handler.player.sendSystemMessage(Component.literal(messages.get("authenticated")));
                                 recordLoginIpAsync(uuid, address);
                                 var proof = autoLogin.capture(uuid, address).orElse(null);

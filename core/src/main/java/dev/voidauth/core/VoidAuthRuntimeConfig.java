@@ -25,6 +25,8 @@ import java.util.regex.Pattern;
  *   <li>{@code authentication.login-timeout-seconds}</li>
  *   <li>{@code authentication.success-sound}</li>
  *   <li>{@code authentication.auto-login-offline}</li>
+ *   <li>{@code authentication.waiting-world}</li>
+ *   <li>{@code authentication.invulnerability-seconds}</li>
  *   <li>{@code authentication.rate-limit.maximum-failures}</li>
  *   <li>{@code authentication.rate-limit.window-seconds}</li>
  *   <li>{@code authentication.rate-limit.cooldown-seconds}</li>
@@ -34,12 +36,14 @@ import java.util.regex.Pattern;
  */
 public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound,
         int maximumFailures, int windowSeconds, int cooldownSeconds, int maximumPerIp,
-        boolean autoLoginOffline, boolean pirateSessions) {
+        boolean autoLoginOffline, boolean pirateSessions, boolean waitingWorld, int invulnerabilitySeconds) {
 
     public static final int DEFAULT_LOGIN_TIMEOUT_SECONDS = 45;
     public static final String DEFAULT_SUCCESS_SOUND = "minecraft:entity.player.levelup";
     public static final boolean DEFAULT_AUTO_LOGIN_OFFLINE = true;
     public static final boolean DEFAULT_PIRATE_SESSIONS = true;
+    public static final boolean DEFAULT_WAITING_WORLD = true;
+    public static final int DEFAULT_INVULNERABILITY_SECONDS = 3;
     public static final int DEFAULT_MAXIMUM_FAILURES = 1;
     public static final int DEFAULT_WINDOW_SECONDS = 300;
     public static final int DEFAULT_COOLDOWN_SECONDS = 1;
@@ -78,6 +82,13 @@ public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound
                 maximumPerIp, autoLoginOffline, DEFAULT_PIRATE_SESSIONS);
     }
 
+    public VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound,
+            int maximumFailures, int windowSeconds, int cooldownSeconds, int maximumPerIp,
+            boolean autoLoginOffline, boolean pirateSessions) {
+        this(loginTimeoutSeconds, successSound, maximumFailures, windowSeconds, cooldownSeconds,
+                maximumPerIp, autoLoginOffline, pirateSessions, DEFAULT_WAITING_WORLD, DEFAULT_INVULNERABILITY_SECONDS);
+    }
+
     public VoidAuthRuntimeConfig {
         if (loginTimeoutSeconds < MIN_LOGIN_TIMEOUT_SECONDS || loginTimeoutSeconds > MAX_LOGIN_TIMEOUT_SECONDS) {
             throw new IllegalArgumentException("login timeout must be between " + MIN_LOGIN_TIMEOUT_SECONDS
@@ -99,6 +110,9 @@ public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound
         if (maximumPerIp < MIN_MAXIMUM_PER_IP || maximumPerIp > MAX_MAXIMUM_PER_IP) {
             throw new IllegalArgumentException("maximum connections per ip must be between " + MIN_MAXIMUM_PER_IP
                     + " and " + MAX_MAXIMUM_PER_IP);
+        }
+        if (invulnerabilitySeconds < 0 || invulnerabilitySeconds > 3600) {
+            throw new IllegalArgumentException("authentication.invulnerability-seconds must be between 0 and 3600");
         }
     }
 
@@ -132,6 +146,10 @@ public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound
                 "authentication.success-sound");
         boolean autoLoginOffline = readBoolean(authentication, "auto-login-offline",
                 DEFAULT_AUTO_LOGIN_OFFLINE, "authentication.auto-login-offline");
+        boolean waitingWorld = readBoolean(authentication, "waiting-world",
+                DEFAULT_WAITING_WORLD, "authentication.waiting-world");
+        int invulnerabilitySeconds = readInt(authentication, "invulnerability-seconds",
+                DEFAULT_INVULNERABILITY_SECONDS, "authentication.invulnerability-seconds");
         // Fail-safe by design: a missing, non-mapping or non-boolean value keeps pirate sessions
         // enabled, so a broken config can never silently lock players out of automatic login.
         JsonNode sessoes = root.path("sessoes");
@@ -148,7 +166,7 @@ public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound
 
         try {
             return new VoidAuthRuntimeConfig(loginTimeout, sound, maximumFailures, window, cooldown,
-                    maximumPerIp, autoLoginOffline, pirateSessions);
+                    maximumPerIp, autoLoginOffline, pirateSessions, waitingWorld, invulnerabilitySeconds);
         } catch (IllegalArgumentException ex) {
             throw new IOException("Invalid VoidAuth runtime configuration: " + ex.getMessage(), ex);
         }

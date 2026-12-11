@@ -116,10 +116,21 @@ Uma rede com login e lobby precisa do componente nos dois lados.
    ou a configuração não puder ser lida, o Velocity bloqueia conexões aos backends em vez de
    liberar a rede. O Paper de login também exige um segredo válido e o modo `PROXY`.
 
+O `plugins/voidauth/config.yml` vem comentado em português. Ao atualizar a partir de um
+arquivo reduzido, o VoidAuth adiciona as opções e os comentários do modelo, mantém os
+valores existentes e salva um backup na pasta do plugin.
+
+| Opção no Velocity | Efeito |
+| --- | --- |
+| `identity.mode` | `MIXED` aceita contas originais e nomes sem conta Mojang; `ONLINE` exige sessão Mojang válida de todo jogador. |
+| `identity.max-parallel-lookups` | Limite de consultas simultâneas à Mojang em `MIXED` (1–64, padrão 8). |
+| `proxy.auto-transfer-server` | Com a ponte ativa, transfere após autenticar. `AUTO` usa o servidor `lobby` se registrado; informe outro nome ou use `''` para transferência manual. |
+| `proxy.ponte.retry-interval-seconds` | Intervalo entre tentativas de confirmar a sessão no Paper (1–10 s, padrão 2). |
+
 No proxy, `/voidauth help`, `status`, `reload` e `update` são comandos administrativos.
 O console pode executá-los; jogadores precisam de `voidauth.admin` **no proxy** e de uma
 sessão confirmada pela ponte. A atualização também exige `voidauth.command.update`. O reload
-aplica mensagens e atualização; alterações da ponte exigem reiniciar, para não perder a
+aplica mensagens e atualização; alterações de identidade e da ponte exigem reiniciar, para não perder a
 segurança das sessões ativas. O Velocity usa verificação Mojang; Ely.by no proxy não é
 suportado. Subcomandos exclusivos do Paper, como `/voidauth import` e `/voidauth setup`,
 digitados em jogo são encaminhados ao backend atual; os que aceitam console também podem ser
@@ -180,7 +191,7 @@ Outras seções relevantes incluem `titles.*`, `elyby` e `anti-abuso`.
 O plugin checa a release mais recente no GitHub a cada inicialização e, se houver novidade, avisa no console:
 
 `	ext
-[VoidAuth] Update available: 0.1.3 - https://github.com/abeia-dev/VoidAuth/releases/tag/v0.1.3
+[VoidAuth] Update available: 0.1.4 - https://github.com/abeia-dev/VoidAuth/releases/tag/v0.1.4
 `
 
 Só é baixado automaticamente depois que o dono autoriza:
@@ -241,9 +252,20 @@ Crie o banco e o usuário antes de iniciar o servidor: o VoidAuth cria as tabela
 
 ### Recuperação de senha com autenticador
 
-Depois de cadastrar e confirmar um autenticador, uma sessão elegível **ainda não autenticada que já esteja no jogo** pode usar `/2fa recover <código> <nova-senha> <nova-senha>`. O VoidAuth intercepta esse comando antes do processamento normal; não envie o código ou as senhas em uma mensagem comum. Plugins ou proxies de terceiros podem observar os pacotes ou comandos, então só use componentes confiáveis. Após a troca, é necessário entrar com `/login` e a nova senha. Há limite de tentativas e um código já utilizado não pode ser repetido.
+Use `/2fa setup`, `/2fa confirm <código>` e `/2fa cancel` para configurar o autenticador. Depois de confirmar um autenticador, uma sessão elegível **ainda não autenticada que já esteja no jogo** pode usar `/recovery <código> <nova-senha> <confirmação>`. O VoidAuth intercepta esse comando antes do processamento normal; não envie o código ou as senhas em uma mensagem comum. Plugins ou proxies de terceiros podem observar os pacotes ou comandos, então só use componentes confiáveis. Após a troca, é necessário entrar com `/login` e a nova senha. Há limite de tentativas e um código já utilizado não pode ser repetido.
 
 Se o jogador estiver retido no formulário pré-join, ele ainda não pode enviar esse comando em jogo; utilize o botão de recuperação do próprio formulário. O botão **Fechar menu** fecha o formulário e permite continuar pelo chat (`/login`, `/register`) **somente naquela conexão** — ao reconectar, o formulário volta se o modo configurado for `form`. Fechar o formulário nunca autentica o jogador nem levanta restrições. O autenticador deve continuar acessível: esse recurso **não** recupera um autenticador perdido.
+
+No Paper sem um servidor de login dedicado, `authentication.waiting-world: true` (opcional) seleciona um mundo
+de espera vazio — sem nenhum bloco, o jogador fica parado no ar — ainda na configuração da conexão. Assim, quem fechar o formulário vê o mundo de espera
+em vez dos blocos e coordenadas da base. Após autenticar, o jogador volta à posição de jogo salva.
+A ponte ativa em um Paper de login dedicado continua usando o servidor de login até o Velocity
+confirmar a sessão.
+
+`authentication.invulnerability-seconds` controla a imunidade a dano depois da autenticação no
+Paper e Fabric. O padrão é 3 segundos; use `0` para desativar. Para contas offline voltarem sem
+digitar a senha por até 24 horas no mesmo IP, mantenha `sessoes.piratas` e
+`authentication.auto-login-offline` habilitados. Trocas de senha invalidam a confiança existente.
 
 Para novos cadastros, o nome do emissor do QR usa `server-name`. No Paper, recarregue a configuração após alterá-lo; no Fabric, reinicie. Autenticadores já cadastrados não são renomeados automaticamente. O formato Key URI proíbe `:` dentro do emissor e da conta (o separador do rótulo pode ser `:` ou `%3A`, e um autenticador pode decodificar `%3A` de volta como separador); portanto `:` é substituído deterministicamente por `-`, com aviso no console, preservando um nome reconhecível nas duas partes do rótulo, que permanecem idênticas. Nomes longos demais são encurtados em um limite de caractere seguro, com reticências (`…`) marcando o corte, para caber no mapa de 128×128 — as duas partes do rótulo continuam idênticas. Apenas nomes que não podem ser exibidos com segurança em um autenticador (vazios, com caracteres de controle ou invisíveis) usam `VoidAuth` como emissor, e nesse caso um aviso é registrado no console do servidor.
 

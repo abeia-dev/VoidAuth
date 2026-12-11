@@ -5,24 +5,28 @@ plugins {
 allprojects {
     tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8" }
     group = "dev.voidauth"
-    version = "0.1.3"
+    version = "0.1.4"
     repositories { mavenCentral() }
 }
 
-// Buildship/JDT sees Java sources but does not always put Kotlin output on the
-// Eclipse classpath. Expose it so Java files can resolve Kotlin declarations in
-// this mixed-language build (including the core project used by other modules).
+// Buildship imports the Eclipse dependency model; JDT does not compile Kotlin
+// sources from a referenced Java project. Add the compiled Kotlin folders to
+// the IDE model without adding them to the Gradle compile/runtime classpaths.
 subprojects {
-    pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+    pluginManager.withPlugin("java") {
         apply(plugin = "eclipse")
+        val eclipseKotlin = configurations.create("eclipseKotlin") {
+            isCanBeConsumed = false
+        }
+        pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+            dependencies.add(eclipseKotlin.name, files(layout.buildDirectory.dir("classes/kotlin/main")))
+        }
+        if (path != ":core") {
+            val coreOutput = rootProject.project(":core").layout.buildDirectory.dir("classes/kotlin/main")
+            dependencies.add(eclipseKotlin.name, files(coreOutput))
+        }
         extensions.configure<org.gradle.plugins.ide.eclipse.model.EclipseModel> {
-            classpath.file.whenMerged(org.gradle.api.Action<org.gradle.plugins.ide.eclipse.model.Classpath> {
-                val kotlinOutput = file("build/classes/kotlin/main")
-                val reference = fileReference(kotlinOutput)
-                if (entries.none { it is org.gradle.plugins.ide.eclipse.model.Library && it.path == reference.path }) {
-                    entries.add(org.gradle.plugins.ide.eclipse.model.Library(reference))
-                }
-            })
+            classpath.plusConfigurations.add(eclipseKotlin)
         }
     }
 }

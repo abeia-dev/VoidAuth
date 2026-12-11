@@ -27,7 +27,7 @@ class VoidAuthProxyAdmission(private val loginBackend: String) {
     }
 
     /**
-     * Accepts only a signed notification from the actual login backend connection.
+     * Returns true on the first valid signed notification for this connection.
      * The caller must derive [backend] from the proxy's connection object, not the payload.
      */
     fun authenticated(
@@ -41,7 +41,7 @@ class VoidAuthProxyAdmission(private val loginBackend: String) {
         if (!verifier.verify(player, token, backend, proof)) return false
         var accepted = false
         sessions.computeIfPresent(player) { _, session ->
-            if (session.token == token) {
+            if (session.token == token && !session.authenticated) {
                 accepted = true
                 session.copy(authenticated = true)
             } else {

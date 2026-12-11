@@ -13,20 +13,18 @@ import com.velocitypowered.api.plugin.Plugin;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.Player;
+import dev.voidauth.core.VoidAuthConfigMigrator;
 import dev.voidauth.core.VoidAuthCommandHelp;
 import dev.voidauth.core.VoidAuthI18n;
 import dev.voidauth.core.VoidAuthMessageResolver;
 import dev.voidauth.core.VoidAuthMojangDirectVerifier;
 import dev.voidauth.core.VoidAuthProxyBridgeConfig;
 import dev.voidauth.core.VoidAuthProfileVerifier;
-import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.Semaphore;
 import net.kyori.adventure.text.Component;
 import org.slf4j.Logger;
 
@@ -37,9 +35,9 @@ public final class VoidAuthVelocityPlugin {
     private final ProxyServer proxy;
     private final Logger logger;
     private final Path dataDirectory;
-    /** Provider-aware verifier (Mojang or Ely.by); built on initialize from the configuration. */
+    /** Mojang profile lookup for the mixed identity mode. */
     private volatile VoidAuthProfileVerifier verifier;
-    private final Semaphore lookups = new Semaphore(8);
+    private volatile VoidAuthVelocitySettings settings;
     /** Background GitHub update checker; never part of the login flow. Null when it failed to start. */
     private VoidAuthVelocityUpdater updater;
     /** Resolves translated console lines; English-only when the language bundle cannot be loaded. */
@@ -68,11 +66,8 @@ public final class VoidAuthVelocityPlugin {
             logger.error("VoidAuth could not install its password log filter; backend connections "
                     + "are blocked to prevent exposing credentials.", t);
         }
-        try {
-            saveDefaultConfig();
-        } catch (Throwable t) {
-            logger.warn("VoidAuth could not write the default config.yml; built-in defaults apply.", t);
-        }
+        Path configFile = dataDirectory.resolve("config.yml");
+        if (Files.notExists(configFile)) migrateConfig();
         try {
             console = VoidAuthMessageResolver.from(VoidAuthI18n.load(dataDirectory));
         } catch (Throwable ignored) {
@@ -81,10 +76,28 @@ public final class VoidAuthVelocityPlugin {
         bridgeGuard.updateMessages(console);
         // Velocity's online-mode proof uses Mojang; do not classify Ely.by accounts
         // until the proxy can verify their sessions with the correct provider.
-        verifier = new VoidAuthMojangDirectVerifier(Clock.systemUTC());
-        logger.info(console.resolve("console.velocity.mixed-active",
-                java.util.Map.of("onlineMode", String.valueOf(proxy.getConfiguration().isOnlineMode())),
-                "VoidAuth mixed identity selection active; proxy online-mode={onlineMode}"));
+        try {
+            VoidAuthVelocitySettings configured = VoidAuthVelocitySettings.load(configFile);
+            if (configured.getIdentityMode() == VoidAuthVelocitySettings.IdentityMode.MIXED) {
+                verifier = new VoidAuthMojangDirectVerifier(Clock.systemUTC());
+                logger.info(console.resolve("console.velocity.mixed-active",
+                        java.util.Map.of("onlineMode", String.valueOf(proxy.getConfiguration().isOnlineMode())),
+                        "VoidAuth mixed identity selection active; proxy online-mode={onlineMode}"));
+            } else {
+                logger.info("VoidAuth identity.mode=ONLINE; Velocity requires a Mojang session for every login.");
+            }
+            settings = configured;
+        } catch (IllegalArgumentException ex) {
+            logger.error("VoidAuth could not load its Velocity settings; login is blocked. {}", ex.getMessage());
+        }
+        registerCommand();
+        if (logFilter != null && settings != null) {
+            startProxyBridge(configFile, settings);
+        } else {
+            bridgeStatus = settings == null
+                    ? "ERROR (invalid config.yml; logins blocked)"
+                    : "ERROR (password log protection unavailable; backend connections blocked)";
+        }
         try {
             Path pluginsDir = dataDirectory.getParent() != null ? dataDirectory.getParent() : dataDirectory;
             updater = VoidAuthVelocityUpdater.start(dataDirectory, pluginsDir, PluginVersion.VERSION, slf4jLogger(),
@@ -94,27 +107,12 @@ public final class VoidAuthVelocityPlugin {
             logger.warn(console.resolve("console.update.checker-start-failed-velocity",
                     "VoidAuth update checker could not start (updates disabled, proxy unaffected)"), t);
         }
-        registerCommand();
-        if (logFilter != null) {
-            startProxyBridge();
-        } else {
-            bridgeStatus = "ERROR (password log protection unavailable; backend connections blocked)";
-        }
     }
 
-    /**
-     * Copies the bundled {@code velocity-default-config.yml} to {@code config.yml} in the plugin
-     * data folder on the first start, so the language, the server name, the update checker and
-     * the proxy bridge are configured in a real file instead of only environment variables.
-     */
-    private void saveDefaultConfig() throws IOException {
-        Path target = dataDirectory.resolve("config.yml");
-        if (Files.exists(target)) return;
-        Files.createDirectories(dataDirectory);
-        try (InputStream in = VoidAuthVelocityPlugin.class.getResourceAsStream("/velocity-default-config.yml")) {
-            if (in == null) throw new IOException("Bundled velocity-default-config.yml is missing");
-            Files.copy(in, target);
-        }
+    private void migrateConfig() {
+        VoidAuthConfigMigrator.migrate(dataDirectory, PluginVersion.VERSION,
+                () -> VoidAuthVelocityPlugin.class.getResourceAsStream("/velocity-default-config.yml"),
+                slf4jLogger(), console);
     }
 
     /**
@@ -122,10 +120,13 @@ public final class VoidAuthVelocityPlugin {
      * session. Invalid settings keep the guard closed instead of silently permitting transfers.
      * The legacy environment variables can override the YAML values.
      */
-    private void startProxyBridge() {
+    private void startProxyBridge(Path configFile, VoidAuthVelocitySettings configured) {
         try {
             VoidAuthProxyBridgeConfig config = VoidAuthProxyBridgeConfig.load(
-                    dataDirectory.resolve("config.yml"), dataDirectory, System.getenv());
+                    configFile, dataDirectory, System.getenv());
+            // Validate the old file before migration so a malformed bridge cannot be
+            // replaced by the template's disabled default.
+            migrateConfig();
             if (!config.enabled()) {
                 bridgeStatus = "disabled (server transfers are not protected by VoidAuth)";
                 logger.warn("VoidAuth proxy bridge is disabled; server transfers are not protected by VoidAuth.");
@@ -135,9 +136,10 @@ public final class VoidAuthVelocityPlugin {
             String backend = config.loginServer();
             if (proxy.getServer(backend).isEmpty())
                 throw new IllegalArgumentException("The configured login server is not registered in Velocity");
+            var destination = configured.transferTarget(proxy, backend);
             byte[] key = config.secret();
             try {
-                proxyBridge = new VoidAuthVelocityProxyBridge(proxy, backend, key, logger, console);
+                proxyBridge = new VoidAuthVelocityProxyBridge(proxy, backend, key, logger, console, destination);
                 proxy.getEventManager().register(this, proxyBridge);
                 // Velocity only delivers plugin messages of channels it knows, so the bridge
                 // channel has to be registered before the backend can answer the challenge.
@@ -149,12 +151,14 @@ public final class VoidAuthVelocityPlugin {
                         logger.warn(console.resolve("console.velocity.bridge-challenge-failed",
                                 "%server_name%: the proxy bridge could not repeat the challenge."), t);
                     }
-                }).repeat(2, java.util.concurrent.TimeUnit.SECONDS).schedule();
+                }).repeat(configured.getBridgeRetrySeconds(), java.util.concurrent.TimeUnit.SECONDS).schedule();
                 logger.info(console.resolve("console.velocity.bridge-active",
                         java.util.Map.of("backend", backend),
                         "%server_name%: experimental proxy bridge active; transfers are locked behind "
                                 + "the login backend '{backend}'."));
                 bridgeStatus = "active; login server: " + backend;
+                if (destination != null)
+                    bridgeStatus += "; automatic destination: " + destination.getServerInfo().getName();
                 bridgeGuard.open();
             } finally {
                 Arrays.fill(key, (byte) 0);
@@ -200,8 +204,16 @@ public final class VoidAuthVelocityPlugin {
                     sendUsage(invocation, "/voidauth status");
                     return;
                 }
+                VoidAuthVelocitySettings current = settings;
+                String identity = current != null && current.getIdentityMode() == VoidAuthVelocitySettings.IdentityMode.ONLINE
+                        ? "Mojang online only" : "Mojang mixed";
+                if (current == null && !bridgeStatus.equals("starting")) identity = "unavailable";
                 invocation.source().sendMessage(Component.text("VoidAuth " + PluginVersion.VERSION
-                        + " | identity: Mojang mixed | bridge: " + bridgeStatus));
+                        + " | identity: " + identity + " | bridge: " + bridgeStatus));
+                if (current != null) {
+                    invocation.source().sendMessage(Component.text("Profile lookup limit: " + current.getMaxParallelLookups()
+                            + " | bridge retry interval: " + current.getBridgeRetrySeconds() + "s"));
+                }
                 invocation.source().sendMessage(Component.text("Proxy players: " + proxy.getPlayerCount()
                         + " | proxy online-mode: " + proxy.getConfiguration().isOnlineMode()));
                 return;
@@ -289,7 +301,7 @@ public final class VoidAuthVelocityPlugin {
                     logger.warn("VoidAuth could not close the previous update checker.", ex);
                 }
             }
-            return "VoidAuth: messages and update settings reloaded. Bridge changes require a proxy restart.";
+            return "VoidAuth: messages and update settings reloaded. Identity and bridge changes require a proxy restart.";
         } catch (Exception ex) {
             logger.warn("VoidAuth could not reload messages or update settings; previous settings retained.", ex);
             return "VoidAuth: reload failed; previous settings retained. Check the proxy console.";
@@ -345,11 +357,17 @@ public final class VoidAuthVelocityPlugin {
     @Subscribe(priority = 100) public EventTask onPreLogin(PreLoginEvent event) {
         return EventTask.async(() -> {
             if (!event.getResult().isAllowed()) return;
-            VoidAuthProfileVerifier currentVerifier = verifier;
-            if (currentVerifier == null) {
+            VoidAuthVelocitySettings current = settings;
+            if (current == null) {
                 deny(event);
                 return;
             }
+            if (current.getIdentityMode() == VoidAuthVelocitySettings.IdentityMode.ONLINE) {
+                event.setResult(PreLoginEvent.PreLoginComponentResult.forceOnlineMode());
+                return;
+            }
+            VoidAuthProfileVerifier currentVerifier = verifier;
+            var lookups = current.getLookups();
             if (!lookups.tryAcquire()) {
                 event.setResult(PreLoginEvent.PreLoginComponentResult.denied(
                         Component.text("VoidAuth: account verification is busy. Try again shortly.")));

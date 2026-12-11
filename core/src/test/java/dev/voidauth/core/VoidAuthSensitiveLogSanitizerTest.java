@@ -42,8 +42,10 @@ final class VoidAuthSensitiveLogSanitizerTest {
     @Test void masks2faRecoveryCodeAndNewPasswords() {
         assertEquals("/2fa recover *** *** ***",
                 VoidAuthSensitiveLogSanitizer.sanitize("/2fa recover 123456 newpass newpass"));
-        assertEquals("/recovery recover *** *** ***",
+        assertEquals("/recovery *** *** *** ***",
                 VoidAuthSensitiveLogSanitizer.sanitize("/recovery recover 123456 newpass newpass"));
+        assertEquals("/voidauth:recovery *** *** ***",
+                VoidAuthSensitiveLogSanitizer.sanitize("/voidauth:recovery 123456 /newpass /newpass"));
         assertEquals("/2fa confirm ***",
                 VoidAuthSensitiveLogSanitizer.sanitize("/2fa confirm 123456"));
     }

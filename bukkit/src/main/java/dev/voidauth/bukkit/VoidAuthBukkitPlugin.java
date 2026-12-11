@@ -43,6 +43,8 @@ import dev.voidauth.core.VoidAuthRateLimiter;
 import dev.voidauth.core.VoidAuthRecoveryCrypto;
 import dev.voidauth.core.VoidAuthRecoveryKey;
 import dev.voidauth.core.VoidAuthRecoveryService;
+import dev.voidauth.core.VoidAuthRecoveryCommand;
+import dev.voidauth.core.VoidAuthLoginProtection;
 import dev.voidauth.core.VoidAuthRuntimeConfig;
 import dev.voidauth.core.VoidAuthSetupWizard;
 import dev.voidauth.core.VoidAuthSessionStore;
@@ -213,6 +215,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private VoidAuthSetupWizard setupWizard;
     private boolean freshInstallAtStartup;
     private volatile boolean chatAuthentication;
+    private VoidAuthViaClientProtocol viaClientProtocol;
+    private VoidAuthPaperWaitingWorld waitingWorld;
+    private final VoidAuthLoginProtection loginProtection = new VoidAuthLoginProtection();
     /** Handshake protocol versions per address, for the old-client chat fallback. */
     private VoidAuthClientVersionTracker clientVersions;
     /** Anti-abuse subsystem: per-address limits and the VPN blocklist. Null when it failed to start. */
@@ -322,7 +327,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     new VoidAuthRecoveryCrypto(recoveryKey, new SecureRandom()),
                     Clock.systemUTC(), new SecureRandom());
             autoLogin = new VoidAuthAutoLoginService(accounts, sessions, Clock.systemUTC(), recoveryKey,
-                    runtime.autoLoginOffline());
+                    runtime.autoLoginOffline(), runtime.pirateSessions());
             Arrays.fill(recoveryKey, (byte) 0);
             startAntiAbuse();
             messages = VoidAuthMessages.load(this);
@@ -346,6 +351,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     Arrays.fill(secret, (byte) 0);
                 }
             }
+            waitingWorld = VoidAuthPaperWaitingWorld.start(this, runtime.waitingWorld() && proxyBridge == null,
+                    this::pending, () -> messageComponent(messages.get("auth-unavailable")));
+            viaClientProtocol = VoidAuthViaClientProtocol.load(getServer().getPluginManager());
             startUpdateChecker();
             PacketEvents.getAPI().init();
             Bukkit.getPluginManager().registerEvents(new VoidAuthPendingGuardListener(this::pending), this);
@@ -522,7 +530,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         if (command.getName().equalsIgnoreCase("2fa") && args.length == 1) {
             String prefix = args[0].toLowerCase(Locale.ROOT);
-            return List.of("setup", "confirm", "recover", "cancel").stream()
+            return List.of("setup", "confirm", "cancel").stream()
                     .filter(option -> option.startsWith(prefix)).toList();
         }
         if (command.getName().equalsIgnoreCase("2fa") && args.length == 2
@@ -623,7 +631,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
 
     /** True when the client can render Paper dialogs (1.21.6+); unknown versions keep the form. */
     private boolean dialogSupported(PlayerConfigurationConnection connection) {
-        return clientVersions == null || clientVersions.supportsDialogs(connection.getAddress());
+        Integer originalProtocol = viaClientProtocol == null ? null : viaClientProtocol.get(connection.getProfile().getId());
+        return clientVersions == null || clientVersions.supportsDialogs(connection.getAddress(), originalProtocol);
     }
 
     /**
@@ -668,7 +677,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             case "register" -> PERMISSION_REGISTER;
             case "changepassword" -> PERMISSION_CHANGE_PASSWORD;
             case "unregister" -> PERMISSION_UNREGISTER;
-            case "2fa" -> PERMISSION_TWO_FACTOR;
+            case "2fa", "recovery" -> PERMISSION_TWO_FACTOR;
             default -> null;
         };
     }
@@ -913,6 +922,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 premiumLogin.messages(newMessages);
                 runtimeConfig.update(runtime);
                 autoLogin.setAutoLoginOffline(runtime.autoLoginOffline());
+                autoLogin.setPirateSessions(runtime.pirateSessions());
                 loginTimeoutSeconds = runtime.loginTimeoutSeconds();
                 successSound = resolveSuccessSoundOrDefault(runtime.successSound());
                 limiter = runtime.newRateLimiter(Clock.systemUTC());
@@ -1452,7 +1462,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     }
 
     private void forceOrImpersonate(CommandSender sender, String[] args) {
-        // Typed variants: /forcelogin pirata|original|bedrock <nick> — explicit IdentityKind.
+        // Typed variants: /forcelogin pirata|original|bedrock <nick> â€” explicit IdentityKind.
         if (args.length == 2) {
             var explicitKind = VoidAuthImpersonationTargets.parseKind(args[0]);
             if (explicitKind != null) {
@@ -1920,12 +1930,11 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                         .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
                         .isPresent();
             }
-            // Chat mode comes from the config, or from an old client (pre-1.21.6) that cannot
-            // render the dialog: this connection then authenticates through chat commands.
-            // Closing the form never authenticates; reconnecting shows the form again when the
-            // configured mode is form.
-            boolean chatForConnection = chatAuthentication || !dialogSupported(connection);
-            if (chatForConnection && impersonation == null && !original) return;
+            // Always show the form first when the client can render dialogs (1.21.6+).
+            // The "Close menu" button switches to chat for this connection only.
+            // Old clients that cannot render dialogs authenticate through chat commands.
+            boolean dialog = dialogSupported(connection);
+            if (!dialog && impersonation == null && !original) return;
             boolean canClose = impersonation == null && !original;
             attempt = new PreJoinAttempt(connection, accountUuid, name, address, registered, original,
                     identityKind, canClose && registered && recoveryEnrolled(accountUuid), canClose);
@@ -1946,7 +1955,6 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 if (remaining <= 0) break;
                 VoidAuthAuthService.Result result = attempt.results.poll(remaining, TimeUnit.NANOSECONDS);
                 if (attempt.closed) {
-                    connection.getAudience().closeDialog();
                     return;
                 }
                 if (result == null) break;
@@ -1984,8 +1992,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (attempt == null || attempt.connection != connection || !connection.isConnected() || !isEnabled()) return;
         if (attempt.closed) return;
         if (event.getIdentifier().equals(VoidAuthPreJoinDialog.CLOSE)) {
-            if (attempt.canClose && attempt.processing.compareAndSet(false, true)) {
+            if (attempt.canClose) {
                 attempt.closed = true;
+                attempt.processing.set(false);
+                connection.getAudience().closeDialog();
                 connection.getAudience().sendMessage(messageComponent(messages.get("chat-auth-hint")));
                 attempt.results.offer(VoidAuthAuthService.Result.UNAVAILABLE);
             }
@@ -2268,6 +2278,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                             player.kick(messageComponent(messages.get("disconnect-auth-session-expired")));
                             return;
                         }
+                        if (!finishPlacement(player)) return;
                         for (Player other : onlinePlayers()) {
                             other.showPlayer(this, player);
                             if (!pending(other)) player.showPlayer(this, other);
@@ -2301,6 +2312,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                             player.kick(messageComponent(messages.get("disconnect-auth-session-expired")));
                             return;
                         }
+                        if (!finishPlacement(player)) return;
                         for (Player other : onlinePlayers()) {
                             other.showPlayer(this, player);
                             if (!pending(other)) player.showPlayer(this, other);
@@ -2352,6 +2364,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         impersonating.remove(event.getPlayer().getUniqueId());
         originalImpersonating.remove(event.getPlayer().getUniqueId());
         UUID token = connectionTokens.remove(event.getPlayer().getUniqueId());
+        loginProtection.clear(event.getPlayer().getUniqueId());
         if (token != null && connectionLimiter != null) connectionLimiter.release(token);
         if (sessions != null) sessions.disconnect(event.getPlayer().getUniqueId());
     }
@@ -2397,7 +2410,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (event.getEntity() instanceof Player player && pending(player)) event.setCancelled(true);
     }
     @EventHandler(ignoreCancelled = true) public void onDamage(EntityDamageEvent event) {
-        if (event.getEntity() instanceof Player player && pending(player)) event.setCancelled(true);
+        if (event.getEntity() instanceof Player player
+                && (pending(player) || loginProtection.isProtected(player.getUniqueId()))) event.setCancelled(true);
     }
     @EventHandler(ignoreCancelled = true) public void onAttack(EntityDamageByEntityEvent event) {
         if (event.getDamager() instanceof Player player && pending(player)) event.setCancelled(true);
@@ -2470,12 +2484,12 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             if (raw == null || raw.length() > 512) { event.setCancelled(true); return; }
             String command = passwordCommandName(raw.split(" ", 2)[0]);
             if (command.equals("register") || command.equals("login") || command.equals("changepassword")
-                    || command.equals("unregister") || command.equals("2fa")) {
+                     || command.equals("unregister") || command.equals("2fa") || command.equals("recovery")) {
                 event.setCancelled(true);
                 if (event.getPlayer() instanceof Player player)
                     Bukkit.getScheduler().runTask(VoidAuthBukkitPlugin.this, () -> {
                         if (!allowSecurityCommand(player, command)) return;
-                        if (command.equals("2fa")) processRecovery(player, raw);
+                         if (command.equals("2fa") || command.equals("recovery")) processRecovery(player, command, raw);
                         else process(player, raw);
                     });
             } else if (!(event.getPlayer() instanceof Player player) || pending(player)) event.setCancelled(true);
@@ -2502,42 +2516,31 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         return true;
     }
 
-    private void processRecovery(Player player, String raw) {
+    private void processRecovery(Player player, String label, String raw) {
         if (!player.isOnline() || recovery == null) return;
-        if (!allowSecurityCommand(player, "2fa")) return;
         if (impersonationBlocks(player)) {
             player.sendMessage(messages.get("impersonation-action-blocked"));
             return;
         }
         String[] parts = raw.split(" ", -1);
-        if (parts.length < 2) {
-            player.sendMessage(messages.get("2fa-usage"));
+        var action = VoidAuthRecoveryCommand.action(label, parts);
+        if (action == null) {
+            player.sendMessage(messages.get(VoidAuthRecoveryCommand.usageKey(label, parts)));
             return;
         }
-        String action = parts[1].toLowerCase(Locale.ROOT);
-        if (action.equals("cancel")) {
-            if (parts.length > 3) {
-                player.sendMessage(messages.get("2fa-invalid-arguments"));
-                return;
-            }
+        if (action == VoidAuthRecoveryCommand.Action.CANCEL) {
             // A pure cleanup: no worker thread, no database, and no login requirement,
             // so a stuck QR map can always be released.
             processEnrollmentCancel(player, parts.length == 3 ? parts[2] : null);
             return;
         }
-        int expected = action.equals("setup") ? 2 : action.equals("confirm") ? 3
-                : action.equals("recover") ? 5 : -1;
-        if (parts.length != expected) {
-            player.sendMessage(messages.get("usage-2fa"));
-            return;
-        }
-        if ((action.equals("recover") && !pending(player))
-                || (!action.equals("recover") && pending(player))) {
-            player.sendMessage(messages.get(action.equals("recover")
+        boolean recovering = action == VoidAuthRecoveryCommand.Action.RECOVER;
+        if (recovering != pending(player)) {
+            player.sendMessage(messages.get(recovering
                     ? "2fa-recovery-logged-out" : "2fa-login-required"));
             return;
         }
-        if (action.equals("setup") && !player.getInventory().getItemInMainHand().getType().isAir()) {
+        if (action == VoidAuthRecoveryCommand.Action.SETUP && !player.getInventory().getItemInMainHand().getType().isAir()) {
             player.sendMessage(messages.get("2fa-map-hand-not-empty"));
             return;
         }
@@ -2556,18 +2559,19 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             player.sendMessage(messages.get("2fa-authentication-busy"));
             return;
         }
-        char[][] secrets = new char[Math.max(0, parts.length - 2)][];
-        for (int i = 2; i < parts.length; i++) secrets[i - 2] = parts[i].toCharArray();
+        int firstArgument = recovering ? 1 : 2;
+        char[][] secrets = new char[parts.length - firstArgument][];
+        for (int i = firstArgument; i < parts.length; i++) secrets[i - firstArgument] = parts[i].toCharArray();
         String address = playerAddress(player);
         VoidAuthRecoveryService service = recovery;
         Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
             Object outcome = null;
             try {
                 outcome = switch (action) {
-                    case "setup" -> service.beginEnrollment(uuid, serverName).orElse(null);
-                    case "confirm" -> service.confirmEnrollment(uuid, secrets[0], address);
-                    case "recover" -> service.recover(uuid, secrets[0], secrets[1], secrets[2], address);
-                    default -> null;
+                    case SETUP -> service.beginEnrollment(uuid, serverName).orElse(null);
+                    case CONFIRM -> service.confirmEnrollment(uuid, secrets[0], address);
+                    case RECOVER -> service.recover(uuid, secrets[0], secrets[1], secrets[2], address);
+                    case CANCEL -> null;
                 };
             } catch (Exception ignored) {
                 // Do not expose recovery secrets or database errors in chat or logs.
@@ -2593,12 +2597,12 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                         player.sendMessage(messages.get("2fa-setup-confirm"));
                         getLogger().info("Issued authenticator QR map " + mapId + " to " + player.getName() + ".");
                     } else if (result == VoidAuthRecoveryService.Result.SUCCESS) {
-                        if (action.equals("confirm")) {
+                        if (action == VoidAuthRecoveryCommand.Action.CONFIRM) {
                             int removed = VoidAuthQrMap.remove(this, player);
                             getLogger().info("Removed " + removed + " authenticator QR map(s) for "
                                     + player.getName() + " after confirmation.");
                         }
-                        player.sendMessage(messages.get(action.equals("recover")
+                        player.sendMessage(messages.get(recovering
                                 ? "2fa-password-reset" : "2fa-enabled"));
                     } else {
                         player.sendMessage(messages.get("2fa-failed"));
@@ -2765,6 +2769,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     player.kick(messageComponent(messages.get("disconnect-session-expired")));
                     return;
                 }
+                if (!finishPlacement(player)) return;
                 var loginProof = impersonationSession ? null : autoLogin.capture(uuid, address).orElse(null);
                 limiter.success(name, address);
                 for (Player other : onlinePlayers()) {
@@ -2796,6 +2801,16 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         } else {
             player.sendMessage(authResultMessage(result));
         }
+    }
+
+    private boolean finishPlacement(Player player) {
+        if (waitingWorld != null && !waitingWorld.release(player)) {
+            sessions.disconnect(player.getUniqueId());
+            player.kick(messageComponent(messages.get("auth-unavailable")));
+            return false;
+        }
+        loginProtection.start(player.getUniqueId(), runtimeConfig.current().invulnerabilitySeconds());
+        return true;
     }
 
     /** Title shown while the player still has to log in or to register an account. */
@@ -2929,7 +2944,6 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         String normalized = label.toLowerCase(Locale.ROOT);
         normalized = normalized.startsWith("voidauth:") ? normalized.substring("voidauth:".length()) : normalized;
         return switch (normalized) {
-            case "recovery" -> "2fa";
             case "log", "entrar", "l" -> "login";
             case "reg", "registrar" -> "register";
             case "changepass", "mudarsenha" -> "changepassword";

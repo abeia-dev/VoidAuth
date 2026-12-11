@@ -56,6 +56,18 @@ authentication:
   # reinicie.
   auth-method: form
 
+  # Paper (opcional): mantém o jogador em um mundo de espera vazio
+  # (sem nenhum bloco; ele fica parado no ar) até autenticar.
+  # O mundo principal e suas coordenadas só são enviados depois do login.
+  # false desliga o mundo de espera e usa o spawn normal do servidor.
+  # Se o Paper for um servidor de login dedicado com a ponte ativa,
+  # o isolamento já é feito pelo proxy. Precisa reiniciar.
+  waiting-world: true
+
+  # Imunidade a dano após autenticar (inclusive login original e Bedrock).
+  # 0 desativa. Aceita até 3600 segundos. /voidauth reload aplica no Paper.
+  invulnerability-seconds: 3
+
   # Som tocado quando o jogador entra com sucesso.
   # Use o nome do som no formato minecraft:... ou um nome antigo
   # aceito pelo Bukkit. NONE desliga o som.
@@ -85,7 +97,8 @@ authentication:
   login-timeout-seconds: 45
   # Login automático de jogadores pirata/offline pelo mesmo IP.
   # true (padrão): depois de registrar ou entrar com a senha, o
-  #   jogador entra sozinho por 24 horas ao conectar do mesmo IP.
+  #   jogador entra sozinho por 24 horas ao conectar do mesmo IP,
+  #   desde que sessoes.piratas esteja habilitado.
   # false: o jogador pirata precisa digitar a senha em toda conexão.
   #   Contas originais (premium) não são afetadas.
   # O registro do último IP usado no /voidauth dupeip continua
@@ -104,6 +117,12 @@ authentication:
   # Exemplo: rename-original-nick: false
   # No Paper, /voidauth reload aplica; no Fabric, reinicie.
   rename-original-nick: true
+
+sessoes:
+  # false exige nova autenticação de contas offline a cada conexão.
+  # true permite usar o login automático por IP quando habilitado acima.
+  # No Paper, /voidauth reload aplica em novas conexões; no Fabric, reinicie.
+  piratas: true
 
 elyby:
   # Autenticação Ely.by (conta original do Ely.by).

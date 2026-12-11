@@ -3,7 +3,9 @@
 # ============================================================
 # Este arquivo é criado automaticamente na primeira inicialização
 # do proxy. /voidauth reload recarrega mensagens e atualização.
-# Alterações na ponte precisam de reinício do proxy.
+# Mudanças em identity e proxy exigem reiniciar o Velocity.
+# Portas, servidores e forwarding ficam no velocity.toml.
+# Contas, senhas e banco de dados ficam no VoidAuth do Paper de login.
 # ============================================================
 
 # Idioma das mensagens do console do proxy.
@@ -14,18 +16,37 @@ language: pt-BR
 # Nome do servidor exibido nas mensagens do proxy (%server_name%).
 server-name: VoidAuth
 
+identity:
+  # MIXED (padrão): verifica pela Mojang quais nomes são de contas
+  # originais; quem usa um nome sem conta Mojang autentica no Paper.
+  # Se a consulta falhar, a entrada é recusada; tente novamente.
+  # ONLINE: aceita só contas originais com sessão Mojang válida.
+  # Exemplo: mode: ONLINE
+  mode: MIXED
+  # Limite de consultas Mojang em andamento ao mesmo tempo, só no
+  # modo MIXED. De 1 a 64. Ao atingir o limite, novas tentativas
+  # recebem uma mensagem para tentar novamente.
+  max-parallel-lookups: 8
+
 proxy:
   # Nome registrado na seção [servers] do velocity.toml. Até o Paper
   # confirmar a sessão, o jogador só pode acessar este servidor.
   # Precisa reiniciar.
   login-server: login
 
+  # Após confirmar a autenticação, envia o jogador para este servidor.
+  # AUTO usa "lobby" se ele estiver registrado e for diferente do login.
+  # Informe outro nome de [servers] ou use '' para transferência manual.
+  # Só funciona com a ponte habilitada e exige reiniciar o Velocity.
+  auto-transfer-server: AUTO
+
   # Ponte proxy <-> login do VoidAuth: trava as transferências de
   # servidor até o backend de login confirmar a autenticação.
-  # O backend Paper precisa rodar com identity-mode: PROXY.
+  # O backend Paper precisa rodar com identity-mode: NETWORK (ou PROXY).
   ponte:
-    # false deixa a ponte desligada; as transferências de servidor
-    # não são travadas pelo VoidAuth no proxy.
+    # Use true se houver um servidor de login separado do lobby/jogo.
+    # Com um único backend, false deixa a autenticação a cargo do
+    # Paper e desliga a proteção de transferência no proxy.
     habilitado: false
     # Segredo compartilhado com o Paper, em Base64 (no mínimo 32 bytes
     # aleatórios). Não é o forwarding-secret do Velocity. Configure o
@@ -35,6 +56,9 @@ proxy:
     # linha. Se definido, tem prioridade sobre "segredo". Caminho
     # relativo é resolvido dentro da pasta de dados do plugin.
     segredo-arquivo: ''
+    # Intervalo entre novas tentativas de confirmar a sessão de
+    # quem ainda está no servidor de login. De 1 a 10 segundos.
+    retry-interval-seconds: 2
 
 atualizacao:
   # Verificação de atualização no GitHub.
@@ -45,5 +69,5 @@ atualizacao:
   #          registrada em update-authorized.txt.
   # ATUALIZAR = baixa o jar verificado a cada checagem, sem autorização.
   modo: AVISAR
-  # Intervalo entre checagens, em minutos.
-  intervalo-minutos: 60
+  # Intervalo entre checagens, em minutos (mínimo 30).
+  intervalo-minutos: 360

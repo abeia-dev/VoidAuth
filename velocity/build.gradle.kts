@@ -12,6 +12,7 @@ repositories {
 
 dependencies {
     implementation(project(":core"))
+    implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.22.4")
     compileOnly("com.velocitypowered:velocity-api:4.3.2-SNAPSHOT")
     compileOnly("org.apache.logging.log4j:log4j-core:2.26.0")
     annotationProcessor("com.velocitypowered:velocity-api:4.3.2-SNAPSHOT")

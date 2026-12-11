@@ -129,15 +129,14 @@ public final class VoidAuthConfigMigrator {
         Path marker = dataFolder.resolve(MARKER_FILE);
 
         String[] recorded = readMarker(marker);
-        if (recorded != null && recorded.length > 0 && recorded[0].equals(hash))
-            return new Result(Outcome.UNCHANGED, 0, 0, null);
-
         if (Files.notExists(config)) {
             // Fresh install: place the bundled template byte-for-byte; the runtime readers take it from here.
             writeAtomic(config, templateBytes);
             writeMarker(marker, hash, version);
             return new Result(Outcome.FRESH_INSTALL, 0, 0, null);
         }
+        if (recorded != null && recorded.length > 0 && recorded[0].equals(hash))
+            return new Result(Outcome.UNCHANGED, 0, 0, null);
 
         String userText = Files.readString(config, StandardCharsets.UTF_8);
         JsonNode userTree = YAML.readTree(userText);
