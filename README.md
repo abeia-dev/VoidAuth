@@ -325,6 +325,13 @@ atualizacao:
 `
 
 Nada é reiniciado sozinho (exceto no modo `ATUALIZAR` no Paper, que reinicia o servidor após preparar o jar — recomendado apenas para painéis estilo Pterodactyl que religam o servidor automaticamente; de um terminal comum o servidor fica offline até ser ligado de novo) e o jar em uso nunca é sobrescrito: a troca acontece apenas no próximo reinício do servidor. No Fabric o jar novo é salvo em `mods/` com o mesmo cuidado. Falhas de rede ou rate limit do GitHub são ignoradas com aviso — a checagem nunca afeta o login.
+
+### Automação de novas versões (mantenedor)
+
+Duas camadas automáticas mantêm o ciclo curto quando a Mojang lança uma versão nova:
+
+1. **No servidor (já incluído):** o atualizador acima baixa a nova release do VoidAuth assim que ela existe — com `atualizacao.modo: ATUALIZAR` + autorização, ele baixa, valida o SHA-256 e reinicia sozinho (recomendado só em painéis que religam o servidor).
+2. **No GitHub (`.github/workflows/`):** o `version-watch` roda todo dia, compara a versão mais nova do Minecraft/Paper com o alvo atual (`TARGET_MC`) e abre uma issue única quando sai versão nova. Ao colocar uma tag `v*` após testar, o `auto-release` compila e testa **todos** os módulos (Paper, Spigot, Velocity, Fabric) e só publica a release com os JARs e checksums se estiver tudo verde. Nada é publicado sem passar nos testes — quebrar a API nova exige ajuste humano antes da tag.
 ## Banco de dados
 
 Por padrão, o VoidAuth utiliza SQLite em `plugins/VoidAuth/accounts.db`. Para utilizar MySQL, configure:

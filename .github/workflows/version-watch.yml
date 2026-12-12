@@ -1,0 +1,51 @@
+name: Watch Mojang and Paper releases
+
+# Daily monitor: opens (once) a GitHub issue when Mojang ships a newer Minecraft
+# release than the range this plugin targets, or when Paper publishes a new build
+# for the targeted version. It never changes code by itself — a human bumps the
+# Paper API, tests on the new version, then tags (see auto-release.yml).
+
+on:
+  schedule:
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    env:
+      # Newest Minecraft version the current release line targets (keep in sync with
+      # the paper-api dependency in bukkit/build.gradle.kts).
+      TARGET_MC: "26.4"
+    steps:
+      - name: Check for newer Minecraft / Paper releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          LATEST_MC=$(curl -fsSL https://piston-meta.mojang.com/mc/game/version_manifest_v2.json \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); print(next(v['id'] for v in d['versions'] if v['type']=='release'))")
+          echo "Latest Minecraft release: $LATEST_MC (target: $TARGET_MC)"
+          if [ "$LATEST_MC" != "$TARGET_MC" ]; then
+            TITLE="Nova versão do Minecraft disponível: $LATEST_MC (alvo atual: $TARGET_MC)"
+            if ! gh issue list --search "in:title \"$TITLE\"" --state all --json number --jq length | grep -q '^0$'; then
+              gh issue create --title "$TITLE" --body "A Mojang lançou o Minecraft **$LATEST_MC**. A linha atual do VoidAuth mira a **$TARGET_MC** (paper-api em bukkit/build.gradle.kts).
+
+          Passos sugeridos:
+          1. Conferir a nova API do Paper/Fabric para $LATEST_MC.
+          2. Atualizar dependências e compilar (\`./gradlew :core:test :velocity:test :bukkit:shadowJar :bukkit:shadowJarSpigot :fabric:build :velocity:shadowJar\`).
+          3. Testar em servidor real (login/chat, wizard, imports) e atualizar api-version/game_versions.
+          4. Bump de versão, tag \`v*\` — o workflow auto-release publica sozinho se os testes passarem."
+            fi
+          fi
+
+          PAPER_BUILD=$(curl -fsSL "https://fill.papermc.io/v3/projects/paper/versions/$TARGET_MC/builds/latest" \
+            | python3 -c "import json,sys; print(json.load(sys.stdin)['id'])")
+          echo "Latest Paper build for $TARGET_MC: $PAPER_BUILD"
+          TITLE="Novo build do Paper para $TARGET_MC: $PAPER_BUILD"
+          if ! gh issue list --search "in:title \"$TITLE\"" --state all --json number --jq length | grep -q '^0$'; then
+            gh issue create --title "$TITLE" --body "A PaperMC publicou o build **$PAPER_BUILD** do Paper $TARGET_MC. Avaliar bump da dependência paper-api e rodar os testes antes da próxima release."
+          fi
