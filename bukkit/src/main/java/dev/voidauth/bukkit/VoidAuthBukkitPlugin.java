@@ -52,7 +52,7 @@ import dev.voidauth.core.VoidAuthStorageConfig;
 import io.github.retrooper.packetevents.factory.spigot.SpigotPacketEventsBuilder;
 import io.papermc.paper.connection.PlayerConfigurationConnection;
 import io.papermc.paper.event.connection.configuration.AsyncPlayerConnectionConfigureEvent;
-import io.papermc.paper.event.player.AsyncChatEvent;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
 import io.papermc.paper.event.player.PlayerCustomClickEvent;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -180,7 +180,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private record PreJoinTicket(UUID accountUuid, String name, String address, boolean registration,
             long expiresAt) { }
     private static final class PreJoinAttempt {
-        final PlayerConfigurationConnection connection;
+        /** Paper configuration connection, held as Object so this class loads on Spigot too. */
+        final Object connection;
+        final UUID uuid;
         final UUID accountUuid;
         final String name;
         final String address;
@@ -195,10 +197,11 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         final ArrayBlockingQueue<VoidAuthAuthService.Result> results = new ArrayBlockingQueue<>(1);
         final AtomicBoolean processing = new AtomicBoolean();
 
-        PreJoinAttempt(PlayerConfigurationConnection connection, UUID accountUuid, String name,
+        PreJoinAttempt(Object connection, UUID uuid, UUID accountUuid, String name,
                 String address, boolean registered, boolean original,
                 VoidAuthAccountStore.IdentityKind identityKind, boolean recoveryAvailable, boolean canClose) {
             this.connection = connection;
+            this.uuid = uuid;
             this.accountUuid = accountUuid;
             this.name = name;
             this.address = address;
@@ -234,7 +237,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private boolean freshInstallAtStartup;
     private volatile boolean chatAuthentication;
     private VoidAuthViaClientProtocol viaClientProtocol;
-    private VoidAuthPaperWaitingWorld waitingWorld;
+    private VoidAuthWaitingWorldHandle waitingWorld;
     private final VoidAuthLoginProtection loginProtection = new VoidAuthLoginProtection();
     /** Handshake protocol versions per address, for the old-client chat fallback. */
     private VoidAuthClientVersionTracker clientVersions;
@@ -282,6 +285,16 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         PacketEvents.getAPI().getEventManager().registerListener(clientVersions);
     }
 
+    /** Plugin version across Paper (PluginMeta) and Spigot (description), reflectively. */
+    private String pluginVersion() {
+        try {
+            Object meta = getClass().getMethod("getPluginMeta").invoke(this);
+            return (String) meta.getClass().getMethod("getVersion").invoke(meta);
+        } catch (ReflectiveOperationException ex) {
+            return getDescription().getVersion();
+        }
+    }
+
     @Override public void onEnable() {
         if (getServer().getPluginManager().getPlugin("floodgate") != null) {
             getLogger().severe("This development build cannot accept Floodgate connections. Stopping the server to protect accounts.");
@@ -290,7 +303,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         try {
             // Migrates config.yml against the shipped template before anything reads it; fail-safe.
-            VoidAuthConfigMigrator.migrate(getDataFolder().toPath(), getPluginMeta().getVersion(),
+            VoidAuthConfigMigrator.migrate(getDataFolder().toPath(), pluginVersion(),
                     VoidAuthConfigMigrator.localizedTemplate(
                             getDataFolder().toPath().resolve("config.yml"), "/config-{lang}.yml", "/config.yml"),
                     System.getLogger("VoidAuth"));
@@ -375,7 +388,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     Arrays.fill(secret, (byte) 0);
                 }
             }
-            waitingWorld = VoidAuthPaperWaitingWorld.start(this, runtime.waitingWorld() && proxyBridge == null,
+            waitingWorld = VoidAuthWaitingWorlds.create(this, runtime.waitingWorld() && proxyBridge == null,
                     this::pending, () -> messageComponent(messages.get("auth-unavailable")));
             viaClientProtocol = VoidAuthViaClientProtocol.load(getServer().getPluginManager());
             startUpdateChecker();
@@ -384,6 +397,11 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             Bukkit.getPluginManager().registerEvents(
                     new VoidAuthEnrollmentChatGuard(() -> recovery, () -> messages), this);
             Bukkit.getPluginManager().registerEvents(this, this);
+            if (DIALOG_API_AVAILABLE) {
+                Bukkit.getPluginManager().registerEvents(new VoidAuthPaperConfigureListener(this), this);
+                Bukkit.getPluginManager().registerEvents(new VoidAuthPaperClickListener(this), this);
+                Bukkit.getPluginManager().registerEvents(new VoidAuthPaperCloseListener(this), this);
+            }
             Bukkit.getServicesManager().register(VoidAuthApi.class, new VoidAuthApi(accounts, sessions),
                     this, ServicePriority.Normal);
             Bukkit.getServicesManager().register(VoidAuthEventBus.class, eventBus,
@@ -426,7 +444,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             Path dataFolder = getDataFolder().toPath();
             Path pluginsFolder = dataFolder.getParent();
             updater = new VoidAuthBukkitUpdater(this, dataFolder, pluginsFolder, currentJarFile(),
-                    getPluginMeta().getVersion(), consoleResolver());
+                    pluginVersion(), consoleResolver());
             updater.start();
         } catch (Throwable t) {
             updater = null;
@@ -490,7 +508,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             Bukkit.getScheduler().runTask(this, () -> {
                 if (token == null || !token.equals(connectionTokens.get(player.getUniqueId())) || !player.isOnline()) return;
                 try {
-                    player.sendMessage(messages.component(renamed ? "premium-name-updated" : "premium-name-conflict",
+                    VoidAuthChat.send(player, messages.component(renamed ? "premium-name-updated" : "premium-name-conflict",
                             Map.of("old", outcome.previousName(), "new", outcome.requestedName())));
                 } catch (RuntimeException ex) {
                     // The language bundle may not carry the rename keys yet; never block the join.
@@ -594,7 +612,14 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if ("NONE".equalsIgnoreCase(name)) return null;
         if (name == null || name.isBlank()) throw new IllegalArgumentException("Sound name is empty");
         NamespacedKey key = NamespacedKey.fromString(name.toLowerCase(Locale.ROOT));
-        Sound sound = key == null ? null : Registry.SOUND_EVENT.get(key);
+        Sound sound = null;
+        if (key != null) {
+            try {
+                sound = Registry.SOUND_EVENT.get(key);
+            } catch (Throwable ignored) {
+                // Spigot/CraftBukkit registries have no SOUND_EVENT field; enum lookup below.
+            }
+        }
         if (sound != null) return sound;
         try {
             return (Sound) Sound.class.getField(name.toUpperCase(Locale.ROOT)).get(null);
@@ -670,8 +695,22 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
     }
 
+    /**
+     * {@code PlayerConfigurationConnection.isConnected()} only exists on newer Paper
+     * (26.x). On 1.21.x there is no liveness query, so the connection object itself
+     * is treated as connected (a dead one fails later disconnect/dialog calls safely).
+     */
+    private static boolean configConnected(Object connectionObject) {
+        try {
+            return (Boolean) PlayerConfigurationConnection.class.getMethod("isConnected").invoke(connectionObject);
+        } catch (ReflectiveOperationException ex) {
+            return true;
+        }
+    }
+
     /** True when the client can render Paper dialogs (1.21.6+); unknown versions keep the form. */
-    private boolean dialogSupported(PlayerConfigurationConnection connection) {
+    private boolean dialogSupported(Object connectionObject) {
+        PlayerConfigurationConnection connection = (PlayerConfigurationConnection) connectionObject;
         if (!DIALOG_API_AVAILABLE) return false;
         Integer originalProtocol = viaClientProtocol == null ? null : viaClientProtocol.get(connection.getProfile().getId());
         return clientVersions == null || clientVersions.supportsDialogs(connection.getAddress(), originalProtocol);
@@ -704,7 +743,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         if (step == null || step == VoidAuthSetupWizard.Step.COMPLETED) return false;
         clearWizardMobTargets(player);
-        player.sendMessage(messages.component("setup.admin-confirmed", player.getName()));
+        VoidAuthChat.send(player, messages.component("setup.admin-confirmed", player.getName()));
         VoidAuthSetupButtons.show(player, step, currentMessages(), DIALOG_API_AVAILABLE);
         return true;
     }
@@ -814,21 +853,21 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (command.getName().equalsIgnoreCase("premium")) {
             if (sender instanceof Player player) {
                 if (impersonationBlocks(player)) {
-                    player.sendMessage(messages.component("impersonation-action-blocked"));
+                    VoidAuthChat.send(player, messages.component("impersonation-action-blocked"));
                     return true;
                 }
                 activatePremium(player, args);
-            } else sender.sendMessage(messages.component("command-requires-player"));
+            } else VoidAuthChat.send(sender, messages.component("command-requires-player"));
             return true;
         }
         if (command.getName().equalsIgnoreCase("elyby")) {
             if (sender instanceof Player player) {
                 if (impersonationBlocks(player)) {
-                    player.sendMessage(messages.component("impersonation-action-blocked"));
+                    VoidAuthChat.send(player, messages.component("impersonation-action-blocked"));
                     return true;
                 }
                 activateElyby(player, args);
-            } else sender.sendMessage(messages.component("command-requires-player"));
+            } else VoidAuthChat.send(sender, messages.component("command-requires-player"));
             return true;
         }
         if (command.getName().equalsIgnoreCase("logout")) {
@@ -836,10 +875,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 sender.sendMessage(unknownCommand(command.getName()));
                 return true;
             }
-            if (!(sender instanceof Player player)) sender.sendMessage(messages.component("command-requires-player"));
-            else if (args.length != 0) player.sendMessage(messages.component("usage-logout"));
-            else if (pending(player)) player.sendMessage(messages.component("command-login-required"));
-            else if (impersonationBlocks(player)) player.sendMessage(messages.component("impersonation-action-blocked"));
+            if (!(sender instanceof Player player)) VoidAuthChat.send(sender, messages.component("command-requires-player"));
+            else if (args.length != 0) VoidAuthChat.send(player, messages.component("usage-logout"));
+            else if (pending(player)) VoidAuthChat.send(player, messages.component("command-login-required"));
+            else if (impersonationBlocks(player)) VoidAuthChat.send(player, messages.component("impersonation-action-blocked"));
             else {
                 UUID uuid = player.getUniqueId();
                 UUID accountUuid = sessions.accountUuid(uuid).orElse(null);
@@ -856,7 +895,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     Bukkit.getScheduler().runTask(this, () -> {
                         if (token == null || !token.equals(connectionTokens.get(uuid)) || !player.isOnline()) return;
             if (success) player.kick(messageComponent(messages.get("logout-session-ended")));
-                        else player.sendMessage(messages.component("logout-failed"));
+                        else VoidAuthChat.send(player, messages.component("logout-failed"));
                     });
                 });
             }
@@ -870,11 +909,11 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     return true;
                 }
                 if (sender instanceof Player player && originalSession(player.getUniqueId())) {
-                    player.sendMessage(messages.component("original-session-command-blocked"));
+                    VoidAuthChat.send(player, messages.component("original-session-command-blocked"));
                     return true;
                 }
             }
-            sender.sendMessage(messages.component("command-password-requires-player"));
+            VoidAuthChat.send(sender, messages.component("command-password-requires-player"));
             return true;
         }
         if (args.length > 0 && Set.of("verify", "forcelogin", "delete", "unregister",
@@ -887,16 +926,16 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             // bare denial; any other subcommand stays a plain permission refusal.
             if (args.length == 0 || args[0].equalsIgnoreCase("help"))
                 new VoidAuthCommandHelp(consoleResolver()).player().forEach(sender::sendMessage);
-            else sender.sendMessage(messages.component("command-permission-denied"));
+            else VoidAuthChat.send(sender, messages.component("command-permission-denied"));
             return true;
         }
         if (args.length >= 1 && args[0].equalsIgnoreCase("update")) {
             if (!sender.hasPermission("voidauth.command.update")) {
-                sender.sendMessage(messages.component("command-permission-denied"));
+                VoidAuthChat.send(sender, messages.component("command-permission-denied"));
                 return true;
             }
             if (updater == null) {
-                sender.sendMessage(messages.component("command-update-unavailable"));
+                VoidAuthChat.send(sender, messages.component("command-update-unavailable"));
                 return true;
             }
             updater.handleCommand(sender, args);
@@ -909,13 +948,13 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 page = args.length == 3 ? Integer.parseInt(args[2]) : 1;
                 if (page < 1 || page > 1000000) throw new IllegalArgumentException();
             } catch (IllegalArgumentException ex) {
-                sender.sendMessage(messages.component("command-page-range"));
+                VoidAuthChat.send(sender, messages.component("command-page-range"));
                 return true;
             }
             RegisteredServiceProvider<?> registration =
                     Bukkit.getServicesManager().getRegistration(VoidAuthApi.class);
             if (registration == null || !(registration.getProvider() instanceof VoidAuthApi api)) {
-                sender.sendMessage(messages.component("auth-unavailable"));
+                VoidAuthChat.send(sender, messages.component("auth-unavailable"));
                 return true;
             }
             Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
@@ -948,10 +987,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             final UUID requestedId = directId;
             final String requestedName = requestedId == null ? args[2] : null;
             if (requestedName != null && !requestedName.matches("[A-Za-z0-9_]{3,16}")) {
-                sender.sendMessage(messages.component("command-enter-account"));
+                VoidAuthChat.send(sender, messages.component("command-enter-account"));
                 return true;
             }
-            if (accounts == null) { sender.sendMessage(messages.component("storage-unavailable")); return true; }
+            if (accounts == null) { VoidAuthChat.send(sender, messages.component("storage-unavailable")); return true; }
             Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
                 List<String> lines = new ArrayList<>();
                 try {
@@ -998,7 +1037,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             try {
                 // Relocalize the config comments (and pick up new keys) when the language
                 // changed, so YAML/wizard edits follow immediately instead of only on restart.
-                VoidAuthConfigMigrator.migrate(getDataFolder().toPath(), getPluginMeta().getVersion(),
+                VoidAuthConfigMigrator.migrate(getDataFolder().toPath(), pluginVersion(),
                         VoidAuthConfigMigrator.localizedTemplate(
                                 getDataFolder().toPath().resolve("config.yml"), "/config-{lang}.yml", "/config.yml"),
                         System.getLogger("VoidAuth"));
@@ -1033,40 +1072,40 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     try {
                         antiAbuse.reload();
                     } catch (IOException ex) {
-                        sender.sendMessage(messages.component("command-reload-anti-abuse-failed"));
+                        VoidAuthChat.send(sender, messages.component("command-reload-anti-abuse-failed"));
                     }
                 }
-                sender.sendMessage(messages.component("command-reload-success"));
+                VoidAuthChat.send(sender, messages.component("command-reload-success"));
             } catch (Exception ex) {
-                sender.sendMessage(messages.component("command-reload-invalid"));
+                VoidAuthChat.send(sender, messages.component("command-reload-invalid"));
             }
             return true;
         }
         if (args.length == 1 && args[0].equalsIgnoreCase("debug")) {
-            sender.sendMessage(messages.component("command-pool-status",
+            VoidAuthChat.send(sender, messages.component("command-pool-status",
                     Map.of("status", accounts == null
                             ? messages.get("command-state-unavailable") : String.valueOf(accounts.status()))));
-            sender.sendMessage(messages.component("command-rate-limit-status",
+            VoidAuthChat.send(sender, messages.component("command-rate-limit-status",
                     Map.of("status", limiter == null
                             ? messages.get("command-state-unavailable") : String.valueOf(limiter.status()))));
-            sender.sendMessage(messages.component("command-identity-status",
+            VoidAuthChat.send(sender, messages.component("command-identity-status",
                     Map.of("identity", String.valueOf(identityMode),
                             "operations", String.valueOf(activeOperations.size()))));
             return true;
         }
         if (args.length > 0 && args[0].equalsIgnoreCase("setup")) {
             if (!(sender instanceof Player player)) {
-                sender.sendMessage(messages.component("command-setup-in-game-only"));
+                VoidAuthChat.send(sender, messages.component("command-setup-in-game-only"));
                 return true;
             }
             if (!player.isOp() && !player.hasPermission("voidauth.admin")) {
-                player.sendMessage(messages.component("setup.admin-only"));
+                VoidAuthChat.send(player, messages.component("setup.admin-only"));
                 return true;
             }
             if (pending(player) && !originalSession(player.getUniqueId())) {
                 // The wizard is keyed by UUID and only starts for a proven identity: an
                 // unauthenticated nickname in offline mode is never trusted with it.
-                player.sendMessage(messages.component("command-login-required"));
+                VoidAuthChat.send(player, messages.component("command-login-required"));
                 return true;
             }
             if (args.length == 1) {
@@ -1076,16 +1115,16 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                             !pending(player) || originalSession(player.getUniqueId()));
                 } catch (Exception ex) {
                     getLogger().warning("Unable to save VoidAuth setup progress: " + ex.getClass().getSimpleName());
-                    player.sendMessage(messages.component("storage-unavailable"));
+                    VoidAuthChat.send(player, messages.component("storage-unavailable"));
                     return true;
                 }
                 if (step == null) {
                     // Identity could not be proven (e.g. unverified nickname in offline mode).
-                    player.sendMessage(messages.component("setup.identity-unproven"));
+                    VoidAuthChat.send(player, messages.component("setup.identity-unproven"));
                     return true;
                 }
                 if (step == VoidAuthSetupWizard.Step.COMPLETED) {
-                    player.sendMessage(messages.component("setup.nothing-to-do"));
+                    VoidAuthChat.send(player, messages.component("setup.nothing-to-do"));
                     return true;
                 }
                 clearWizardMobTargets(player);
@@ -1093,12 +1132,12 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             } else if (args.length == 2 && args[1].equalsIgnoreCase("cancel")) {
                 setupWizard.cancel(player.getUniqueId());
                 wizardOffered.remove(player.getUniqueId());
-                player.sendMessage(messages.component("setup.cancelled"));
+                VoidAuthChat.send(player, messages.component("setup.cancelled"));
                 if (!pending(player)) finishPlacement(player);
             } else if (args.length == 3 && args[1].equalsIgnoreCase("choose")) {
                 advanceSetup(player, args[2], true);
             } else {
-                player.sendMessage(messages.component("setup.invalid-response"));
+                VoidAuthChat.send(player, messages.component("setup.invalid-response"));
             }
             return true;
         }
@@ -1114,11 +1153,11 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         long authenticated = Bukkit.getOnlinePlayers().stream()
                 .filter(player -> !pending(player)).count();
-            sender.sendMessage(messages.component("command-version-status",
-                Map.of("version", getPluginMeta().getVersion(), "state",
+            VoidAuthChat.send(sender, messages.component("command-version-status",
+                Map.of("version", pluginVersion(), "state",
                         messages.get(accounts != null && sessions != null
                                 ? "command-state-running" : "command-state-unavailable"))));
-        sender.sendMessage(messages.component("command-storage-status",
+        VoidAuthChat.send(sender, messages.component("command-storage-status",
                 Map.of("storage", storageMode, "authenticated", String.valueOf(authenticated),
                         "online", String.valueOf(Bukkit.getOnlinePlayers().size()))));
         return true;
@@ -1126,7 +1165,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
 
     private void handleAdminCommands(CommandSender sender, String[] args) {
         if (!sender.hasPermission("voidauth.admin")) {
-            sender.sendMessage(messages.component("command-permission-denied"));
+            VoidAuthChat.send(sender, messages.component("command-permission-denied"));
             return;
         }
         if (args.length == 3 && args[0].equalsIgnoreCase("import")) {
@@ -1142,7 +1181,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             return;
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("verify")) {
-            if (accounts == null) { sender.sendMessage(messages.component("storage-unavailable")); return; }
+            if (accounts == null) { VoidAuthChat.send(sender, messages.component("storage-unavailable")); return; }
             Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
                 String response;
                 try {
@@ -1161,14 +1200,14 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("delete")) {
             if (sender instanceof Player) {
-                sender.sendMessage(messages.component("command-delete-console-only"));
+                VoidAuthChat.send(sender, messages.component("command-delete-console-only"));
                 return;
             }
             if (!sender.hasPermission("voidauth.command.delete")) {
-                sender.sendMessage(messages.component("command-permission-denied"));
+                VoidAuthChat.send(sender, messages.component("command-permission-denied"));
                 return;
             }
-            if (accounts == null) { sender.sendMessage(messages.component("storage-unavailable")); return; }
+            if (accounts == null) { VoidAuthChat.send(sender, messages.component("storage-unavailable")); return; }
             Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
                 UUID deletedId = null;
                 String message;
@@ -1197,14 +1236,14 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("unregister")) {
             if (sender instanceof Player) {
-                sender.sendMessage(messages.component("command-unregister-console-only"));
+                VoidAuthChat.send(sender, messages.component("command-unregister-console-only"));
                 return;
             }
             if (!sender.hasPermission("voidauth.command.unregister")) {
-                sender.sendMessage(messages.component("command-permission-denied"));
+                VoidAuthChat.send(sender, messages.component("command-permission-denied"));
                 return;
             }
-            if (accounts == null) { sender.sendMessage(messages.component("storage-unavailable")); return; }
+            if (accounts == null) { VoidAuthChat.send(sender, messages.component("storage-unavailable")); return; }
             Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
                 UUID resetId = null;
                 String message;
@@ -1233,10 +1272,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("dupeip")) {
             if (!sender.hasPermission("voidauth.command.dupeip")) {
-                sender.sendMessage(messages.component("command-permission-denied"));
+                VoidAuthChat.send(sender, messages.component("command-permission-denied"));
                 return;
             }
-            if (autoLogin == null) { sender.sendMessage(messages.component("storage-unavailable")); return; }
+            if (autoLogin == null) { VoidAuthChat.send(sender, messages.component("storage-unavailable")); return; }
             Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
                 String message;
                 try {
@@ -1255,17 +1294,17 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         if (args.length == 3 && args[0].equalsIgnoreCase("register")) {
             if (sender instanceof Player) {
-                sender.sendMessage(messages.component("command-register-console-only"));
+                VoidAuthChat.send(sender, messages.component("command-register-console-only"));
                 return;
             }
             if (!sender.hasPermission("voidauth.command.register")) {
-                sender.sendMessage(messages.component("command-permission-denied"));
+                VoidAuthChat.send(sender, messages.component("command-permission-denied"));
                 return;
             }
-            if (accounts == null || auth == null) { sender.sendMessage(messages.component("storage-unavailable")); return; }
+            if (accounts == null || auth == null) { VoidAuthChat.send(sender, messages.component("storage-unavailable")); return; }
             String accountName = args[1];
             if (!accountName.matches("[A-Za-z0-9_]{3,16}")) {
-                sender.sendMessage(messages.component("command-enter-valid-name"));
+                VoidAuthChat.send(sender, messages.component("command-enter-valid-name"));
                 return;
             }
             UUID offlineUuid = UUID.nameUUIDFromBytes(("OfflinePlayer:" + accountName)
@@ -1303,10 +1342,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         if (args.length == 3 && args[0].equalsIgnoreCase("changepass")) {
             if (!sender.hasPermission("voidauth.command.changepass")) {
-                sender.sendMessage(messages.component("command-permission-denied"));
+                VoidAuthChat.send(sender, messages.component("command-permission-denied"));
                 return;
             }
-            if (accounts == null || auth == null) { sender.sendMessage(messages.component("storage-unavailable")); return; }
+            if (accounts == null || auth == null) { VoidAuthChat.send(sender, messages.component("storage-unavailable")); return; }
             String accountName = args[1];
             char[] password = args[2].toCharArray();
             Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
@@ -1342,7 +1381,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             });
             return;
         }
-        sender.sendMessage(messages.component("usage-voidauth-admin"));
+        VoidAuthChat.send(sender, messages.component("usage-voidauth-admin"));
     }
 
     /**
@@ -1352,23 +1391,23 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
      */
     private void legacyImport(CommandSender sender, String sourceName, String fileName) {
         if (!sender.hasPermission("voidauth.command.import")) {
-            sender.sendMessage(messages.component("command-permission-denied"));
+            VoidAuthChat.send(sender, messages.component("command-permission-denied"));
             return;
         }
         if (!fileName.matches("[A-Za-z0-9_.-]+\\.(db|sqlite|sqlite3|json)")) {
-            sender.sendMessage(messages.component("command-import-file-name"));
+            VoidAuthChat.send(sender, messages.component("command-import-file-name"));
             return;
         }
         Path file = getDataFolder().toPath().resolve("imports").resolve(fileName).normalize();
         if (!file.getParent().equals(getDataFolder().toPath().resolve("imports").normalize())) {
-            sender.sendMessage(messages.component("command-import-invalid-path"));
+            VoidAuthChat.send(sender, messages.component("command-import-invalid-path"));
             return;
         }
         VoidAuthLegacyImport.Source source;
         try {
             source = VoidAuthLegacyImport.Source.parse(sourceName);
         } catch (IllegalArgumentException ex) {
-            sender.sendMessage(messages.component("command-import-source-error",
+            VoidAuthChat.send(sender, messages.component("command-import-source-error",
                     Map.of("error", String.valueOf(ex.getMessage()))));
             return;
         }
@@ -1407,15 +1446,15 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (!fileName.matches("[A-Za-z0-9_-]+\\.json")) {
             if (!export && fileName.contains(".")) {
                 // Most common mistake: pasting a database file into the JSON importer.
-                sender.sendMessage(messages.component("command-import-looks-database", Map.of("file", fileName)));
+                VoidAuthChat.send(sender, messages.component("command-import-looks-database", Map.of("file", fileName)));
                 return;
             }
-            sender.sendMessage(messages.component("command-import-json-name"));
+            VoidAuthChat.send(sender, messages.component("command-import-json-name"));
             return;
         }
         Path target = getDataFolder().toPath().resolve("exports").resolve(fileName).normalize();
         if (!target.getParent().equals(getDataFolder().toPath().resolve("exports").normalize())) {
-            sender.sendMessage(messages.component("command-export-invalid-path"));
+            VoidAuthChat.send(sender, messages.component("command-export-invalid-path"));
             return;
         }
         Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
@@ -1436,28 +1475,28 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 }
             } catch (VoidAuthAccountExporter.ImportConflictException ex) {
                 if (isEnabled()) Bukkit.getScheduler().runTask(this,
-                        () -> sender.sendMessage(messages.component("command-import-conflict")));
+                        () -> VoidAuthChat.send(sender, messages.component("command-import-conflict")));
             } catch (VoidAuthAccountExporter.InvalidFormatException ex) {
                 if (isEnabled()) Bukkit.getScheduler().runTask(this,
-                        () -> sender.sendMessage(messages.component("command-import-invalid")));
+                        () -> VoidAuthChat.send(sender, messages.component("command-import-invalid")));
             } catch (java.nio.file.NoSuchFileException ex) {
                 if (isEnabled()) Bukkit.getScheduler().runTask(this,
-                        () -> sender.sendMessage(messages.component("command-import-not-found")));
+                        () -> VoidAuthChat.send(sender, messages.component("command-import-not-found")));
             } catch (Exception ex) {
                 getLogger().warning("VoidAuth account snapshot operation failed: " + ex);
                 if (isEnabled()) Bukkit.getScheduler().runTask(this,
-                        () -> sender.sendMessage(messages.component("command-snapshot-failed")));
+                        () -> VoidAuthChat.send(sender, messages.component("command-snapshot-failed")));
             }
         });
     }
 
     private void forceLogin(CommandSender sender, String[] args) {
         if (!sender.hasPermission("voidauth.forcelogin")) {
-            sender.sendMessage(messages.component("command-permission-denied"));
+            VoidAuthChat.send(sender, messages.component("command-permission-denied"));
             return;
         }
         if (args.length != 1) {
-            sender.sendMessage(messages.component("usage-forcelogin"));
+            VoidAuthChat.send(sender, messages.component("usage-forcelogin"));
             return;
         }
         Player player = Bukkit.getPlayerExact(args[0]);
@@ -1467,7 +1506,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 if (candidate.name.equalsIgnoreCase(args[0])) { attempt = candidate; break; }
             }
             if (attempt == null) {
-                sender.sendMessage(messages.component("command-player-not-online"));
+                VoidAuthChat.send(sender, messages.component("command-player-not-online"));
                 return;
             }
             forceLoginPreJoin(sender, attempt);
@@ -1477,11 +1516,11 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         UUID token = connectionTokens.get(uuid);
         UUID accountUuid = sessions == null ? null : sessions.accountUuid(uuid).orElse(null);
         if (token == null || accountUuid == null) {
-            sender.sendMessage(messages.component("command-account-loading"));
+            VoidAuthChat.send(sender, messages.component("command-account-loading"));
             return;
         }
         if (sessions.isAuthenticated(uuid)) {
-            sender.sendMessage(messages.component("command-already-authenticated"));
+            VoidAuthChat.send(sender, messages.component("command-already-authenticated"));
             return;
         }
         Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
@@ -1491,28 +1530,28 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     .isPresent(); }
             catch (Exception ex) {
                 if (isEnabled()) Bukkit.getScheduler().runTask(this,
-                        () -> sender.sendMessage(messages.component("storage-unavailable")));
+                        () -> VoidAuthChat.send(sender, messages.component("storage-unavailable")));
                 return;
             }
             if (!isEnabled()) return;
             Bukkit.getScheduler().runTask(this, () -> {
                 if (!sender.hasPermission("voidauth.forcelogin")) return;
                 if (!registered) {
-                    sender.sendMessage(messages.component("command-no-registered-account"));
+                    VoidAuthChat.send(sender, messages.component("command-no-registered-account"));
                     return;
                 }
                 if (!token.equals(connectionTokens.get(uuid)) || !player.isOnline()
                         || !uuid.equals(player.getUniqueId())) {
-                    sender.sendMessage(messages.component("command-player-disconnected"));
+                    VoidAuthChat.send(sender, messages.component("command-player-disconnected"));
                     return;
                 }
                 if (sessions.isAuthenticated(uuid)) {
-                    sender.sendMessage(messages.component("command-already-authenticated"));
+                    VoidAuthChat.send(sender, messages.component("command-already-authenticated"));
                     return;
                 }
                 String address = playerAddress(player);
                 if (!sessions.authenticate(uuid, address)) {
-                    sender.sendMessage(messages.component("command-session-expired"));
+                    VoidAuthChat.send(sender, messages.component("command-session-expired"));
                     return;
                 }
                 for (Player other : onlinePlayers()) {
@@ -1520,10 +1559,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     if (!pending(other)) player.showPlayer(this, other);
                 }
                 Bukkit.getPluginManager().callEvent(new VoidAuthLoginEvent(player));
-                player.sendMessage(messages.component("admin-authenticated-session"));
+                VoidAuthChat.send(player, messages.component("admin-authenticated-session"));
                 showAfterAuthTitle(player, uuid);
                 playSuccessSound(player);
-                sender.sendMessage(messages.component("admin-authenticated-player", player.getName()));
+                VoidAuthChat.send(sender, messages.component("admin-authenticated-player", player.getName()));
                 getLogger().warning("Administrative force login by " + sender.getName() + " for "
                         + player.getName() + " (" + uuid + ").");
             });
@@ -1532,7 +1571,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
 
     private void forceLoginPreJoin(CommandSender sender, PreJoinAttempt attempt) {
         if (!attempt.processing.compareAndSet(false, true)) {
-            sender.sendMessage(messages.component("command-auth-in-progress"));
+            VoidAuthChat.send(sender, messages.component("command-auth-in-progress"));
             return;
         }
         Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
@@ -1543,27 +1582,27 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                         .isPresent();
             } catch (Exception ex) {
                 if (isEnabled()) Bukkit.getScheduler().runTask(this, () -> {
-                    sender.sendMessage(messages.component("storage-unavailable"));
+                    VoidAuthChat.send(sender, messages.component("storage-unavailable"));
                     attempt.processing.set(false);
                 });
                 return;
             }
             if (!isEnabled()) { attempt.processing.set(false); return; }
             Bukkit.getScheduler().runTask(this, () -> {
-                if (preJoinAttempts.get(attempt.connection.getProfile().getId()) != attempt
-                        || !attempt.connection.isConnected()) {
-                    sender.sendMessage(messages.component("command-player-disconnected"));
+                if (preJoinAttempts.get(attempt.uuid) != attempt
+                        || !configConnected((PlayerConfigurationConnection) attempt.connection)) {
+                    VoidAuthChat.send(sender, messages.component("command-player-disconnected"));
                     attempt.processing.set(false);
                     return;
                 }
                 if (!registered) {
-                    sender.sendMessage(messages.component("command-no-registered-account"));
+                    VoidAuthChat.send(sender, messages.component("command-no-registered-account"));
                     attempt.processing.set(false);
                     return;
                 }
-                forcedPreJoin.add(attempt.connection.getProfile().getId());
+                forcedPreJoin.add(attempt.uuid);
                 attempt.results.offer(VoidAuthAuthService.Result.SUCCESS);
-                sender.sendMessage(messages.component("admin-authenticated-player", attempt.name));
+                VoidAuthChat.send(sender, messages.component("admin-authenticated-player", attempt.name));
                 getLogger().warning("Administrative force login by " + sender.getName() + " for "
                         + attempt.name + " (" + attempt.accountUuid + ").");
             });
@@ -1597,28 +1636,28 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private void startImpersonation(CommandSender sender, String[] args,
             VoidAuthAccountStore.IdentityKind explicitKind) {
         if (!sender.hasPermission("voidauth.impersonate")) {
-            sender.sendMessage(messages.component("command-permission-denied"));
+            VoidAuthChat.send(sender, messages.component("command-permission-denied"));
             return;
         }
         if (args.length != 1 || !VoidAuthNameAdmission.isValidNickname(args[0])) {
-            sender.sendMessage(messages.component("forcelogin-usage"));
+            VoidAuthChat.send(sender, messages.component("forcelogin-usage"));
             return;
         }
         if (identityMode == VoidAuthIdentityMode.ONLINE) {
-            sender.sendMessage(messages.component("command-impersonation-mode"));
+            VoidAuthChat.send(sender, messages.component("command-impersonation-mode"));
             return;
         }
         if (sender instanceof Player player && impersonationBlocks(player)) {
-            sender.sendMessage(messages.component("impersonation-action-blocked"));
+            VoidAuthChat.send(sender, messages.component("impersonation-action-blocked"));
             return;
         }
         if (accounts == null || impersonationTickets == null) {
-            sender.sendMessage(messages.component("storage-unavailable"));
+            VoidAuthChat.send(sender, messages.component("storage-unavailable"));
             return;
         }
         String requested = args[0];
         if (targetOnline(requested, null)) {
-            sender.sendMessage(messages.component("command-target-online"));
+            VoidAuthChat.send(sender, messages.component("command-target-online"));
             return;
         }
         // Player-issued tickets no longer bind the issuer's socket address: behind modern proxy
@@ -1667,7 +1706,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     return;
                 }
                 if (targetOnline(resolved.name(), resolved.playerUuid())) {
-                    sender.sendMessage(messages.component("command-target-online"));
+                    VoidAuthChat.send(sender, messages.component("command-target-online"));
                     return;
                 }
                 var ticket = impersonationTickets.issue(resolved.accountUuid(), resolved.playerUuid(),
@@ -1678,7 +1717,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     case BEDROCK -> "impersonation-ticket-issued-bedrock";
                     case ELYBY -> "impersonation-ticket-issued-elyby";
                 };
-                sender.sendMessage(messages.component(issuedKey,
+                VoidAuthChat.send(sender, messages.component(issuedKey,
                         Map.of("player", resolved.name(),
                                 "seconds", Long.toString(impersonationTickets.ttl().toSeconds()))));
                 getLogger().warning("Administrative impersonation ticket issued by " + issuerName + " for "
@@ -1696,7 +1735,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (playerUuid != null && Bukkit.getPlayer(playerUuid) != null) return true;
         for (PreJoinAttempt attempt : preJoinAttempts.values()) {
             if (attempt.name.equalsIgnoreCase(name)
-                    || (playerUuid != null && playerUuid.equals(attempt.connection.getProfile().getId())))
+                    || (playerUuid != null && playerUuid.equals(attempt.uuid)))
                 return true;
         }
         return false;
@@ -1802,17 +1841,17 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             cancelPremium(player);
             return;
         }
-        if (args.length != 0) { player.sendMessage(messages.component("usage-premium")); return; }
+        if (args.length != 0) { VoidAuthChat.send(player, messages.component("usage-premium")); return; }
         UUID uuid = player.getUniqueId();
         UUID token = connectionTokens.get(uuid);
         UUID premiumUuid = identityMode == VoidAuthIdentityMode.ONLINE ? uuid : premiumSessions.get(uuid);
         UUID accountUuid = sessions == null ? null : sessions.accountUuid(uuid).orElse(null);
         if (token == null || accountUuid == null || !sessions.isAuthenticated(uuid)) {
-            player.sendMessage(messages.component("command-login-required"));
+            VoidAuthChat.send(player, messages.component("command-login-required"));
             return;
         }
         if (!activeOperations.add(uuid)) {
-            player.sendMessage(messages.component("2fa-operation-busy"));
+            VoidAuthChat.send(player, messages.component("2fa-operation-busy"));
             return;
         }
         Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
@@ -1860,11 +1899,11 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         UUID token = connectionTokens.get(uuid);
         UUID accountUuid = sessions == null ? null : sessions.accountUuid(uuid).orElse(null);
         if (token == null || accountUuid == null || !sessions.isAuthenticated(uuid)) {
-            player.sendMessage(messages.component("command-login-required"));
+            VoidAuthChat.send(player, messages.component("command-login-required"));
             return;
         }
         if (!activeOperations.add(uuid)) {
-            player.sendMessage(messages.component("2fa-operation-busy"));
+            VoidAuthChat.send(player, messages.component("2fa-operation-busy"));
             return;
         }
         Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
@@ -1889,16 +1928,16 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             cancelElyby(player);
             return;
         }
-        if (args.length != 0) { player.sendMessage(messages.component("usage-elyby")); return; }
+        if (args.length != 0) { VoidAuthChat.send(player, messages.component("usage-elyby")); return; }
         UUID uuid = player.getUniqueId();
         UUID token = connectionTokens.get(uuid);
         UUID accountUuid = sessions == null ? null : sessions.accountUuid(uuid).orElse(null);
         if (token == null || accountUuid == null || !sessions.isAuthenticated(uuid)) {
-            player.sendMessage(messages.component("command-login-required"));
+            VoidAuthChat.send(player, messages.component("command-login-required"));
             return;
         }
         if (!activeOperations.add(uuid)) {
-            player.sendMessage(messages.component("2fa-operation-busy"));
+            VoidAuthChat.send(player, messages.component("2fa-operation-busy"));
             return;
         }
         Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
@@ -1955,11 +1994,11 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         UUID token = connectionTokens.get(uuid);
         UUID accountUuid = sessions == null ? null : sessions.accountUuid(uuid).orElse(null);
         if (token == null || accountUuid == null || !sessions.isAuthenticated(uuid)) {
-            player.sendMessage(messages.component("command-login-required"));
+            VoidAuthChat.send(player, messages.component("command-login-required"));
             return;
         }
         if (!activeOperations.add(uuid)) {
-            player.sendMessage(messages.component("2fa-operation-busy"));
+            VoidAuthChat.send(player, messages.component("2fa-operation-busy"));
             return;
         }
         Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
@@ -2076,11 +2115,12 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
     }
 
-    @EventHandler public void onConfigure(AsyncPlayerConnectionConfigureEvent event) {
+    void onPaperConfigure(Object eventObject) {
+        AsyncPlayerConnectionConfigureEvent event = (AsyncPlayerConnectionConfigureEvent) eventObject;
         PlayerConfigurationConnection connection = event.getConnection();
         UUID uuid = connection.getProfile().getId();
         String name = connection.getProfile().getName();
-        if (uuid == null || name == null || !connection.isConnected() || !isEnabled()) return;
+        if (uuid == null || name == null || !configConnected(connection) || !isEnabled()) return;
         String address = connection.getClientAddress().getAddress().getHostAddress();
         PreJoinAttempt attempt = null;
         try {
@@ -2146,14 +2186,14 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             boolean chatForConnection = chatAuthentication || !dialogSupported(connection);
             if (chatForConnection && impersonation == null && !original) return;
             boolean canClose = impersonation == null && !original;
-            attempt = new PreJoinAttempt(connection, accountUuid, name, address, registered, original,
+            attempt = new PreJoinAttempt(connection, uuid, accountUuid, name, address, registered, original,
                     identityKind, canClose && registered && recoveryEnrolled(accountUuid), canClose);
             if (preJoinTickets.containsKey(uuid) || preJoinAttempts.putIfAbsent(uuid, attempt) != null) {
                 connection.disconnect(messageComponent(messages.get("disconnect-login-in-progress")));
                 return;
             }
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(loginTimeoutSeconds);
-            while (connection.isConnected() && isEnabled() && System.nanoTime() < deadline) {
+            while (configConnected(connection) && isEnabled() && System.nanoTime() < deadline) {
                 Duration cooldown = limiter.retryAfter(name, address);
                 if (!cooldown.isZero()) {
                     connection.disconnect(messageComponent(messages.get("disconnect-rate-limited")));
@@ -2181,25 +2221,26 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 }
                 connection.getAudience().sendMessage(messageComponent(authResultMessage(result)));
             }
-            if (connection.isConnected())
+            if (configConnected(connection))
                 connection.disconnect(messageComponent(messages.get("login-timeout")));
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            if (connection.isConnected())
+            if (configConnected(connection))
                 connection.disconnect(messageComponent(messages.get("disconnect-login-interrupted")));
         } catch (Exception ex) {
-            if (connection.isConnected())
+            if (configConnected(connection))
                 connection.disconnect(messageComponent(messages.get("auth-unavailable")));
         } finally {
             if (attempt != null) preJoinAttempts.remove(uuid, attempt);
         }
     }
 
-    @EventHandler public void onPreJoinClick(PlayerCustomClickEvent event) {
+    void onPaperClick(Object eventObject) {
+        PlayerCustomClickEvent event = (PlayerCustomClickEvent) eventObject;
         if (!(event.getCommonConnection() instanceof PlayerConfigurationConnection connection)) return;
         UUID uuid = connection.getProfile().getId();
         PreJoinAttempt attempt = preJoinAttempts.get(uuid);
-        if (attempt == null || attempt.connection != connection || !connection.isConnected() || !isEnabled()) return;
+        if (attempt == null || attempt.connection != connection || !configConnected(connection) || !isEnabled()) return;
         if (attempt.closed) return;
         if (event.getIdentifier().equals(VoidAuthPreJoinDialog.CLOSE)) {
             if (attempt.canClose) {
@@ -2302,8 +2343,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
     }
 
-    private void handlePreJoinRecovery(PlayerConfigurationConnection connection, PreJoinAttempt attempt,
-            PlayerCustomClickEvent event) {
+    private void handlePreJoinRecovery(Object connectionObject, PreJoinAttempt attempt, Object eventObject) {
+        PlayerConfigurationConnection connection = (PlayerConfigurationConnection) connectionObject;
+        PlayerCustomClickEvent event = (PlayerCustomClickEvent) eventObject;
         var response = event.getDialogResponseView();
         if (!attempt.recoveryMode || attempt.original || !attempt.registered || !attempt.recoveryAvailable
                 || response == null || !attempt.processing.compareAndSet(false, true)) return;
@@ -2333,8 +2375,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
                 VoidAuthRecoveryService.Result result;
                 try {
-                    result = recovery.recover(connection.getProfile().getId(), code, password, confirmation,
-                            attempt.address);
+                    result = recovery.recover(((PlayerConfigurationConnection) connectionObject).getProfile().getId(),
+                            code, password, confirmation, attempt.address);
                 } catch (Exception ex) {
                     result = null;
                 } finally {
@@ -2346,13 +2388,13 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 VoidAuthRecoveryService.Result outcome = result;
                 if (!isEnabled()) { attempt.processing.set(false); return; }
                 Bukkit.getScheduler().runTask(this, () -> {
-                    if (!connection.isConnected()) { attempt.processing.set(false); return; }
+                    if (!configConnected(connectionObject)) { attempt.processing.set(false); return; }
                     attempt.recoveryMode = outcome != VoidAuthRecoveryService.Result.SUCCESS;
                     if (outcome == VoidAuthRecoveryService.Result.SUCCESS)
-                        connection.getAudience().showDialog(VoidAuthPreJoinDialog.success(
-                                messages.get("dialog-recovery-success"), currentMessages()));
-                    else connection.getAudience().showDialog(VoidAuthPreJoinDialog.recovery(
-                            messages.get("dialog-recovery-failed"), currentMessages()));
+                        ((PlayerConfigurationConnection) connectionObject).getAudience().showDialog(
+                                VoidAuthPreJoinDialog.success(messages.get("dialog-recovery-success"), currentMessages()));
+                    else ((PlayerConfigurationConnection) connectionObject).getAudience().showDialog(
+                            VoidAuthPreJoinDialog.recovery(messages.get("dialog-recovery-failed"), currentMessages()));
                     attempt.processing.set(false);
                 });
             });
@@ -2365,8 +2407,8 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
     }
 
-    @EventHandler public void onConnectionClose(PlayerConnectionCloseEvent event) {
-        UUID uuid = event.getPlayerUniqueId();
+    void onPaperConnectionClose(Object eventObject) {
+        UUID uuid = ((PlayerConnectionCloseEvent) eventObject).getPlayerUniqueId();
         preJoinTickets.remove(uuid);
         forcedPreJoin.remove(uuid);
         accountKinds.remove(uuid);
@@ -2498,7 +2540,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                             if (!pending(other)) player.showPlayer(this, other);
                         }
                         Bukkit.getPluginManager().callEvent(new VoidAuthLoginEvent(player));
-                        player.sendMessage(messages.component("impersonation-session-started"));
+                        VoidAuthChat.send(player, messages.component("impersonation-session-started"));
                         showAfterAuthTitle(player, uuid);
                         playSuccessSound(player);
                         getLogger().warning("Administrative impersonation entry by "
@@ -2533,7 +2575,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                             if (!pending(other)) player.showPlayer(this, other);
                         }
                         Bukkit.getPluginManager().callEvent(new VoidAuthLoginEvent(player));
-                        player.sendMessage(messages.component("admin-authenticated-session"));
+                        VoidAuthChat.send(player, messages.component("admin-authenticated-session"));
                         showAfterAuthTitle(player, uuid);
                         return;
                     }
@@ -2547,7 +2589,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     return;
                 }
                 String command = hasAccount ? "login" : "register";
-                player.sendMessage(messages.component("account-" + command + "-prompt", player.getName()));
+                VoidAuthChat.send(player, messages.component("account-" + command + "-prompt", player.getName()));
                 showBeforeAuthTitle(player, command);
                 beginLoginXpCountdown(player);
                 Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
@@ -2693,14 +2735,14 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (VoidAuthQrMap.isProtectedEnrollment(this, event.getPlayer().getUniqueId(),
                 event.getItemDrop().getItemStack())) {
             event.setCancelled(true);
-            event.getPlayer().sendMessage(messages.component("qr-map-protected"));
+            VoidAuthChat.send(event.getPlayer(), messages.component("qr-map-protected"));
             return;
         }
         if (pending(event.getPlayer())) event.setCancelled(true);
     }
     @EventHandler public void onDeath(PlayerDeathEvent event) {
         if (VoidAuthQrMap.removeFrom(this, event.getDrops()) > 0)
-            event.getPlayer().sendMessage(messages.component("qr-map-protected"));
+            VoidAuthChat.send(event.getPlayer(), messages.component("qr-map-protected"));
     }
     @EventHandler(ignoreCancelled = true) public void onInventoryDrag(InventoryDragEvent event) {
         if (event.getWhoClicked() instanceof Player player && pending(player)) event.setCancelled(true);
@@ -2727,14 +2769,14 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (event.getDamager() instanceof Projectile projectile
                 && projectile.getShooter() instanceof Player shooter && pending(shooter)) event.setCancelled(true);
     }
-    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true) public void onChat(AsyncChatEvent event) {
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true) public void onChat(AsyncPlayerChatEvent event) {
         Player player = event.getPlayer();
         if (setupWizard != null && setupWizard.isActive(player.getUniqueId())
                 && !pending(player) && (player.isOp() || player.hasPermission("voidauth.admin"))) {
             event.setCancelled(true);
             UUID uuid = player.getUniqueId();
             UUID token = connectionTokens.get(uuid);
-            String response = LegacyComponentSerializer.legacySection().serialize(event.message());
+            String response = event.getMessage();
             Bukkit.getScheduler().runTask(this, () -> {
                 if (token != null && token.equals(connectionTokens.get(uuid)) && player.isOnline())
                     advanceSetup(player, response, false);
@@ -2761,11 +2803,11 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             next = setupWizard.advance(uuid, response);
         } catch (Exception ex) {
             getLogger().warning("Unable to save the VoidAuth setup configuration: " + ex.getClass().getSimpleName());
-            player.sendMessage(messages.component("storage-unavailable"));
+            VoidAuthChat.send(player, messages.component("storage-unavailable"));
             return;
         }
         if (next == null) {
-            player.sendMessage(messages.component("setup.invalid-response"));
+            VoidAuthChat.send(player, messages.component("setup.invalid-response"));
             return;
         }
         VoidAuthSetupButtons.show(player, next, currentMessages(), DIALOG_API_AVAILABLE);
@@ -2832,7 +2874,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             return false;
         }
         if (originalSession(player.getUniqueId())) {
-            player.sendMessage(messages.component("original-session-command-blocked"));
+            VoidAuthChat.send(player, messages.component("original-session-command-blocked"));
             return false;
         }
         return true;
@@ -2841,13 +2883,13 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private void processRecovery(Player player, String label, String raw) {
         if (!player.isOnline() || recovery == null) return;
         if (impersonationBlocks(player)) {
-            player.sendMessage(messages.component("impersonation-action-blocked"));
+            VoidAuthChat.send(player, messages.component("impersonation-action-blocked"));
             return;
         }
         String[] parts = raw.split(" ", -1);
         var action = VoidAuthRecoveryCommand.action(label, parts);
         if (action == null) {
-            player.sendMessage(messages.component(VoidAuthRecoveryCommand.usageKey(label, parts)));
+            VoidAuthChat.send(player, messages.component(VoidAuthRecoveryCommand.usageKey(label, parts)));
             return;
         }
         if (action == VoidAuthRecoveryCommand.Action.CANCEL) {
@@ -2858,27 +2900,27 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         boolean recovering = action == VoidAuthRecoveryCommand.Action.RECOVER;
         if (recovering != pending(player)) {
-            player.sendMessage(messages.component(recovering
+            VoidAuthChat.send(player, messages.component(recovering
                     ? "2fa-recovery-logged-out" : "2fa-login-required"));
             return;
         }
         if (action == VoidAuthRecoveryCommand.Action.SETUP && !player.getInventory().getItemInMainHand().getType().isAir()) {
-            player.sendMessage(messages.component("2fa-map-hand-not-empty"));
+            VoidAuthChat.send(player, messages.component("2fa-map-hand-not-empty"));
             return;
         }
         UUID uuid = player.getUniqueId();
         UUID token = connectionTokens.get(uuid);
         if (sessions.accountUuid(uuid).isEmpty()) {
-            player.sendMessage(messages.component("2fa-account-loading"));
+            VoidAuthChat.send(player, messages.component("2fa-account-loading"));
             return;
         }
         if (token == null || !activeOperations.add(uuid)) {
-            player.sendMessage(messages.component("2fa-operation-busy"));
+            VoidAuthChat.send(player, messages.component("2fa-operation-busy"));
             return;
         }
         if (!passwordWorkers.tryAcquire()) {
             activeOperations.remove(uuid);
-            player.sendMessage(messages.component("2fa-authentication-busy"));
+            VoidAuthChat.send(player, messages.component("2fa-authentication-busy"));
             return;
         }
         int firstArgument = recovering ? 1 : 2;
@@ -2910,13 +2952,13 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                         for (String warning : enrollment.uriWarnings()) getLogger().warning(warning);
                         int mapId = VoidAuthQrMap.give(this, player, enrollment.uri(), messages);
                         if (mapId < 0) {
-                            player.sendMessage(messages.component("2fa-map-hand-not-empty"));
+                            VoidAuthChat.send(player, messages.component("2fa-map-hand-not-empty"));
                             return;
                         }
-                        player.sendMessage(messages.component("2fa-setup-secret", Map.of("secret", enrollment.secret())));
-                        player.sendMessage(messages.component("2fa-setup-uri", Map.of("uri", enrollment.uri())));
-                        player.sendMessage(messages.component("2fa-setup-map"));
-                        player.sendMessage(messages.component("2fa-setup-confirm"));
+                        VoidAuthChat.send(player, messages.component("2fa-setup-secret", Map.of("secret", enrollment.secret())));
+                        VoidAuthChat.send(player, messages.component("2fa-setup-uri", Map.of("uri", enrollment.uri())));
+                        VoidAuthChat.send(player, messages.component("2fa-setup-map"));
+                        VoidAuthChat.send(player, messages.component("2fa-setup-confirm"));
                         getLogger().info("Issued authenticator QR map " + mapId + " to " + player.getName() + ".");
                     } else if (result == VoidAuthRecoveryService.Result.SUCCESS) {
                         if (action == VoidAuthRecoveryCommand.Action.CONFIRM) {
@@ -2924,10 +2966,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                             getLogger().info("Removed " + removed + " authenticator QR map(s) for "
                                     + player.getName() + " after confirmation.");
                         }
-                        player.sendMessage(messages.component(recovering
+                        VoidAuthChat.send(player, messages.component(recovering
                                 ? "2fa-password-reset" : "2fa-enabled"));
                     } else {
-                        player.sendMessage(messages.component("2fa-failed"));
+                        VoidAuthChat.send(player, messages.component("2fa-failed"));
                     }
                 } finally {
                     activeOperations.remove(uuid);
@@ -2948,10 +2990,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             VoidAuthRecoveryService.Result result =
                     VoidAuthQrMap.cancelEnrollment(this, player, recovery);
             if (result == VoidAuthRecoveryService.Result.SUCCESS)
-                player.sendMessage(messages.component("2fa-cancelled"));
+                VoidAuthChat.send(player, messages.component("2fa-cancelled"));
             else if (result == VoidAuthRecoveryService.Result.BUSY)
-                player.sendMessage(messages.component("2fa-operation-busy"));
-            else player.sendMessage(messages.component("2fa-cancel-nothing"));
+                VoidAuthChat.send(player, messages.component("2fa-operation-busy"));
+            else VoidAuthChat.send(player, messages.component("2fa-cancel-nothing"));
             return;
         }
         if (!player.hasPermission("voidauth.admin")) {
@@ -2960,19 +3002,19 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         Player target = Bukkit.getPlayerExact(targetName);
         if (target == null) {
-            player.sendMessage(messages.component("command-player-not-online"));
+            VoidAuthChat.send(player, messages.component("command-player-not-online"));
             return;
         }
         VoidAuthRecoveryService.Result result =
                 VoidAuthQrMap.cancelEnrollment(this, target, recovery);
         if (result == VoidAuthRecoveryService.Result.SUCCESS) {
-            target.sendMessage(messages.component("2fa-cancelled"));
-            player.sendMessage(messages.component("2fa-cancelled-other", target.getName()));
+            VoidAuthChat.send(target, messages.component("2fa-cancelled"));
+            VoidAuthChat.send(player, messages.component("2fa-cancelled-other", target.getName()));
             getLogger().info(player.getName() + " cancelled the 2FA enrollment of " + target.getName() + ".");
         } else if (result == VoidAuthRecoveryService.Result.BUSY) {
-            player.sendMessage(messages.component("2fa-operation-busy"));
+            VoidAuthChat.send(player, messages.component("2fa-operation-busy"));
         } else {
-            player.sendMessage(messages.component("2fa-cancel-other-nothing", target.getName()));
+            VoidAuthChat.send(player, messages.component("2fa-cancel-other-nothing", target.getName()));
         }
     }
 
@@ -2983,12 +3025,12 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (!allowSecurityCommand(player, command)) return;
         if ((command.equals("changepassword") || command.equals("unregister"))
                 && impersonationBlocks(player)) {
-            player.sendMessage(messages.component("impersonation-action-blocked"));
+            VoidAuthChat.send(player, messages.component("impersonation-action-blocked"));
             return;
         }
         boolean requiresAuth = command.equals("changepassword") || command.equals("unregister");
-        if (requiresAuth && pending(player)) { player.sendMessage(messages.component("command-login-required")); return; }
-        if (!requiresAuth && !pending(player)) { player.sendMessage(messages.component("player-already-authenticated")); return; }
+        if (requiresAuth && pending(player)) { VoidAuthChat.send(player, messages.component("command-login-required")); return; }
+        if (!requiresAuth && !pending(player)) { VoidAuthChat.send(player, messages.component("player-already-authenticated")); return; }
         int expected = command.equals("login") ? 2 : command.equals("changepassword") ? 4 : 3;
         if (parts.length != expected) {
             String usageKey = switch (command) {
@@ -2998,7 +3040,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 case "unregister" -> "usage-unregister";
                 default -> "command-invalid-args";
             };
-            player.sendMessage(messages.component(usageKey));
+            VoidAuthChat.send(player, messages.component(usageKey));
             return;
         }
         UUID uuid = player.getUniqueId();
@@ -3006,7 +3048,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (connectionToken == null) return;
         UUID accountUuid = sessions.accountUuid(uuid).orElse(null);
         if (accountUuid == null) {
-            player.sendMessage(messages.component("2fa-account-loading"));
+            VoidAuthChat.send(player, messages.component("2fa-account-loading"));
             return;
         }
         String name = player.getName();
@@ -3014,7 +3056,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         boolean verifiesPassword = command.equals("login") || requiresAuth;
         Duration retryAfter = limiter.retryAfter(name, address);
         if (verifiesPassword && !retryAfter.isZero()) {
-            player.sendMessage(messages.component("command-retry-in",
+            VoidAuthChat.send(player, messages.component("command-retry-in",
                     Map.of("seconds", String.valueOf(Math.max(1, (retryAfter.toMillis() + 999) / 1000)))));
             return;
         }
@@ -3028,12 +3070,12 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             }
         }
         if (!activeOperations.add(uuid)) {
-            player.sendMessage(messages.component("password-operation-busy"));
+            VoidAuthChat.send(player, messages.component("password-operation-busy"));
             return;
         }
         if (!passwordWorkers.tryAcquire()) {
             activeOperations.remove(uuid);
-            player.sendMessage(messages.component("2fa-authentication-busy"));
+            VoidAuthChat.send(player, messages.component("2fa-authentication-busy"));
             return;
         }
         char[][] secrets = new char[parts.length - 1][];
@@ -3081,7 +3123,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         }
         if (!connectionToken.equals(connectionTokens.get(uuid)) || !player.isOnline()
                 || !player.getUniqueId().equals(uuid)) return;
-        if (result == null) { player.sendMessage(messages.component("storage-unavailable")); return; }
+        if (result == null) { VoidAuthChat.send(player, messages.component("storage-unavailable")); return; }
         if (result == VoidAuthAuthService.Result.SUCCESS) {
             if (command.equals("unregister")) {
                 player.kick(messageComponent(messages.get("account-removed", player.getName())));
@@ -3120,7 +3162,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                         getLogger().warning("Could not save login metadata.");
                     }
                 });
-            } else player.sendMessage(messages.component("password-changed", player.getName()));
+            } else VoidAuthChat.send(player, messages.component("password-changed", player.getName()));
         } else {
             player.sendMessage(authResultMessage(result));
         }
@@ -3171,7 +3213,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             TitleTimings timings) {
         var times = Title.Times.times(ticksDuration(timings.fadeIn()),
                 ticksDuration(timings.stayTicks(loginTimeoutSeconds)), ticksDuration(timings.fadeOut()));
-        player.showTitle(Title.title(title, subtitle, times));
+        VoidAuthChat.title(player, Title.title(title, subtitle, times));
     }
 
     private static @NonNull Duration ticksDuration(int ticks) {

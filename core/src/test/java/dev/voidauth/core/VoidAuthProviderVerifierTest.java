@@ -158,4 +158,24 @@ final class VoidAuthProviderVerifierTest {
         assertEquals(1, ely.joins.get());
         assertEquals(1, mojang.joins.get()); // availability fail-safe used Mojang, proof still required
     }
+
+    @Test void mojangSessionWinsWhenTheNameAlsoExistsOnElyBy() {
+        // Same nickname registered at BOTH providers. Lookup hits Ely.by first, but the
+        // client presented a Mojang session: Ely.by hasJoined rejects it, and the proof
+        // must fall through to Mojang instead of condemning the player as "Ely.by".
+        var mojang = new Stub(status(VoidAuthProfileVerifier.Status.PREMIUM, MOJANG_UUID, "Dual"),
+                status(VoidAuthProfileVerifier.Status.VERIFIED, MOJANG_UUID, "Dual"));
+        var ely = new Stub(status(VoidAuthProfileVerifier.Status.PREMIUM, ELY_UUID, "Dual"),
+                status(VoidAuthProfileVerifier.Status.INVALID, null, null)); // no Ely.by session
+        var composite = composite(mojang, ely);
+        assertEquals(ELY_UUID, composite.lookup("Dual").uuid()); // Ely.by answers lookup first
+        var proof = composite.hasJoined("Dual", ELY_UUID, "abc123");
+        assertEquals(VoidAuthProfileVerifier.Status.VERIFIED, proof.status());
+        assertEquals(MOJANG_UUID, proof.uuid());
+        assertEquals(1, ely.joins.get());
+        assertEquals(1, mojang.joins.get());
+        // The binding identity follows the provider that actually proved the session.
+        assertEquals(VoidAuthProviderVerifier.Provider.MOJANG, composite.providerOf("Dual"));
+        assertEquals(VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM.name(), composite.identityKindOf("Dual"));
+    }
 }

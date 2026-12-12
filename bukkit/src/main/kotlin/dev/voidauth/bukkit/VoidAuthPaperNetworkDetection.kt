@@ -16,6 +16,10 @@ object VoidAuthPaperNetworkDetection {
             val enabled = velocity.javaClass.getField("enabled").getBoolean(velocity)
             val secret = velocity.javaClass.getField("secret").get(velocity) as? String
             Triple(enabled, !secret.isNullOrBlank(), legacyBungee(proxies))
+        } catch (ex: ClassNotFoundException) {
+            // Not a Paper server (Spigot/CraftBukkit): there are no Paper proxy
+            // settings to check, and no Velocity forwarding can be in effect.
+            return
         } catch (ex: Exception) {
             throw VoidAuthNetworkConfigurationException(
                 "Paper proxy settings could not be checked. VoidAuth stopped to protect accounts."

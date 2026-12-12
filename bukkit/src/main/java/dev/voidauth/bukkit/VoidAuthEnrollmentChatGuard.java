@@ -2,13 +2,13 @@ package dev.voidauth.bukkit;
 
 import dev.voidauth.core.VoidAuthPendingCodeGuard;
 import dev.voidauth.core.VoidAuthRecoveryService;
-import io.papermc.paper.event.player.AsyncChatEvent;
 import java.util.Objects;
 import java.util.function.Supplier;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
 
 /** Stops public chat while a player's 2FA enrollment is pending. */
 final class VoidAuthEnrollmentChatGuard implements Listener {
@@ -22,7 +22,7 @@ final class VoidAuthEnrollmentChatGuard implements Listener {
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
-    public void onChat(AsyncChatEvent event) {
+    public void onChat(AsyncPlayerChatEvent event) {
         Player player = event.getPlayer();
         if (!VoidAuthPendingCodeGuard.shouldBlockChat(recovery.get(), player.getUniqueId())) return;
         event.setCancelled(true);

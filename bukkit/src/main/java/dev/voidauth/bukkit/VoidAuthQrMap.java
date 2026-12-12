@@ -45,8 +45,15 @@ final class VoidAuthQrMap {
         ItemStack map = new ItemStack(Material.FILLED_MAP);
         MapMeta meta = (MapMeta) map.getItemMeta();
         meta.setMapView(view);
-        meta.customName(messages.component("2fa-map-title"));
-        meta.lore(List.of(messages.component("2fa-map-lore")));
+        if (VoidAuthChat.platformAudiencesAvailable()) {
+            // Spigot/CraftBukkit: Adventure item-meta methods do not exist there.
+            var legacy = net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer.legacySection();
+            meta.setDisplayName(legacy.serialize(messages.component("2fa-map-title")));
+            meta.setLore(List.of(legacy.serialize(messages.component("2fa-map-lore"))));
+        } else {
+            meta.customName(messages.component("2fa-map-title"));
+            meta.lore(List.of(messages.component("2fa-map-lore")));
+        }
         meta.getPersistentDataContainer().set(new NamespacedKey(plugin, "2fa_qr"),
                 PersistentDataType.BYTE, (byte) 1);
         map.setItemMeta(meta);

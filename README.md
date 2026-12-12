@@ -4,7 +4,7 @@ Autenticação por senha para jogadores Java, offline e verificados, no mesmo se
 
 O VoidAuth existe para resolver um problema específico: servidores que aceitam contas originais e não originais sem precisar de proxy, sem `online-mode=true` e sem montar dois servidores. Ele verifica a identidade Mojang no próprio handshake de login, permitindo que quem tem uma conta original entre diretamente e que os demais jogadores registrem uma senha.
 
-> **Status:** versão publicada mais recente é a **0.1.7**. Use em um servidor de testes antes de levar para produção.
+> **Status:** versão publicada mais recente é a **0.1.8**. Use em um servidor de testes antes de levar para produção.
 >
 > **Download:** [GitHub Releases](https://github.com/abeia-dev/VoidAuth/releases) · [Modrinth](https://modrinth.com/plugin/voidauthbr)
 
@@ -133,10 +133,24 @@ Garantias da importação:
 - Contas FastLogin premium são importadas sem senha, vinculadas à identidade original (auto-login premium).
 - O export JSON exige hashes Argon2id: se ainda houver contas legadas não promovidas (que nunca logaram desde o import) ou sem senha (premium), o export é recusado com aviso no console — depois do primeiro login de cada conta, elas são promovidas e o export volta a funcionar.
 
+## Servidores e versões suportados
+
+| Servidor | Versões | JAR |
+| --- | --- | --- |
+| Paper | 1.21.6+ (testado em runtime na 1.21.8, 26.3 e 26.4) | `VoidAuth-<versão>.jar` |
+| Purpur | 26.3 (testado em runtime) | mesmo JAR do Paper |
+| Leaf | 26.3 (testado em runtime) | mesmo JAR do Paper |
+| Spigot / CraftBukkit | 26.3+ (variante própria, chat-only) | `VoidAuth-<versão>-Spigot.jar` |
+| Velocity | proxy (par do backend Paper) | `VoidAuthVelocity-<versão>.jar` |
+| Fabric (servidor) | Minecraft 26.4 | `VoidAuthFabric-<versão>.jar` |
+| Folia | **não suportado** (sem criação de mundos em runtime para o mundo de espera) | — |
+
+Em servidores **anteriores à 1.21.6** (e no Spigot), o assistente de primeira configuração **não pergunta** o método de login (chat ou formulário): o chat é usado sempre, já que o formulário/dialog não existe nessas versões.
+
 ## Requisitos
 
 - Java 25 para executar qualquer módulo (Paper, Velocity e Fabric) e para compilar o projeto.
-- Paper, Purpur ou Leaf **26.3 ou 26.4** (o mesmo JAR do Paper; para o Fabric, Minecraft 26.4 com Fabric API 0.169.3+).
+- Paper, Purpur ou Leaf **1.21.6+** (o mesmo JAR do Paper; para o Fabric, Minecraft 26.4 com Fabric API 0.169.3+).
 - Gradle pelo wrapper do repositório (somente para compilar).
 
 O PacketEvents já vem embutido no JAR. Não é necessário instalá-lo separadamente.

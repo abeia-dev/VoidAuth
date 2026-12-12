@@ -1,7 +1,7 @@
 name: VoidAuth
 version: '${version}'
 main: dev.voidauth.bukkit.VoidAuthBukkitPlugin
-api-version: '26.3'
+api-version: '1.21.6'
 load: POSTWORLD
 softdepend: [ProtocolLib, ProtocolSupport, ViaVersion, ViaBackwards, ViaRewind, Floodgate, Geyser-Spigot, PlaceholderAPI]
 description: Password authentication for verified Java players

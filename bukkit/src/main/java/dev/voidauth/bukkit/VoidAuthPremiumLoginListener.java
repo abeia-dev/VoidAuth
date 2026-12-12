@@ -207,8 +207,11 @@ final class VoidAuthPremiumLoginListener extends PacketListenerAbstract {
                         disconnect(user, msg("disconnect-verification-temporarily-unavailable", MSG_UNAVAILABLE));
                         return;
                     }
+                    // The verified UUID is authoritative: when the same name exists at both
+                    // providers, the proof may succeed at the other provider under its own
+                    // UUID (see VoidAuthProviderVerifier.hasJoined).
                     if (result.status() != VoidAuthProfileVerifier.Status.VERIFIED
-                            || !pending.mojangUuid().equals(result.uuid()) || result.name() == null
+                            || result.uuid() == null || result.name() == null
                             || !pending.name().equalsIgnoreCase(result.name())) {
                         disconnect(user, proofMessage(pending.name()));
                         return;

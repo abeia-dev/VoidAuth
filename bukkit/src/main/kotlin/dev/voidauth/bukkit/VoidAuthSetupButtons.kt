@@ -15,57 +15,57 @@ internal object VoidAuthSetupButtons {
     fun show(player: Player, step: Step, messages: VoidAuthMessages, showFormMethod: Boolean = true) {
         when (step) {
             Step.WELCOME -> {
-                player.sendMessage(titled(messages, "setup.welcome-title"))
-                player.sendMessage(colored(messages, "setup.welcome", NamedTextColor.YELLOW))
+                VoidAuthChat.send(player, titled(messages, "setup.welcome-title"))
+                VoidAuthChat.send(player, colored(messages, "setup.welcome", NamedTextColor.YELLOW))
                 player.sendMessage(heading(messages, "setup.welcome-permission"))
                 player.sendMessage(heading(messages, "setup.welcome-login"))
-                player.sendMessage(described(messages, "setup.method-chat-desc", NamedTextColor.GREEN))
+                VoidAuthChat.send(player, described(messages, "setup.method-chat-desc", NamedTextColor.GREEN))
                 if (showFormMethod) {
-                    player.sendMessage(described(messages, "setup.method-form-desc", NamedTextColor.GOLD))
+                    VoidAuthChat.send(player, described(messages, "setup.method-form-desc", NamedTextColor.GOLD))
                 }
                 player.sendMessage(heading(messages, "setup.welcome-identity"))
-                player.sendMessage(described(messages, "setup.mode-auto", NamedTextColor.GREEN))
-                player.sendMessage(described(messages, "setup.mode-offline", NamedTextColor.YELLOW))
-                player.sendMessage(described(messages, "setup.mode-online", NamedTextColor.BLUE))
-                player.sendMessage(described(messages, "setup.mode-online-only", NamedTextColor.LIGHT_PURPLE))
-                player.sendMessage(described(messages, "setup.mode-proxy", NamedTextColor.GRAY))
+                VoidAuthChat.send(player, described(messages, "setup.mode-auto", NamedTextColor.GREEN))
+                VoidAuthChat.send(player, described(messages, "setup.mode-offline", NamedTextColor.YELLOW))
+                VoidAuthChat.send(player, described(messages, "setup.mode-online", NamedTextColor.BLUE))
+                VoidAuthChat.send(player, described(messages, "setup.mode-online-only", NamedTextColor.LIGHT_PURPLE))
+                VoidAuthChat.send(player, described(messages, "setup.mode-proxy", NamedTextColor.GRAY))
                 player.sendMessage(heading(messages, "setup.welcome-language"))
                 player.sendMessage(heading(messages, "setup.welcome-name"))
-                player.sendMessage(Component.empty())
-                player.sendMessage(button(messages.get("setup.button-start"), "start", messages))
+                VoidAuthChat.send(player, Component.empty())
+                VoidAuthChat.send(player, button(messages.get("setup.button-start"), "start", messages))
             }
             Step.SERVER_NAME -> {
-                player.sendMessage(titled(messages, "setup.server-name-prompt"))
-                player.sendMessage(colored(messages, "setup.button-type-name", NamedTextColor.YELLOW)
+                VoidAuthChat.send(player, titled(messages, "setup.server-name-prompt"))
+                VoidAuthChat.send(player, colored(messages, "setup.button-type-name", NamedTextColor.YELLOW)
                     .decoration(TextDecoration.BOLD, true))
             }
             Step.LANGUAGE -> {
-                player.sendMessage(titled(messages, "setup.language-prompt"))
-                player.sendMessage(Component.empty())
+                VoidAuthChat.send(player, titled(messages, "setup.language-prompt"))
+                VoidAuthChat.send(player, Component.empty())
                 VoidAuthI18n.LANGUAGES.chunked(4).forEach { languages ->
-                    player.sendMessage(row(languages.map { button(it, it, messages) }))
+                    VoidAuthChat.send(player, row(languages.map { button(it, it, messages) }))
                 }
             }
             Step.AUTH_MODE -> {
-                player.sendMessage(titled(messages, "setup.auth-mode-prompt"))
-                player.sendMessage(described(messages, "setup.mode-auto", NamedTextColor.GREEN))
-                player.sendMessage(described(messages, "setup.mode-offline", NamedTextColor.YELLOW))
-                player.sendMessage(described(messages, "setup.mode-online", NamedTextColor.BLUE))
-                player.sendMessage(described(messages, "setup.mode-online-only", NamedTextColor.LIGHT_PURPLE))
-                player.sendMessage(described(messages, "setup.mode-proxy", NamedTextColor.GRAY))
-                player.sendMessage(Component.empty())
+                VoidAuthChat.send(player, titled(messages, "setup.auth-mode-prompt"))
+                VoidAuthChat.send(player, described(messages, "setup.mode-auto", NamedTextColor.GREEN))
+                VoidAuthChat.send(player, described(messages, "setup.mode-offline", NamedTextColor.YELLOW))
+                VoidAuthChat.send(player, described(messages, "setup.mode-online", NamedTextColor.BLUE))
+                VoidAuthChat.send(player, described(messages, "setup.mode-online-only", NamedTextColor.LIGHT_PURPLE))
+                VoidAuthChat.send(player, described(messages, "setup.mode-proxy", NamedTextColor.GRAY))
+                VoidAuthChat.send(player, Component.empty())
                 listOf("AUTO", "OFFLINE_ONLY", "ONLINE", "ONLINE_ONLY", "PROXY")
-                    .forEach { player.sendMessage(button(it, it, messages)) }
+                    .forEach { VoidAuthChat.send(player, button(it, it, messages)) }
             }
             Step.AUTH_METHOD -> {
-                player.sendMessage(titled(messages, "setup.auth-method-prompt"))
-                player.sendMessage(described(messages, "setup.method-chat-desc", NamedTextColor.GREEN))
-                player.sendMessage(described(messages, "setup.method-form-desc", NamedTextColor.GOLD))
-                player.sendMessage(Component.empty())
-                player.sendMessage(button(messages.get("setup.option-chat"), "chat", messages))
-                player.sendMessage(button(messages.get("setup.option-form"), "form", messages))
+                VoidAuthChat.send(player, titled(messages, "setup.auth-method-prompt"))
+                VoidAuthChat.send(player, described(messages, "setup.method-chat-desc", NamedTextColor.GREEN))
+                VoidAuthChat.send(player, described(messages, "setup.method-form-desc", NamedTextColor.GOLD))
+                VoidAuthChat.send(player, Component.empty())
+                VoidAuthChat.send(player, button(messages.get("setup.option-chat"), "chat", messages))
+                VoidAuthChat.send(player, button(messages.get("setup.option-form"), "form", messages))
             }
-            Step.COMPLETED -> player.sendMessage(titled(messages, "setup.completed"))
+            Step.COMPLETED -> VoidAuthChat.send(player, titled(messages, "setup.completed"))
         }
         if (step != Step.COMPLETED) {
             val cancelLabel = messages.get("setup.button-cancel")
@@ -76,8 +76,8 @@ internal object VoidAuthSetupButtons {
                 .hoverEvent(HoverEvent.showText(
                     Component.text("${messages.get("setup.button-hover")}: $cancelLabel", NamedTextColor.RED)
                         .decoration(TextDecoration.UNDERLINED, true)))
-            player.sendMessage(Component.empty())
-            player.sendMessage(cancel)
+            VoidAuthChat.send(player, Component.empty())
+            VoidAuthChat.send(player, cancel)
         }
     }
 

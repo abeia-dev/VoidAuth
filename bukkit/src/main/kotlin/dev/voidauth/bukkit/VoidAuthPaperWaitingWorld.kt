@@ -37,7 +37,7 @@ class VoidAuthPaperWaitingWorld private constructor(
     private val positions: Path,
     private val pending: Predicate<Player>,
     private val failureMessage: Supplier<Component>
-) : Listener {
+) : Listener, VoidAuthWaitingWorldHandle {
     @EventHandler(priority = EventPriority.HIGHEST)
     fun selectSpawn(event: AsyncPlayerSpawnLocationEvent) {
         val original = event.spawnLocation.clone()
@@ -60,7 +60,7 @@ class VoidAuthPaperWaitingWorld private constructor(
     }
 
     /** Only called when a verified session is about to enter gameplay. */
-    fun release(player: Player): Boolean {
+    override fun release(player: Player): Boolean {
         if (player.world.key != KEY) return true
         val destination = try {
             read(player.uniqueId) ?: gameplaySpawn.clone()

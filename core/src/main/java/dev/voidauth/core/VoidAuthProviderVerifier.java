@@ -73,16 +73,33 @@ public final class VoidAuthProviderVerifier implements VoidAuthProfileVerifier {
     }
 
     @Override public Result hasJoined(String name, UUID expectedUuid, String serverIdHash) {
-        if (providerOf(name) == Provider.ELYBY) {
-            Result result = elyBy.hasJoined(name, expectedUuid, serverIdHash);
-            if (result != null && result.status() == Status.UNAVAILABLE)
-                // Availability fail-safe: Mojang may still hold a valid signed session for this
-                // name; a pirate has none at either provider and stays rejected.
-                return mojang.hasJoined(name, expectedUuid, serverIdHash);
-            return result;
+        // The session proof decides the provider, never the name alone: the same
+        // nickname can be registered at BOTH Mojang and Ely.by, and the lookup
+        // order (Ely.by first) must not condemn a genuine Mojang session. Try the
+        // preferred provider with the pending UUID; if that session does not
+        // validate there, try the other provider with ITS OWN profile UUID.
+        // Only a proof that verifies at a provider binds the account to that
+        // provider (remembered below, so the identity kind follows the proof).
+        Provider preferred = providerOf(name);
+        VoidAuthProfileVerifier preferredVerifier = preferred == Provider.ELYBY ? elyBy : mojang;
+        VoidAuthProfileVerifier otherVerifier = preferred == Provider.ELYBY ? mojang : elyBy;
+        Provider other = preferred == Provider.ELYBY ? Provider.MOJANG : Provider.ELYBY;
+
+        Result first = preferredVerifier.hasJoined(name, expectedUuid, serverIdHash);
+        if (first != null && first.status() == Status.VERIFIED) {
+            remember(name, preferred);
+            return first;
         }
-        // Never call Ely.by for names that are not Ely.by-registered.
-        return mojang.hasJoined(name, expectedUuid, serverIdHash);
+        Result otherLookup = otherVerifier.lookup(name);
+        if (otherLookup != null && otherLookup.status() == Status.PREMIUM && otherLookup.uuid() != null) {
+            Result second = otherVerifier.hasJoined(name, otherLookup.uuid(), serverIdHash);
+            if (second != null && second.status() == Status.VERIFIED) {
+                remember(name, other);
+                return second;
+            }
+            if (second != null && (first == null || first.status() != Status.UNAVAILABLE)) first = second;
+        }
+        return first;
     }
 
     /** The provider that produced the last premium lookup for this name (MOJANG when unknown). */
