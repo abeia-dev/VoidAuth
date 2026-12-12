@@ -84,6 +84,23 @@ final class VoidAuthSetupWizardTest {
     }
 
     @Test
+    fun `without dialog support the login-method question is skipped entirely`() {
+        val config = configFile()
+        val uuid = UUID.randomUUID()
+        val wizard = VoidAuthSetupWizard.create(config, false)
+        assertFalse(wizard.allowsFormMethod())
+        assertEquals(VoidAuthSetupWizard.Step.WELCOME, wizard.start(uuid, true))
+        assertEquals(VoidAuthSetupWizard.Step.SERVER_NAME, wizard.advance(uuid, "start"))
+        assertEquals(VoidAuthSetupWizard.Step.LANGUAGE, wizard.advance(uuid, "Sem Dialogo"))
+        assertEquals(VoidAuthSetupWizard.Step.AUTH_MODE, wizard.advance(uuid, "pt-BR"))
+        // No AUTH_METHOD step on servers without dialogs: answering the mode finishes setup.
+        assertEquals(VoidAuthSetupWizard.Step.COMPLETED, wizard.advance(uuid, "AUTO"))
+        assertTrue(wizard.isFinished())
+        val saved = Files.readString(config, StandardCharsets.UTF_8)
+        assertFalse(saved.contains("auth-method: form"), "form must never be written without dialog support")
+    }
+
+    @Test
     fun `nothing missing means completed immediately and config untouched`() {
         val config = dir.resolve("config.yml")
         Files.writeString(config, template

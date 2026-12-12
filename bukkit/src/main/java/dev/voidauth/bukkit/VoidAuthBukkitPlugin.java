@@ -357,7 +357,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             titleSettings = loadTitleSettings();
             serverName = loadServerName();
             limiter = runtime.newRateLimiter(Clock.systemUTC());
-            setupWizard = VoidAuthSetupWizard.create(getDataFolder().toPath().resolve("config.yml"));
+            setupWizard = VoidAuthSetupWizard.create(getDataFolder().toPath().resolve("config.yml"), DIALOG_API_AVAILABLE);
             if (setupWizard != null && !setupWizard.isFinished())
                 getLogger().info(messages.getPlain("setup.first-start-notice"));
             freshInstallAtStartup = isFreshInstall();
@@ -654,8 +654,25 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         return sessions == null || !sessions.isAuthenticated(player.getUniqueId());
     }
 
+    /**
+     * The Dialog API exists only on Paper 1.21.6+ (and forks carrying it). Servers
+     * without it (older Paper, Spigot/CraftBukkit) always use chat login, and the
+     * setup wizard never asks the chat-vs-form question there.
+     */
+    static final boolean DIALOG_API_AVAILABLE = hasClass("io.papermc.paper.dialog.Dialog");
+
+    private static boolean hasClass(String name) {
+        try {
+            Class.forName(name);
+            return true;
+        } catch (ClassNotFoundException ex) {
+            return false;
+        }
+    }
+
     /** True when the client can render Paper dialogs (1.21.6+); unknown versions keep the form. */
     private boolean dialogSupported(PlayerConfigurationConnection connection) {
+        if (!DIALOG_API_AVAILABLE) return false;
         Integer originalProtocol = viaClientProtocol == null ? null : viaClientProtocol.get(connection.getProfile().getId());
         return clientVersions == null || clientVersions.supportsDialogs(connection.getAddress(), originalProtocol);
     }
@@ -688,7 +705,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         if (step == null || step == VoidAuthSetupWizard.Step.COMPLETED) return false;
         clearWizardMobTargets(player);
         player.sendMessage(messages.component("setup.admin-confirmed", player.getName()));
-        VoidAuthSetupButtons.show(player, step, currentMessages());
+        VoidAuthSetupButtons.show(player, step, currentMessages(), DIALOG_API_AVAILABLE);
         return true;
     }
 
@@ -1072,7 +1089,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     return true;
                 }
                 clearWizardMobTargets(player);
-                VoidAuthSetupButtons.show(player, step, currentMessages());
+                VoidAuthSetupButtons.show(player, step, currentMessages(), DIALOG_API_AVAILABLE);
             } else if (args.length == 2 && args[1].equalsIgnoreCase("cancel")) {
                 setupWizard.cancel(player.getUniqueId());
                 wizardOffered.remove(player.getUniqueId());
@@ -2751,7 +2768,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             player.sendMessage(messages.component("setup.invalid-response"));
             return;
         }
-        VoidAuthSetupButtons.show(player, next, currentMessages());
+        VoidAuthSetupButtons.show(player, next, currentMessages(), DIALOG_API_AVAILABLE);
         if (next == VoidAuthSetupWizard.Step.COMPLETED) {
             // Apply the just-saved pre-configuration through the same console reload
             // an operator would run, then release the player to gameplay.

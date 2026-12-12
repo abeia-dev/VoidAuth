@@ -12,7 +12,7 @@ import org.bukkit.entity.Player
 
 internal object VoidAuthSetupButtons {
     @JvmStatic
-    fun show(player: Player, step: Step, messages: VoidAuthMessages) {
+    fun show(player: Player, step: Step, messages: VoidAuthMessages, showFormMethod: Boolean = true) {
         when (step) {
             Step.WELCOME -> {
                 player.sendMessage(titled(messages, "setup.welcome-title"))
@@ -20,7 +20,9 @@ internal object VoidAuthSetupButtons {
                 player.sendMessage(heading(messages, "setup.welcome-permission"))
                 player.sendMessage(heading(messages, "setup.welcome-login"))
                 player.sendMessage(described(messages, "setup.method-chat-desc", NamedTextColor.GREEN))
-                player.sendMessage(described(messages, "setup.method-form-desc", NamedTextColor.GOLD))
+                if (showFormMethod) {
+                    player.sendMessage(described(messages, "setup.method-form-desc", NamedTextColor.GOLD))
+                }
                 player.sendMessage(heading(messages, "setup.welcome-identity"))
                 player.sendMessage(described(messages, "setup.mode-auto", NamedTextColor.GREEN))
                 player.sendMessage(described(messages, "setup.mode-offline", NamedTextColor.YELLOW))

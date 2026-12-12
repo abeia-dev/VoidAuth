@@ -30,7 +30,10 @@ import java.util.regex.Pattern
  * <p>Players interact through clickable chat buttons; free text is only requested for the server
  * name, which has no fixed set of options.</p>
  */
-class VoidAuthSetupWizard private constructor(val configFile: Path) {
+class VoidAuthSetupWizard private constructor(
+    val configFile: Path,
+    private val allowFormMethod: Boolean = true
+) {
 
     /** Step of the setup wizard. */
     enum class Step { WELCOME, SERVER_NAME, LANGUAGE, AUTH_MODE, AUTH_METHOD, COMPLETED }
@@ -61,6 +64,13 @@ class VoidAuthSetupWizard private constructor(val configFile: Path) {
 
     /** Reports whether setup was already completed (persisted across restarts). */
     fun isFinished(): Boolean = finished
+
+    /**
+     * Whether the login-method question (chat vs. dialog form) may be asked at all.
+     * False on servers without the Dialog API (pre-1.21.6 Paper and non-Paper servers):
+     * those always use chat, so the wizard never asks and never writes `form`.
+     */
+    fun allowsFormMethod(): Boolean = allowFormMethod
 
     /**
      * Starts (or resumes) a setup session for the player.
@@ -164,7 +174,7 @@ class VoidAuthSetupWizard private constructor(val configFile: Path) {
         if (state.serverName == null && isDefaultOrAbsent(SERVER_NAME_LINE, DEFAULT_SERVER_NAME)) missing += Step.SERVER_NAME
         if (state.language == null && isDefaultOrAbsent(LANGUAGE_LINE, DEFAULT_LANGUAGE)) missing += Step.LANGUAGE
         if (state.authMode == null && isDefaultOrAbsent(IDENTITY_MODE_LINE, DEFAULT_IDENTITY_MODE)) missing += Step.AUTH_MODE
-        if (state.authMethod == null && isDefaultOrAbsent(AUTH_METHOD_LINE, DEFAULT_AUTH_METHOD)) missing += Step.AUTH_METHOD
+        if (allowFormMethod && state.authMethod == null && isDefaultOrAbsent(AUTH_METHOD_LINE, DEFAULT_AUTH_METHOD)) missing += Step.AUTH_METHOD
         return missing
     }
 
@@ -321,6 +331,11 @@ class VoidAuthSetupWizard private constructor(val configFile: Path) {
         /** Creates a setup wizard for the given config file path. */
         @JvmStatic
         fun create(configFile: Path): VoidAuthSetupWizard = VoidAuthSetupWizard(configFile)
+
+        /** Creates a wizard; pass [allowFormMethod] = false where dialogs are unavailable. */
+        @JvmStatic
+        fun create(configFile: Path, allowFormMethod: Boolean): VoidAuthSetupWizard =
+            VoidAuthSetupWizard(configFile, allowFormMethod)
 
         /**
          * True when {@code authentication.auth-method} is set to {@code chat}; anything else
