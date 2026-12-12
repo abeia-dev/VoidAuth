@@ -2,7 +2,7 @@
 
 O VoidAuth permite que contas verificadas do Minecraft Java e jogadores offline compartilhem o mesmo servidor. Quem tem conta verificada pode vincular a identidade para entrar automaticamente. Quem joga offline registra uma senha e usa `/login` quando volta.
 
-**Sem mod no cliente e sem proxy.** Esta página cobre o plugin para Paper do [abeia-dev](https://github.com/abeia-dev/VoidAuth).
+**Sem mod no cliente e sem proxy.** Esta página cobre o plugin para Paper do [abeia-dev](https://github.com/abeia-dev/VoidAuth) — o mesmo JAR foi testado também no Purpur e no Leaf.
 
 ## Primeiros passos no Paper 26.3 ou 26.4
 

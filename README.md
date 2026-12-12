@@ -14,7 +14,7 @@ O plugin utiliza a API de Dialog e de conexão de configuração do Paper. Servi
 
 Correções de segurança são disponibilizadas nas versões mais recentes, e utilizar um plugin de autenticação desatualizado pode colocar as senhas dos jogadores em risco.
 
-O plugin é compilado contra `paper-api 26.4`, mas declara `api-version: '26.3'`, então **o mesmo JAR do Paper roda no 26.3 e no 26.4**. O módulo Fabric mira o Minecraft 26.4. A compatibilidade do diálogo com clientes antigos, inclusive usando ViaVersion ou ViaBackwards, não está garantida.
+O plugin é compilado contra `paper-api 26.4`, mas declara `api-version: '26.3'`, então **o mesmo JAR do Paper roda no 26.3 e no 26.4**. O mesmo JAR também foi testado em runtime no **Purpur** e no **Leaf** 26.3 (forks do Paper). O módulo Fabric mira o Minecraft 26.4. A compatibilidade do diálogo com clientes antigos, inclusive usando ViaVersion ou ViaBackwards, não está garantida. **Folia não é suportado** (não permite criar o mundo de espera em runtime) e **Spigot/CraftBukkit puros** exigem uma variante separada que ainda não foi lançada.
 
 ### Readme feito por IA.
 
