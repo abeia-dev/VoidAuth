@@ -28,7 +28,7 @@ jobs:
 
       - name: Build and test all modules
         run: |
-          ./gradlew --no-daemon --max-workers=2 \
+          bash ./gradlew --no-daemon --max-workers=2 \
             :core:test :velocity:test \
             :bukkit:shadowJar :bukkit:shadowJarSpigot \
             :fabric:build :velocity:shadowJar \
