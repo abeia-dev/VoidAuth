@@ -7,7 +7,7 @@ VoidAuth lets verified Minecraft Java accounts and offline players share a serve
 ## Getting started on Paper 26.3 or 26.4
 
 1. Use Java 25. Stop the server and back up your world and player data.
-2. Place `VoidAuth-0.1.6.jar` in `plugins/`. PacketEvents is included.
+2. Place `VoidAuth-0.1.7.jar` in `plugins/`. PacketEvents is included.
 3. For a standalone mixed-mode server, set `online-mode=false` in `server.properties`. Keep the server private until you have verified authentication and operator access.
 4. Start Paper, join and authenticate as an operator or a player with `voidauth.admin`. The setup guide opens automatically. Confirm your identity, choose the language and follow the prompts. VoidAuth reloads the settings when you finish.
 
