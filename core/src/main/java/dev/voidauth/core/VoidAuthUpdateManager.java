@@ -122,8 +122,9 @@ public final class VoidAuthUpdateManager {
             case UPDATE_AVAILABLE -> {
                 VoidAuthUpdateChecker.UpdateInfo info = result.info();
                 logger.log(System.Logger.Level.WARNING, console.resolve("console.update.available",
-                        java.util.Map.of("version", info.version(), "url", info.releaseUrl()),
-                        "Update available: {version} - {url}"));
+                        java.util.Map.of("version", info.version(), "url", info.releaseUrl(),
+                                "current", currentVersion),
+                        "Latest version is {version} (you are on {current}): {url}"));
                 switch (config.current().mode()) {
                     case ATUALIZAR -> autoDownloadAndStage(info, true);
                     case BAIXAR -> {
@@ -223,8 +224,9 @@ public final class VoidAuthUpdateManager {
         switch (result.status()) {
             case UPDATE_AVAILABLE -> {
                 lines.add(console.resolve("console.update.status-available",
-                        java.util.Map.of("version", result.info().version(), "url", result.info().releaseUrl()),
-                        "Update available: {version} ({url})"));
+                        java.util.Map.of("version", result.info().version(), "url", result.info().releaseUrl(),
+                                "current", currentVersion),
+                        "Latest version is {version} (you are on {current}) ({url})"));
                 return new CommandResult(true, lines);
             }
             case UP_TO_DATE -> {

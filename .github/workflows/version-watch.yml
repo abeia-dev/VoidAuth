@@ -21,6 +21,8 @@ jobs:
       # the paper-api dependency in bukkit/build.gradle.kts).
       TARGET_MC: "26.4"
     steps:
+      - uses: actions/checkout@v4
+
       - name: Check for newer Minecraft / Paper releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

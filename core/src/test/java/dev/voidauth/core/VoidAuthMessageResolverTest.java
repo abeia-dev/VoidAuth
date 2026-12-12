@@ -19,9 +19,9 @@ final class VoidAuthMessageResolverTest {
         // console.* keys live in the bundles with a %server_name% prefix; the English-only
         // resolver expands it to the default server name "VoidAuth".
         VoidAuthMessageResolver resolver = VoidAuthMessageResolver.englishOnly();
-        assertEquals("Update available: 0.1.2 - https://example.invalid/rel",
+        assertEquals("Latest version is 0.1.2 (you are on 0.1.1): https://example.invalid/rel",
                 resolver.resolve("console.update.available",
-                        Map.of("version", "0.1.2", "url", "https://example.invalid/rel"),
+                        Map.of("version", "0.1.2", "current", "0.1.1", "url", "https://example.invalid/rel"),
                         "not the bundled update message"));
         assertEquals("VoidAuth » IP blocklist loaded with 68886 networks from 5 source(s).",
                 resolver.resolve("console.blocklist.loaded",

@@ -278,7 +278,7 @@ final class VoidAuthUpdateManagerTest {
     @Test void periodicCheckAlwaysNoticesButDoesNotDownloadWithoutAuthorization() {
         configHolder.update(new VoidAuthUpdateConfig(true, VoidAuthUpdateConfig.Mode.BAIXAR, 360));
         manager("/api/latest", Module.BUKKIT, currentJar).runPeriodicCheck();
-        assertTrue(logger.has("Update available: 0.1.2"));
+        assertTrue(logger.has("Latest version is 0.1.2"));
         assertTrue(logger.has("not authorized"));
         assertFalse(Files.exists(targetFolder.resolve("VoidAuth-0.1.2.jar")));
         assertFalse(Files.exists(targetFolder.resolve("update")));
@@ -289,7 +289,7 @@ final class VoidAuthUpdateManagerTest {
         var manager = manager("/api/latest", Module.BUKKIT, currentJar);
         assertTrue(manager.authorize().success());
         manager.runPeriodicCheck();
-        assertTrue(logger.has("Update available: 0.1.2"));
+        assertTrue(logger.has("Latest version is 0.1.2"));
         Path staged = targetFolder.resolve("update").resolve("VoidAuth-0.1.1.jar");
         assertTrue(Files.isRegularFile(staged));
         assertTrue(logger.has("restart the server to apply"));
@@ -301,7 +301,7 @@ final class VoidAuthUpdateManagerTest {
         var manager = manager("/api/latest", Module.BUKKIT, currentJar);
         assertTrue(manager.authorize().success()); // even authorized, AVISAR never downloads
         manager.runPeriodicCheck();
-        assertTrue(logger.has("Update available: 0.1.2"));
+        assertTrue(logger.has("Latest version is 0.1.2"));
         assertFalse(Files.exists(targetFolder.resolve("VoidAuth-0.1.2.jar")));
     }
 
@@ -312,7 +312,7 @@ final class VoidAuthUpdateManagerTest {
         var manager = manager("/api/latest", Module.BUKKIT, currentJar);
         assertTrue(VoidAuthUpdateAuthorization.load(dataFolder).isEmpty()); // no update-authorized.txt
         manager.runPeriodicCheck();
-        assertTrue(logger.has("Update available: 0.1.2"));
+        assertTrue(logger.has("Latest version is 0.1.2"));
         assertFalse(logger.has("not authorized"));
         Path staged = targetFolder.resolve("update").resolve("VoidAuth-0.1.1.jar");
         assertTrue(Files.isRegularFile(staged));
@@ -353,7 +353,7 @@ final class VoidAuthUpdateManagerTest {
         configHolder.update(new VoidAuthUpdateConfig(true, VoidAuthUpdateConfig.Mode.ATUALIZAR, 360));
         var manager = manager("/api/badsha", Module.BUKKIT, currentJar); // sha256 mismatch
         manager.runPeriodicCheck();
-        assertTrue(logger.has("Update available: 0.1.2"));
+        assertTrue(logger.has("Latest version is 0.1.2"));
         assertTrue(logger.has("Automatic update download failed"));
         assertFalse(Files.exists(targetFolder.resolve("update")));
         assertFalse(Files.exists(targetFolder.resolve("VoidAuth-0.1.2.jar")));
@@ -431,7 +431,7 @@ final class VoidAuthUpdateManagerTest {
         configHolder.update(new VoidAuthUpdateConfig(true, VoidAuthUpdateConfig.Mode.ATUALIZAR, 360));
         var manager = manager("/api/latest", Module.BUKKIT, currentJar);
         manager.runPeriodicCheck(); // no /voidauth update authorize at all
-        assertTrue(logger.has("Update available: 0.1.2"));
+        assertTrue(logger.has("Latest version is 0.1.2"));
         assertFalse(logger.has("not authorized"));
         Path staged = targetFolder.resolve("update").resolve("VoidAuth-0.1.1.jar");
         assertTrue(Files.isRegularFile(staged));

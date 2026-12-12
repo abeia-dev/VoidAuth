@@ -213,6 +213,7 @@ public final class VoidAuthUpdateChecker {
                     .GET()
                     .header("User-Agent", USER_AGENT)
                     .header("Accept", "application/vnd.github+json")
+                    .header("Cache-Control", "no-cache")
                     .timeout(requestTimeout)
                     .build();
             HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());

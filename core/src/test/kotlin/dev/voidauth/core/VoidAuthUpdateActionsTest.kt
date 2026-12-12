@@ -115,7 +115,7 @@ class VoidAuthUpdateActionsTest {
         val result = actions.status()
         val text = result.lines().joinToString("\n")
         assertTrue(result.success(), "status must succeed: $text")
-        assertTrue(text.contains("Update available: $NEW_VERSION"), text)
+        assertTrue(text.contains("Latest version is $NEW_VERSION"), text)
         assertTrue(text.contains("/voidauth update confirm"), text)
         assertTrue(text.contains("AVISAR"), text)
     }
@@ -216,7 +216,7 @@ class VoidAuthUpdateActionsTest {
     fun `the empty option is the status`() {
         val result = actions.run("")
         val text = result.lines().joinToString("\n")
-        assertTrue(text.contains("Update available"), text)
+        assertTrue(text.contains("Latest version is"), text)
     }
 
     private fun respond(exchange: HttpExchange, status: Int, body: String) {
