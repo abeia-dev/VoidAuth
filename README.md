@@ -1,10 +1,12 @@
 # VoidAuth
 
-Autenticação por senha para jogadores Java, offline e verificados, no mesmo servidor, com suporte a Paper, Fabric e Velocity.
+Autenticação por senha para jogadores Java, offline e verificados, no mesmo servidor, com suporte a Paper (e forks testados como Purpur e Leaf), Fabric e Velocity.
 
 O VoidAuth existe para resolver um problema específico: servidores que aceitam contas originais e não originais sem precisar de proxy, sem `online-mode=true` e sem montar dois servidores. Ele verifica a identidade Mojang no próprio handshake de login, permitindo que quem tem uma conta original entre diretamente e que os demais jogadores registrem uma senha.
 
 > **Status:** versão publicada mais recente é a **0.1.7**. Use em um servidor de testes antes de levar para produção.
+>
+> **Download:** [GitHub Releases](https://github.com/abeia-dev/VoidAuth/releases) · [Modrinth](https://modrinth.com/plugin/voidauthbr)
 
 **Use versões recentes de tudo: plugin, servidor e cliente. Isso não é preferência, é requisito de funcionamento e segurança.**
 
@@ -15,8 +17,6 @@ O plugin utiliza a API de Dialog e de conexão de configuração do Paper. Servi
 Correções de segurança são disponibilizadas nas versões mais recentes, e utilizar um plugin de autenticação desatualizado pode colocar as senhas dos jogadores em risco.
 
 O plugin é compilado contra `paper-api 26.4`, mas declara `api-version: '26.3'`, então **o mesmo JAR do Paper roda no 26.3 e no 26.4**. O mesmo JAR também foi testado em runtime no **Purpur** e no **Leaf** 26.3 (forks do Paper). O módulo Fabric mira o Minecraft 26.4. A compatibilidade do diálogo com clientes antigos, inclusive usando ViaVersion ou ViaBackwards, não está garantida. **Folia não é suportado** (não permite criar o mundo de espera em runtime) e **Spigot/CraftBukkit puros** exigem uma variante separada que ainda não foi lançada.
-
-### Readme feito por IA.
 
 ## Recursos
 
@@ -40,11 +40,15 @@ O plugin é compilado contra `paper-api 26.4`, mas declara `api-version: '26.3'`
 - Suporte a 20 idiomas, incluindo `pt-BR`.
 - Filtro de log para evitar o vazamento de senhas no console.
 
-## Novidades e tutorial (0.1.6)
+## Novidades e tutorial (0.1.6+)
 
 ### Minecraft 26.4
 
-O Paper é compilado contra a API 26.4, mas declara `api-version: '26.3'`: **o mesmo JAR roda no Paper 26.3 e no 26.4**. O Fabric mira o Minecraft 26.4 (Fabric API 0.169.3+). Mantenha plugin, servidor e cliente atualizados.
+O Paper é compilado contra a API 26.4, mas declara `api-version: '26.3'`: **o mesmo JAR roda no Paper 26.3 e no 26.4** — e também foi testado em runtime no **Purpur** e no **Leaf** 26.3. O Fabric mira o Minecraft 26.4 (Fabric API 0.169.3+). Mantenha plugin, servidor e cliente atualizados. **Folia não é suportado** (não permite criar o mundo de espera em runtime) e **Spigot/CraftBukkit puros** ainda não têm variante lançada.
+
+### Correção 0.1.7: kick de "voar" ao logar
+
+Jogadores pendentes ficam com o movimento congelado; sem permissão de voo, o servidor vanilla interpretava isso como voo ilegal e desconectava quem tentava digitar `/login` ou `/register` (atingia todo jogador offline em survival sem operador). Da 0.1.7 em diante, o plugin concede voo **somente enquanto o jogador está pendente** (o movimento continua congelado) e restaura a permissão original ao autenticar ou desconectar — nada é gravado no playerdata. Basta atualizar o JAR, sem migração de config ou de dados.
 
 ### Primeira configuração guiada (sem comando)
 
@@ -131,9 +135,9 @@ Garantias da importação:
 
 ## Requisitos
 
-- Java 25 para executar os módulos Paper e Velocity e para compilar o projeto.
-- Paper correspondente a `api-version: 26.4`.
-- Gradle pelo wrapper do repositório.
+- Java 25 para executar qualquer módulo (Paper, Velocity e Fabric) e para compilar o projeto.
+- Paper, Purpur ou Leaf **26.3 ou 26.4** (o mesmo JAR do Paper; para o Fabric, Minecraft 26.4 com Fabric API 0.169.3+).
+- Gradle pelo wrapper do repositório (somente para compilar).
 
 O PacketEvents já vem embutido no JAR. Não é necessário instalá-lo separadamente.
 
@@ -167,7 +171,7 @@ Para gerar somente o JAR do Paper, com as bibliotecas embutidas e relocadas, exe
 5. Ajuste `authentication.identity-mode` conforme a tabela de modos abaixo.
 6. Inicie o servidor.
 
-Com `identity-mode: AUTO`, o plugin verifica cada conexão na Mojang: uma conta original entra verificada, enquanto uma conta não original recebe o formulário de registro.
+Com `identity-mode: AUTO`, o plugin verifica cada conexão na Mojang: uma conta original entra verificada, enquanto uma conta não original se registra pelo **chat** (padrão) ou pelo formulário/dialog, se `authentication.auth-method: form` estiver configurado e o cliente suportar.
 
 Não utilize `online-mode=true` junto com o modo `AUTO`: essa combinação é incompatível e impede a inicialização segura.
 
@@ -250,7 +254,7 @@ faz validação de identidade encaminhada, mas não confirma a sessão à ponte 
 
 ## Fabric
 
-O módulo `fabric` é um mod de servidor e também de cliente, para o estado de login misto. Coloque o JAR em `mods/` junto com o Fabric API. O diálogo e a proteção de movimento utilizam mixins, portanto não combine com outro plugin de autenticação no mesmo servidor.
+O módulo `fabric` é um mod **apenas de servidor** (`environment: "server"`): os jogadores **não** precisam instalar nada no cliente. Coloque o JAR em `mods/` junto com o Fabric API. O diálogo e a proteção de movimento utilizam mixins, portanto não combine com outro plugin de autenticação no mesmo servidor. No Fabric, a classificação de sessões verificadas abrange contas Mojang; sessões Ely.by ainda não são classificadas de ponta a ponta.
 
 ## Configuração
 
@@ -286,7 +290,7 @@ Outras seções relevantes incluem `titles.*`, `elyby` e `anti-abuso`.
 O plugin checa a release mais recente no GitHub a cada inicialização e, se houver novidade, avisa no console:
 
 `	ext
-[VoidAuth] Update available: 0.1.5 - https://github.com/abeia-dev/VoidAuth/releases/tag/v0.1.5
+[VoidAuth] Update available: <versão-nova> - https://github.com/abeia-dev/VoidAuth/releases/tag/v<versão-nova>
 `
 
 Só é baixado automaticamente depois que o dono autoriza:
@@ -354,7 +358,7 @@ Se o jogador estiver retido no formulário pré-join, ele ainda não pode enviar
 
 No Paper sem um servidor de login dedicado, `authentication.waiting-world: true` (opcional) seleciona um mundo
 de espera vazio — sem nenhum bloco, o jogador fica parado no ar — ainda na configuração da conexão. Assim, quem fechar o formulário vê o mundo de espera
-em vez dos blocos e coordenadas da base. Após autenticar, o jogador volta à posição de jogo salva.
+em vez dos blocos e coordenadas da base. Após autenticar, o jogador volta à posição de jogo salva. Enquanto pendente, o plugin concede voo temporário (restaurado ao autenticar/sair) para o servidor não desconectar o jogador com o kick vanilla de "voar".
 A ponte ativa em um Paper de login dedicado continua usando o servidor de login até o Velocity
 confirmar a sessão.
 
@@ -422,7 +426,7 @@ Proteja o arquivo de exportação da mesma forma que protegeria o banco de dados
 
 ## Floodgate e Bedrock
 
-Esta versão de desenvolvimento do Paper encerra o servidor ao detectar Floodgate, para proteger as contas. A autenticação de jogadores Bedrock ainda não está disponível ou validada.
+O módulo Paper encerra o servidor ao detectar o Floodgate, para proteger as contas. A autenticação de jogadores Bedrock ainda não está disponível ou validada.
 
 ## Solução de problemas
 
