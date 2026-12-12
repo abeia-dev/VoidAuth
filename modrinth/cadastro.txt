@@ -1,0 +1,23 @@
+Editar o projeto existente em https://modrinth.com/dashboard/projects
+
+Tipo: Plugin
+Nome sugerido para exibição: VoidAuth BR
+Slug: voidauthbr
+Resumo:
+Server-side authentication for Paper. Let verified and offline players share one server with password login, account linking and guided setup. No client mod required.
+
+Descrição: cole o conteúdo de description.md no editor Markdown.
+Categorias: Management, Utility
+Licença: GPL-3.0-only
+Código: https://github.com/abeia-dev/VoidAuth
+Problemas: https://github.com/abeia-dev/VoidAuth/issues
+
+Primeira versão:
+Nome: VoidAuth 0.1.7 for Paper
+Número: 0.1.7
+Canal sugerido: Beta
+Plataforma: Paper
+Minecraft: 26.3 e 26.4
+Arquivo: bukkit/build/libs/VoidAuth-0.1.7.jar
+SHA-256: 23e2c6b49c4503234ae5c91c178817f01f3cffc6ae7392df8e13e61451066c6c
+Notas: https://github.com/abeia-dev/VoidAuth/releases/tag/v0.1.7

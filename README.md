@@ -4,7 +4,7 @@ Autenticação por senha para jogadores Java, offline e verificados, no mesmo se
 
 O VoidAuth existe para resolver um problema específico: servidores que aceitam contas originais e não originais sem precisar de proxy, sem `online-mode=true` e sem montar dois servidores. Ele verifica a identidade Mojang no próprio handshake de login, permitindo que quem tem uma conta original entre diretamente e que os demais jogadores registrem uma senha.
 
-> **Status:** projeto em desenvolvimento inicial. A versão publicada mais recente pode não conter as alterações deste código. Use em um servidor de testes antes de levar para produção.
+> **Status:** versão publicada mais recente é a **0.1.7**. Use em um servidor de testes antes de levar para produção.
 
 **Use versões recentes de tudo: plugin, servidor e cliente. Isso não é preferência, é requisito de funcionamento e segurança.**
 
