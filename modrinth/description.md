@@ -1,17 +1,24 @@
-## One Paper server, two ways to sign in
+## One server, every kind of Java account
 
-VoidAuth lets verified Minecraft Java accounts and offline players share a server. Verified players can link their accounts for automatic login. Offline players register a password and use `/login` when they return.
+VoidAuth lets verified Minecraft Java accounts (Mojang and Ely.by) and offline players share one server. Verified players can link their identity for automatic sign-in. Offline players register a password and use `/login` when they return.
 
-**No client mod or proxy required.** This page covers the Paper plugin by [abeia-dev](https://github.com/abeia-dev/VoidAuth) — the same jar was also tested on Purpur and Leaf.
+**No client mod or proxy required** for a standalone server. Downloads are available for **Paper/Purpur/Leaf**, **Spigot** (chat-only variant) and **Velocity** (proxy component), plus a server-only **Fabric** mod for Minecraft 26.4 — pick the file for your platform in the version list, or get everything on [GitHub](https://github.com/abeia-dev/VoidAuth/releases).
 
-## Getting started on Paper 26.3 or 26.4
+## What's new in 0.1.10
+
+- **Optional two-step login for admins (Paper/Spigot):** set `authentication.require-admin-2fa: true` and operators / `voidauth.admin` holders must enter an authenticator code (`/2fa login <code>`) right after their password. Enrollment uses a separate Admin authenticator entry (`/2fa admin-setup` → scan the QR map → `/2fa admin-confirm <code>`) and requires a password-proved session — IP auto-login never bypasses the second factor, and an unenrolled admin is disconnected with instructions instead of entering.
+- **`/authmode`:** an authenticated player can switch their own account between **pirate (offline), Mojang and Ely.by in any direction**. Switching to offline requires the current password (or sets a new one for passwordless verified accounts); switching to Mojang/Ely.by happens instantly when that identity is already proved, or after reconnecting with that provider within 10 minutes. The switch is a single transaction and disconnects the player to reconnect in the new form.
+
+## Getting started (Paper 26.3 or 26.4)
 
 1. Use Java 25. Stop the server and back up your world and player data.
-2. Place `VoidAuth-0.1.7.jar` in `plugins/`. PacketEvents is included.
+2. Place the latest `VoidAuth-<version>.jar` in `plugins/` (PacketEvents is bundled). For Spigot, use the `-Spigot` file instead; login is chat-only there.
 3. For a standalone mixed-mode server, set `online-mode=false` in `server.properties`. Keep the server private until you have verified authentication and operator access.
-4. Start Paper, join and authenticate as an operator or a player with `voidauth.admin`. The setup guide opens automatically. Confirm your identity, choose the language and follow the prompts. VoidAuth reloads the settings when you finish.
+4. Start the server, join and authenticate as an operator or a player with `voidauth.admin`. The setup guide opens automatically: confirm your identity, choose the language and follow the prompts. VoidAuth reloads the settings when you finish.
 
 **Using Velocity?** Follow the [network setup guide](https://github.com/abeia-dev/VoidAuth#readme) instead. Use modern forwarding and `PROXY` identity mode on the backend. Legacy BungeeCord forwarding is unsupported.
+
+**Using Fabric?** Install the server-only Fabric mod (Minecraft 26.4, Fabric API required) in `mods/`. Players install nothing on the client.
 
 ## What players see
 
@@ -21,10 +28,11 @@ Chat login is the default. The XP bar counts down the time left to register or l
 | --- | --- |
 | `/register` · `/login` | Create an account or sign in |
 | `/premium` · `/elyby` | Link a verified Mojang or Ely.by identity |
-| `/changepassword` | Change your password |
-| `/2fa` · `/recovery` | Set up an authenticator app and recover access |
+| `/authmode` | Switch between pirate / Mojang / Ely.by |
+| `/changepassword` · `/logout` | Change your password / end the session |
+| `/2fa` · `/recovery` | Authenticator setup, password recovery — and the optional admin second factor |
 
-Authenticator codes are for **password recovery**, not a second prompt at every login. New passwords use Argon2id. Repeated failed attempts trigger a progressive cooldown.
+Authenticator codes recover a forgotten password for any player. Separately, servers can require an authenticator code at login **for admins only** (see above) — regular players are never asked for a second factor. New passwords use Argon2id, and repeated failed attempts trigger a progressive cooldown.
 
 ## Moving from another plugin
 
@@ -46,20 +54,27 @@ Choose from 20 languages. Change `language` in `config.yml` and run `/voidauth r
 
 ---
 
-## Um servidor Paper, dois jeitos de entrar
+## Um servidor, todos os tipos de conta Java
 
-O VoidAuth permite que contas verificadas do Minecraft Java e jogadores offline compartilhem o mesmo servidor. Quem tem conta verificada pode vincular a identidade para entrar automaticamente. Quem joga offline registra uma senha e usa `/login` quando volta.
+O VoidAuth permite que contas verificadas do Minecraft Java (Mojang e Ely.by) e jogadores offline compartilhem o mesmo servidor. Quem tem conta verificada pode vincular a identidade para entrar automaticamente. Quem joga offline registra uma senha e usa `/login` quando volta.
 
-**Sem mod no cliente e sem proxy.** Esta página cobre o plugin para Paper do [abeia-dev](https://github.com/abeia-dev/VoidAuth) — o mesmo JAR foi testado também no Purpur e no Leaf.
+**Sem mod no cliente e sem proxy** num servidor standalone. Há downloads para **Paper/Purpur/Leaf**, **Spigot** (variante só por chat) e **Velocity** (componente de proxy), além do mod **Fabric** (só servidor) para Minecraft 26.4 — escolha o arquivo da sua plataforma na lista de versões, ou pegue tudo no [GitHub](https://github.com/abeia-dev/VoidAuth/releases).
 
-## Primeiros passos no Paper 26.3 ou 26.4
+## Novidades da 0.1.10
+
+- **Login em duas etapas opcional para admins (Paper/Spigot):** com `authentication.require-admin-2fa: true`, operadores e quem tem `voidauth.admin` precisam digitar um código do autenticador (`/2fa login <código>`) logo após a senha. O cadastro usa uma entrada Admin separada do autenticador (`/2fa admin-setup` → escaneie o mapa QR → `/2fa admin-confirm <código>`) e exige sessão provada por senha — o auto-login por IP nunca pula a segunda etapa, e admin não cadastrado é desconectado com instruções em vez de entrar.
+- **`/authmode`:** o jogador autenticado troca a forma da própria conta entre **pirata (offline), Mojang e Ely.by em qualquer direção**. Virar pirata exige a senha atual (ou define uma nova, para contas verificadas sem senha); virar Mojang/Ely.by é imediato quando a identidade já está provada, ou após reconectar com aquele provedor em até 10 minutos. A troca é uma transação única e desconecta o jogador para reconectar já na nova forma.
+
+## Primeiros passos (Paper 26.3 ou 26.4)
 
 1. Use Java 25. Pare o servidor e faça backup do mundo e dos dados dos jogadores.
-2. Coloque `VoidAuth-0.1.7.jar` na pasta `plugins/`. O PacketEvents já vem embutido.
+2. Coloque o `VoidAuth-<versão>.jar` mais recente na pasta `plugins/` (o PacketEvents já vem embutido). No Spigot, use o arquivo `-Spigot`; lá o login é só pelo chat.
 3. Para um servidor misto sem proxy, defina `online-mode=false` no `server.properties`. Mantenha o servidor privado até confirmar a autenticação e o acesso de operador.
-4. Inicie o Paper, entre e autentique como operador ou como jogador com `voidauth.admin`. O assistente de configuração abre automaticamente. Confirme sua identidade, escolha o idioma e siga as instruções. O VoidAuth recarrega as configurações ao finalizar.
+4. Inicie o servidor, entre e autentique como operador ou jogador com `voidauth.admin`. O assistente de configuração abre automaticamente: confirme sua identidade, escolha o idioma e siga as instruções. O VoidAuth recarrega as configurações ao finalizar.
 
 **Usa Velocity?** Siga o [guia de rede](https://github.com/abeia-dev/VoidAuth#readme). Use forwarding moderno e o modo de identidade `PROXY` no backend. Forwarding legado do BungeeCord não é suportado.
+
+**Usa Fabric?** Instale o mod Fabric (só servidor, Minecraft 26.4, com Fabric API) em `mods/`. Os jogadores não instalam nada no cliente.
 
 ## O que os jogadores veem
 
@@ -69,10 +84,11 @@ O login pelo chat é o padrão. A barra de XP mostra uma contagem regressiva do 
 | --- | --- |
 | `/register` · `/login` | Criar uma conta ou entrar |
 | `/premium` · `/elyby` | Vincular uma identidade verificada Mojang ou Ely.by |
-| `/changepassword` | Mudar a senha |
-| `/2fa` · `/recovery` | Configurar um app autenticador e recuperar o acesso |
+| `/authmode` | Trocar entre pirata / Mojang / Ely.by |
+| `/changepassword` · `/logout` | Mudar a senha / encerrar a sessão |
+| `/2fa` · `/recovery` | Configurar autenticador, recuperar senha — e o segundo fator opcional de admins |
 
-Os códigos do autenticador servem para **recuperar a senha**, não como uma segunda pergunta em todo login. Senhas novas usam Argon2id. Tentativas repetidas de login errado acionam um cooldown progressivo.
+Os códigos do autenticador recuperam a senha esquecida de qualquer jogador. Separadamente, o servidor pode exigir código do autenticador no login **só dos admins** (veja acima) — jogadores comuns nunca são solicitados a um segundo fator. Senhas novas usam Argon2id, e tentativas repetidas de login errado acionam um cooldown progressivo.
 
 ## Migrando de outro plugin
 

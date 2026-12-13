@@ -1,6 +1,6 @@
 # VoidAuth
 
-Autenticação por senha para jogadores Java, offline e verificados, no mesmo servidor, com suporte a Paper (e forks testados como Purpur e Leaf), Fabric e Velocity.
+Autenticação por senha para jogadores Java, offline e verificados, no mesmo servidor, com suporte a Paper (e forks testados como Purpur e Leaf), Spigot, Fabric e Velocity.
 
 O VoidAuth existe para resolver um problema específico: servidores que aceitam contas originais e não originais sem precisar de proxy, sem `online-mode=true` e sem montar dois servidores. Ele verifica a identidade Mojang no próprio handshake de login, permitindo que quem tem uma conta original entre diretamente e que os demais jogadores registrem uma senha.
 
@@ -16,7 +16,7 @@ O plugin utiliza a API de Dialog e de conexão de configuração do Paper. Servi
 
 Correções de segurança são disponibilizadas nas versões mais recentes, e utilizar um plugin de autenticação desatualizado pode colocar as senhas dos jogadores em risco.
 
-O plugin é compilado contra `paper-api 26.4`, mas declara `api-version: '26.3'`, então **o mesmo JAR do Paper roda no 26.3 e no 26.4**. O mesmo JAR também foi testado em runtime no **Purpur** e no **Leaf** 26.3 (forks do Paper). O módulo Fabric mira o Minecraft 26.4. A compatibilidade do diálogo com clientes antigos, inclusive usando ViaVersion ou ViaBackwards, não está garantida. **Folia não é suportado** (não permite criar o mundo de espera em runtime) e **Spigot/CraftBukkit puros** exigem uma variante separada que ainda não foi lançada.
+O plugin é compilado contra `paper-api 26.4` e declara `api-version: '1.21.6'`; **o mesmo JAR do Paper roda no 26.3 e no 26.4** e foi testado em runtime nessas versões e no **Purpur** e no **Leaf** 26.3 (forks do Paper). O módulo Fabric mira o Minecraft 26.4. Para **Spigot/CraftBukkit** existe uma variante própria lançada desde a 0.1.8 (login só por chat, com mundo de espera por teleporte). A compatibilidade do diálogo com clientes antigos, inclusive usando ViaVersion ou ViaBackwards, não está garantida. **Folia não é suportado** (não permite criar o mundo de espera em runtime).
 
 ## Recursos
 
@@ -25,15 +25,17 @@ O plugin é compilado contra `paper-api 26.4`, mas declara `api-version: '26.3'`
 - Verificação de identidade Mojang no handshake com `online-mode=false`.
 - `/premium` para vincular a conta original e habilitar o auto-login premium por conta.
 - `/elyby` para vincular a conta Ely.by à conta com senha (com o mesmo fluxo de confirmação do `/premium`).
+- `/authmode` para trocar a forma de autenticação da própria conta entre pirata, Mojang e Ely.by, em qualquer direção, com prova dos dois lados (sessão autenticada + identidade de destino provada ou confirmada no reconectar).
 - Modo `ONLINE_ONLY`: aceita somente contas Ely.by verificadas e contas originais Mojang.
 - Pré-configuração guiada automática na primeira entrada de um operador/admin (sem comando), explicando cada opção antes de perguntar.
 - Prefixo das mensagens de chat personalizável (`mensagens.prefixo-fonte/cor/negrito`), com o separador elevado `»`.
-- Recuperação de senha com TOTP por `/2fa` e opção de exigir um segundo fator separado no login administrativo.
+- Recuperação de senha com TOTP por `/2fa` para qualquer jogador.
+- Login em duas etapas **opcional** para administradores (`authentication.require-admin-2fa`, Bukkit): operadores e `voidauth.admin` cadastram um autenticador separado (`/2fa admin-setup`/`admin-confirm`) e, depois da senha, só entram após `/2fa login <código>`; admin não cadastrado é desconectado com instruções e o auto-login por IP nunca pula essa etapa.
 - Hash de senha em Argon2id, com política de senha configurável e lista de senhas bloqueadas.
 - Títulos de tela configuráveis ao entrar e ao registrar.
 - Rate limit com cooldown progressivo, limite de conexões por IP e checagem de IP duplicado.
 - Sessão persistente com auto-login e política de vínculo por IP.
-- QR code em mapa para cadastrar um autenticador de recuperação.
+- QR code em mapa para cadastrar o autenticador de recuperação — e, para admins, a entrada separada do login em duas etapas.
 - SQLite local, H2 ou MySQL com HikariCP.
 - Exportação e importação de contas em JSON, além de importadores de AuthMe, nLogin, OpenLogin, LibreLogin e FastLogin (Paper e Fabric).
 - Contagem regressiva do tempo de login na barra de XP enquanto o jogador digita `/login` ou `/register` no chat.
@@ -44,11 +46,18 @@ O plugin é compilado contra `paper-api 26.4`, mas declara `api-version: '26.3'`
 
 ### Minecraft 26.4
 
-O Paper é compilado contra a API 26.4, mas declara `api-version: '26.3'`: **o mesmo JAR roda no Paper 26.3 e no 26.4** — e também foi testado em runtime no **Purpur** e no **Leaf** 26.3. O Fabric mira o Minecraft 26.4 (Fabric API 0.169.3+). Mantenha plugin, servidor e cliente atualizados. **Folia não é suportado** (não permite criar o mundo de espera em runtime) e **Spigot/CraftBukkit puros** ainda não têm variante lançada.
+O Paper é compilado contra a API 26.4 e declara `api-version: '1.21.6'`: **o mesmo JAR roda no Paper 26.3 e no 26.4** — e também foi testado em runtime no **Purpur** e no **Leaf** 26.3. O Fabric mira o Minecraft 26.4 (Fabric API 0.169.3+). Para Spigot/CraftBukkit, use a variante `VoidAuth-<versão>-Spigot.jar` (login só por chat). Mantenha plugin, servidor e cliente atualizados. **Folia não é suportado** (não permite criar o mundo de espera em runtime).
 
 ### Correção 0.1.7: kick de "voar" ao logar
 
 Jogadores pendentes ficam com o movimento congelado; sem permissão de voo, o servidor vanilla interpretava isso como voo ilegal e desconectava quem tentava digitar `/login` ou `/register` (atingia todo jogador offline em survival sem operador). Da 0.1.7 em diante, o plugin concede voo **somente enquanto o jogador está pendente** (o movimento continua congelado) e restaura a permissão original ao autenticar ou desconectar — nada é gravado no playerdata. Basta atualizar o JAR, sem migração de config ou de dados.
+
+### 0.1.10: login em duas etapas para admins e `/authmode`
+
+Duas novidades para quem administra o servidor e para quem quer mudar de forma de entrar:
+
+- **Admin em duas etapas (opcional, Bukkit/Paper/Spigot):** com `authentication.require-admin-2fa: true`, operadores e quem tem `voidauth.admin` só concluem o login depois de informar um código do aplicativo autenticador (`/2fa login <código>`), logo após a senha. O cadastro é separado do de recuperação (`/2fa admin-setup` escaneando o mapa QR da entrada **Admin**, depois `/2fa admin-confirm <código>`) e exige uma sessão provada por senha ou conta original verificada — sessão automática por IP não basta, então use `/logout` antes de entrar com a senha. Quem ainda não cadastrou conectando como admin é desconectado com instruções; códigos errados ou repetidos são recusados, com limite de tentativas. Detalhes e passo a passo na seção [Login em duas etapas para administradores](#login-em-duas-etapas-para-administradores-bukkit) abaixo.
+- **Trocar de forma com `/authmode`:** o próprio jogador troca entre pirata, Mojang e Ely.by em qualquer direção (ex.: conta Mojang que passa a entrar como pirata com senha, ou conta pirata que vira Mojang/Ely.by verificada). Virar pirata exige a senha atual (ou define uma nova, se a conta verificada era sem senha); virar Mojang/Ely.by exige a identidade provada na conexão ou um pedido de 10 minutos concluído no reconectar com aquele provedor. Veja [Trocar a forma de autenticação](#trocar-a-forma-de-autenticação-authmode).
 
 ### Primeira configuração guiada (sem comando)
 
@@ -166,7 +175,8 @@ cd VoidAuth
 
 Os arquivos JAR ficam em:
 
-- `bukkit/build/libs/VoidAuth-<versão>.jar`
+- `bukkit/build/libs/VoidAuth-<versão>.jar` (Paper/Purpur/Leaf)
+- `bukkit/build/libs/VoidAuth-<versão>-Spigot.jar` (Spigot/CraftBukkit, login só por chat)
 - `velocity/build/libs/`
 - `fabric/build/libs/`
 
@@ -279,6 +289,7 @@ language: pt-BR
 server-name: VoidAuth   # nome do servidor nas mensagens e telas
 authentication:
   identity-mode: AUTO   # ONLINE | ONLINE_ONLY | OFFLINE_ONLY | MIXED | AUTO | NETWORK (ou PROXY)
+  require-admin-2fa: false   # true: operadores/voidauth.admin precisam de /2fa login após a senha (Bukkit)
   login-timeout-seconds: 45
   rate-limit:
     maximum-failures: 1
@@ -304,7 +315,7 @@ Outras seções relevantes incluem `titles.*`, `elyby` e `anti-abuso`.
 O plugin checa a release mais recente no GitHub a cada inicialização e, se houver novidade, avisa no console:
 
 `	ext
-[VoidAuth] Update available: <versão-nova> - https://github.com/abeia-dev/VoidAuth/releases/tag/v<versão-nova>
+[VoidAuth] Latest version is <versão-nova> (you are on <versão-atual>): https://github.com/abeia-dev/VoidAuth/releases/tag/v<versão-nova>
 `
 
 Só é baixado automaticamente depois que o dono autoriza:
@@ -364,7 +375,7 @@ Crie o banco e o usuário antes de iniciar o servidor: o VoidAuth cria as tabela
 | `/logout` | `sair` | — |
 | `/changepassword <atual> <nova> <nova>` | `changepass`, `mudarsenha` | — |
 | `/unregister <senha> <senha>` | — | `voidauth.command.unregister` |
-| `/2fa <setup\|confirm\|cancel [player]\|recover>` | `recovery` | — |
+| `/2fa <setup\|confirm\|cancel [player]\|admin-setup\|admin-confirm <code>\|login <code>\|recover>` | `recovery` | — |
 | `/premium` | — | — |
 | `/elyby [cancel]` | — | — |
 | `/authmode [pirata <senha>\|pirata <nova> <confirmacao>\|mojang\|elyby]` | `authform` | `voidauth.use.authmode` |
@@ -375,6 +386,24 @@ Crie o banco e o usuário antes de iniciar o servidor: o VoidAuth cria as tabela
 ### Trocar a forma de autenticação (`/authmode`)
 
 O jogador autenticado pode trocar a forma da própria conta entre pirata, Mojang e Ely.by, em qualquer direção. `/authmode` sem argumentos mostra a forma atual. Virar pirata usa `/authmode pirata <senha-atual>` quando a conta já tem senha, ou `/authmode pirata <nova-senha> <confirmação>` quando a conta verificada não tem senha; a troca remove os vínculos Mojang/Ely.by e o login automático. Virar Mojang ou Ely.by usa `/authmode mojang` ou `/authmode elyby`: se a conexão atual já estiver provada naquele provedor, a troca é imediata; senão, o servidor registra um pedido válido por 10 minutos e o jogador reconecta com o cliente/launcher daquele provedor — a troca só se completa quando esse login é provado, nunca pela simples consulta do nome. Nos dois casos o jogador é desconectado para reconectar já na nova forma. Por segurança, a troca exige estar autenticado, virar pirata exige a senha atual, uma identidade já vinculada a outra conta é rejeitada sem alterar nada, e o comando fica bloqueado durante a impersonação administrativa.
+
+### Login em duas etapas para administradores (Bukkit)
+
+Opção **desligada por padrão**, só no Bukkit (Paper/Spigot/Purpur/Leaf). Para ligar, cadastre o autenticador **antes** de ativar:
+
+```yaml
+authentication:
+  require-admin-2fa: true
+```
+
+Quem é exigido: operadores e jogadores com `voidauth.admin`. O cadastro é uma entrada **separada** da de recuperação (não usa o mesmo segredo, e código de uma não vale na outra):
+
+1. **Entre com a senha de verdade.** Sessão automática por IP **não** é aceita para cadastrar: se você entrou automaticamente, rode `/logout` (revoga a confiança do IP e desconecta), reconecte e entre com `/login <senha>` — ou entre com uma conta original/Ely.by verificada.
+2. Com a **mão principal vazia**, rode `/2fa admin-setup`. Um mapa QR privado vai para a sua mão: escaneie a entrada **Admin** no seu aplicativo autenticador (o segredo/URI **não** são impressos no chat nesse fluxo).
+3. Confirme com `/2fa admin-confirm <código>`. Pronto: a partir daí, com a opção ligada, o login do admin pede as duas etapas.
+4. Ative `require-admin-2fa: true` e recarregue (`/voidauth reload` no Paper/Spigot) ou reinicie. Admins online são desconectados para reconectar já no novo fluxo.
+
+Depois de ativado, todo login de admin funciona assim: `/register` ou `/login` normalmente; em seguida o jogador fica **retido** até digitar `/2fa login <código>` da entrada Admin. Código errado, repetido ou excesso de tentativas é recusado com o mesmo aviso genérico. O auto-login automático por IP **nunca** pula essa etapa — sem o código, não há liberação; e admin **não cadastrado** é desconectado no join com a instrução de falar com o dono do servidor para organizar o cadastro (ou seja: cadastre todo admin antes de ligar a opção, senão ele não consegue entrar para cadastrar). A exigência também vale para os caminhos administrativos: `/forcelogin` e impersonação não liberam um admin dispensado do segundo fator. No Fabric, essa opção ainda não existe.
 
 ### Recuperação de senha com autenticador
 
@@ -403,7 +432,7 @@ confirme primeiro sua identidade e autenticação, restrinja o acesso inicial ao
 OP com `op <nick>`. Em servidor offline, nunca confie apenas no apelido como prova de identidade.
 O assistente de primeira configuração abre **automaticamente** para o primeiro operador/`voidauth.admin` autenticado numa instalação nova — **sem comando algum** — e guia por botões clicáveis no chat (texto livre só para o nome do servidor), explicando cada opção antes de perguntar e executando o reload final no console sozinho. Ele pergunta somente os valores que faltam (nome do servidor, idioma, modo de identidade, chat/menu+chat em `authentication.auth-method`), nunca sobrescreve valores já configurados explicitamente, persiste o progresso em `setup-state.properties` (retomando após reiniciar) e nunca concede OP ou permissões. Em modo offline, um apelido não verificado nunca é confiado: é preciso sessão autenticada ou conta verificada. Clientes anteriores a 1.21.6, que não abrem o formulário, usam o chat automaticamente naquela conexão.
 
-Todas as permissões abaixo possuem `default: op`:
+Os nós de uso dos jogadores (`voidauth.use.login`, `voidauth.use.register`, `voidauth.use.changepassword`, `voidauth.use.unregister`, `voidauth.use.2fa`, `voidauth.use.logout` e `voidauth.use.authmode`) possuem `default: true`. As permissões administrativas abaixo possuem `default: op`:
 
 - `voidauth.admin`
 - `voidauth.impersonate`
@@ -467,6 +496,12 @@ O módulo Paper encerra o servidor ao detectar o Floodgate, para proteger as con
 **Senha apareceu no console:** atualize o plugin. O filtro cobre `/login` e `/register`, mas plugins de terceiros que registram o chat podem contorná-lo.
 
 **Perdi a chave de recuperação:** os códigos são cifrados com a chave do servidor. Sem um backup dessa chave, não é possível decifrá-los.
+
+**Admin desconectado com “autenticador administrativo não cadastrado”:** com `authentication.require-admin-2fa: true`, um operador/`voidauth.admin` sem o cadastro Admin não entra — por desenho. Desligue a opção temporariamente, cadastre com `/2fa admin-setup` + `/2fa admin-confirm <código>` (após `/logout` + login por senha, se a sessão atual foi automática por IP) e ligue de novo.
+
+**Admin preso após a senha (“conclua o login com /2fa login”):** falta a segunda etapa — digite `/2fa login <código>` com um código novo da entrada **Admin** do aplicativo (código repetido ou errado é recusado; aguarde o próximo código de 30 segundos).
+
+**Cadastro do 2FA de admin recusado (“exige entrar com senha ou conta original verificada”):** a sessão atual entrou por auto-login de IP. Rode `/logout`, reconecte e entre com `/login <senha>` antes de `/2fa admin-setup`.
 
 ## Licença
 
