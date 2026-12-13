@@ -7,6 +7,8 @@ O VoidAuth existe para resolver um problema específico: servidores que aceitam 
 > **Status:** versão publicada mais recente é a **0.1.10**. Use em um servidor de testes antes de levar para produção.
 >
 > **Download:** [GitHub Releases](https://github.com/abeia-dev/VoidAuth/releases) · [Modrinth](https://modrinth.com/plugin/voidauthbr)
+>
+> **Servidor de teste:** `test.voidbukkit.vdhub.fun` — experimente o VoidAuth e os próximos plugins da VoidBukkit antes de baixar ou comprar.
 
 **Use versões recentes de tudo: plugin, servidor e cliente. Isso não é preferência, é requisito de funcionamento e segurança.**
 
@@ -17,6 +19,16 @@ O plugin utiliza a API de Dialog e de conexão de configuração do Paper. Servi
 Correções de segurança são disponibilizadas nas versões mais recentes, e utilizar um plugin de autenticação desatualizado pode colocar as senhas dos jogadores em risco.
 
 O plugin é compilado contra `paper-api 26.4` e declara `api-version: '1.21.6'`; **o mesmo JAR do Paper roda no 26.3 e no 26.4** e foi testado em runtime nessas versões e no **Purpur** e no **Leaf** 26.3 (forks do Paper). O módulo Fabric mira o Minecraft 26.4. Para **Spigot/CraftBukkit** existe uma variante própria lançada desde a 0.1.8 (login só por chat, com mundo de espera por teleporte). A compatibilidade do diálogo com clientes antigos, inclusive usando ViaVersion ou ViaBackwards, não está garantida. **Folia não é suportado** (não permite criar o mundo de espera em runtime).
+
+## Servidor de teste
+
+A VoidBukkit mantém um servidor de teste público para você experimentar os plugins antes de baixar ou comprar — o VoidAuth já está lá, e os próximos plugins da VoidBukkit vão entrar no mesmo lugar:
+
+```text
+test.voidbukkit.vdhub.fun
+```
+
+É só entrar com um cliente Java, registrar uma conta e ver o fluxo de login funcionando (chat por padrão, contagem na barra de XP, `/authmode`, `/2fa` etc.), sem instalar nada na sua máquina.
 
 ## Recursos
 

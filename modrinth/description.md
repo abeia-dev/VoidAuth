@@ -9,6 +9,16 @@ VoidAuth lets verified Minecraft Java accounts (Mojang and Ely.by) and offline p
 - **Optional two-step login for admins (Paper/Spigot):** set `authentication.require-admin-2fa: true` and operators / `voidauth.admin` holders must enter an authenticator code (`/2fa login <code>`) right after their password. Enrollment uses a separate Admin authenticator entry (`/2fa admin-setup` → scan the QR map → `/2fa admin-confirm <code>`) and requires a password-proved session — IP auto-login never bypasses the second factor, and an unenrolled admin is disconnected with instructions instead of entering.
 - **`/authmode`:** an authenticated player can switch their own account between **pirate (offline), Mojang and Ely.by in any direction**. Switching to offline requires the current password (or sets a new one for passwordless verified accounts); switching to Mojang/Ely.by happens instantly when that identity is already proved, or after reconnecting with that provider within 10 minutes. The switch is a single transaction and disconnects the player to reconnect in the new form.
 
+## Try it on the test server first
+
+VoidBukkit runs a public test server so you can try VoidAuth — and the next VoidBukkit plugins — **before downloading or buying**:
+
+```text
+test.voidbukkit.vdhub.fun
+```
+
+Join with a Java client, register an account and see the whole flow live (chat login, XP-bar countdown, `/authmode`, `/2fa` and more) without installing anything.
+
 ## Getting started (Paper 26.3 or 26.4)
 
 1. Use Java 25. Stop the server and back up your world and player data.
@@ -64,6 +74,16 @@ O VoidAuth permite que contas verificadas do Minecraft Java (Mojang e Ely.by) e 
 
 - **Login em duas etapas opcional para admins (Paper/Spigot):** com `authentication.require-admin-2fa: true`, operadores e quem tem `voidauth.admin` precisam digitar um código do autenticador (`/2fa login <código>`) logo após a senha. O cadastro usa uma entrada Admin separada do autenticador (`/2fa admin-setup` → escaneie o mapa QR → `/2fa admin-confirm <código>`) e exige sessão provada por senha — o auto-login por IP nunca pula a segunda etapa, e admin não cadastrado é desconectado com instruções em vez de entrar.
 - **`/authmode`:** o jogador autenticado troca a forma da própria conta entre **pirata (offline), Mojang e Ely.by em qualquer direção**. Virar pirata exige a senha atual (ou define uma nova, para contas verificadas sem senha); virar Mojang/Ely.by é imediato quando a identidade já está provada, ou após reconectar com aquele provedor em até 10 minutos. A troca é uma transação única e desconecta o jogador para reconectar já na nova forma.
+
+## Teste antes no servidor de teste
+
+A VoidBukkit mantém um servidor de teste público para você experimentar o VoidAuth — e os próximos plugins da VoidBukkit — **antes de baixar ou comprar**:
+
+```text
+test.voidbukkit.vdhub.fun
+```
+
+Entre com um cliente Java, registre uma conta e veja o fluxo completo ao vivo (login pelo chat, contagem na barra de XP, `/authmode`, `/2fa` e mais), sem instalar nada.
 
 ## Primeiros passos (Paper 26.3 ou 26.4)
 
