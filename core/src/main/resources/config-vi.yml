@@ -26,6 +26,8 @@ proxy:
     segredo-arquivo: ''
 
 authentication:
+  # Yêu cầu ứng dụng xác thực cho quản trị viên và voidauth.admin trên Bukkit. Đăng ký trước khi bật.
+  require-admin-2fa: false
 # VoidAuth xác định mỗi người chơi như thế nào.
 # AUTO (khuyên dùng): tài khoản chính hãng vào đã xác minh; những người còn lại
 # đặt mật khẩu. Giống MIXED.

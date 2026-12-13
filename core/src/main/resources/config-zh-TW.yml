@@ -26,6 +26,8 @@ proxy:
     segredo-arquivo: ''
 
 authentication:
+  # 要求 Bukkit 管理員和 voidauth.admin 持有者使用驗證器。啟用前請先註冊。
+  require-admin-2fa: false
 # VoidAuth 如何識別每位玩家。
 # AUTO（推薦）：原始帳戶直接驗證進入；其餘設定密碼。與 MIXED 相同。
 # OFFLINE_ONLY：所有人都註冊並用密碼登入。

@@ -26,6 +26,8 @@ proxy:
     segredo-arquivo: ''
 
 authentication:
+  # Bukkit のオペレーターと voidauth.admin に認証アプリを必須にします。有効化の前に登録してください。
+  require-admin-2fa: false
 # VoidAuth が各プレイヤーを識別する方法。
 # AUTO（推奨）：本物アカウントは検証済みで参加し、それ以外は
 # パスワードを設定します。MIXED と同じです。

@@ -26,6 +26,8 @@ proxy:
     segredo-arquivo: ''
 
 authentication:
+  # يتطلب تطبيق مصادقة للمشغلين وحاملي voidauth.admin على Bukkit. سجّل قبل التفعيل.
+  require-admin-2fa: false
 # كيف يميّز VoidAuth كل لاعب.
 # AUTO (موصى به): الحسابات الأصلية تدخل موثقة؛ البقية يضعون كلمة مرور.
 # مثل MIXED.

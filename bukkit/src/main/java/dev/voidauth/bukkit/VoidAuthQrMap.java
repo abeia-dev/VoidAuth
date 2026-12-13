@@ -40,7 +40,7 @@ final class VoidAuthQrMap {
         view.setUnlimitedTracking(false);
         view.setLocked(true);
         for (MapRenderer renderer : view.getRenderers()) view.removeRenderer(renderer);
-        view.addRenderer(new QrRenderer(modules));
+        view.addRenderer(new QrRenderer(player.getUniqueId(), modules));
 
         ItemStack map = new ItemStack(Material.FILLED_MAP);
         MapMeta meta = (MapMeta) map.getItemMeta();
@@ -210,16 +210,19 @@ final class VoidAuthQrMap {
     }
 
     private static final class QrRenderer extends MapRenderer {
+        private final UUID owner;
         private final boolean[][] modules;
         private boolean rendered;
 
-        private QrRenderer(boolean[][] modules) {
+        private QrRenderer(UUID owner, boolean[][] modules) {
+            super(true);
+            this.owner = owner;
             this.modules = new boolean[modules.length][];
             for (int i = 0; i < modules.length; i++) this.modules[i] = modules[i].clone();
         }
 
         @Override public void render(MapView view, MapCanvas canvas, Player player) {
-            if (rendered) return;
+            if (rendered || !owner.equals(player.getUniqueId())) return;
             rendered = true;
             for (int y = 0; y < 128; y++)
                 for (int x = 0; x < 128; x++) canvas.setPixelColor(x, y, Color.WHITE);

@@ -4,7 +4,7 @@ Autenticação por senha para jogadores Java, offline e verificados, no mesmo se
 
 O VoidAuth existe para resolver um problema específico: servidores que aceitam contas originais e não originais sem precisar de proxy, sem `online-mode=true` e sem montar dois servidores. Ele verifica a identidade Mojang no próprio handshake de login, permitindo que quem tem uma conta original entre diretamente e que os demais jogadores registrem uma senha.
 
-> **Status:** versão publicada mais recente é a **0.1.9**. Use em um servidor de testes antes de levar para produção.
+> **Status:** versão publicada mais recente é a **0.1.10**. Use em um servidor de testes antes de levar para produção.
 >
 > **Download:** [GitHub Releases](https://github.com/abeia-dev/VoidAuth/releases) · [Modrinth](https://modrinth.com/plugin/voidauthbr)
 
@@ -28,7 +28,7 @@ O plugin é compilado contra `paper-api 26.4`, mas declara `api-version: '26.3'`
 - Modo `ONLINE_ONLY`: aceita somente contas Ely.by verificadas e contas originais Mojang.
 - Pré-configuração guiada automática na primeira entrada de um operador/admin (sem comando), explicando cada opção antes de perguntar.
 - Prefixo das mensagens de chat personalizável (`mensagens.prefixo-fonte/cor/negrito`), com o separador elevado `»`.
-- Recuperação de senha com TOTP por `/2fa`, com segredo cifrado em AES-GCM. O login normal não solicita o código TOTP: isso ainda não é um segundo fator no login.
+- Recuperação de senha com TOTP por `/2fa` e opção de exigir um segundo fator separado no login administrativo.
 - Hash de senha em Argon2id, com política de senha configurável e lista de senhas bloqueadas.
 - Títulos de tela configuráveis ao entrar e ao registrar.
 - Rate limit com cooldown progressivo, limite de conexões por IP e checagem de IP duplicado.
@@ -367,9 +367,14 @@ Crie o banco e o usuário antes de iniciar o servidor: o VoidAuth cria as tabela
 | `/2fa <setup\|confirm\|cancel [player]\|recover>` | `recovery` | — |
 | `/premium` | — | — |
 | `/elyby [cancel]` | — | — |
+| `/authmode [pirata <senha>\|pirata <nova> <confirmacao>\|mojang\|elyby]` | `authform` | `voidauth.use.authmode` |
 | `/forcelogin [pirata\|original\|bedrock] <nick>` | — | `voidauth.impersonate` |
 | `/voidauth <status\|reload\|debug\|admin\|verify\|forcelogin\|delete\|dupeip\|export\|import\|setup [cancel\|choose <valor>]>` | — | `voidauth.admin` |
 | `/voidauth update [download\|authorize\|revoke\|apply]` | - | `voidauth.command.update` |
+
+### Trocar a forma de autenticação (`/authmode`)
+
+O jogador autenticado pode trocar a forma da própria conta entre pirata, Mojang e Ely.by, em qualquer direção. `/authmode` sem argumentos mostra a forma atual. Virar pirata usa `/authmode pirata <senha-atual>` quando a conta já tem senha, ou `/authmode pirata <nova-senha> <confirmação>` quando a conta verificada não tem senha; a troca remove os vínculos Mojang/Ely.by e o login automático. Virar Mojang ou Ely.by usa `/authmode mojang` ou `/authmode elyby`: se a conexão atual já estiver provada naquele provedor, a troca é imediata; senão, o servidor registra um pedido válido por 10 minutos e o jogador reconecta com o cliente/launcher daquele provedor — a troca só se completa quando esse login é provado, nunca pela simples consulta do nome. Nos dois casos o jogador é desconectado para reconectar já na nova forma. Por segurança, a troca exige estar autenticado, virar pirata exige a senha atual, uma identidade já vinculada a outra conta é rejeitada sem alterar nada, e o comando fica bloqueado durante a impersonação administrativa.
 
 ### Recuperação de senha com autenticador
 

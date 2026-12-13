@@ -25,6 +25,7 @@ import java.util.regex.Pattern;
  *   <li>{@code authentication.login-timeout-seconds}</li>
  *   <li>{@code authentication.success-sound}</li>
  *   <li>{@code authentication.auto-login-offline}</li>
+ *   <li>{@code authentication.require-admin-2fa}</li>
  *   <li>{@code authentication.waiting-world}</li>
  *   <li>{@code authentication.invulnerability-seconds}</li>
  *   <li>{@code authentication.rate-limit.maximum-failures}</li>
@@ -36,7 +37,8 @@ import java.util.regex.Pattern;
  */
 public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound,
         int maximumFailures, int windowSeconds, int cooldownSeconds, int maximumPerIp,
-        boolean autoLoginOffline, boolean pirateSessions, boolean waitingWorld, int invulnerabilitySeconds) {
+        boolean autoLoginOffline, boolean pirateSessions, boolean waitingWorld, int invulnerabilitySeconds,
+        boolean requireAdmin2fa) {
 
     public static final int DEFAULT_LOGIN_TIMEOUT_SECONDS = 45;
     public static final String DEFAULT_SUCCESS_SOUND = "minecraft:entity.player.levelup";
@@ -87,6 +89,13 @@ public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound
             boolean autoLoginOffline, boolean pirateSessions) {
         this(loginTimeoutSeconds, successSound, maximumFailures, windowSeconds, cooldownSeconds,
                 maximumPerIp, autoLoginOffline, pirateSessions, DEFAULT_WAITING_WORLD, DEFAULT_INVULNERABILITY_SECONDS);
+    }
+
+    public VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound,
+            int maximumFailures, int windowSeconds, int cooldownSeconds, int maximumPerIp,
+            boolean autoLoginOffline, boolean pirateSessions, boolean waitingWorld, int invulnerabilitySeconds) {
+        this(loginTimeoutSeconds, successSound, maximumFailures, windowSeconds, cooldownSeconds, maximumPerIp,
+                autoLoginOffline, pirateSessions, waitingWorld, invulnerabilitySeconds, false);
     }
 
     public VoidAuthRuntimeConfig {
@@ -146,6 +155,8 @@ public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound
                 "authentication.success-sound");
         boolean autoLoginOffline = readBoolean(authentication, "auto-login-offline",
                 DEFAULT_AUTO_LOGIN_OFFLINE, "authentication.auto-login-offline");
+        boolean requireAdmin2fa = readBoolean(authentication, "require-admin-2fa", false,
+                "authentication.require-admin-2fa");
         boolean waitingWorld = readBoolean(authentication, "waiting-world",
                 DEFAULT_WAITING_WORLD, "authentication.waiting-world");
         int invulnerabilitySeconds = readInt(authentication, "invulnerability-seconds",
@@ -166,7 +177,7 @@ public record VoidAuthRuntimeConfig(int loginTimeoutSeconds, String successSound
 
         try {
             return new VoidAuthRuntimeConfig(loginTimeout, sound, maximumFailures, window, cooldown,
-                    maximumPerIp, autoLoginOffline, pirateSessions, waitingWorld, invulnerabilitySeconds);
+                    maximumPerIp, autoLoginOffline, pirateSessions, waitingWorld, invulnerabilitySeconds, requireAdmin2fa);
         } catch (IllegalArgumentException ex) {
             throw new IOException("Invalid VoidAuth runtime configuration: " + ex.getMessage(), ex);
         }

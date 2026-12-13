@@ -102,6 +102,10 @@ public final class VoidAuthSensitiveLogSanitizer {
             case "2fa":
                 maskRecoveryArguments(secrets, spans, args);
                 break;
+            case "authmode":
+            case "authform":
+                maskAuthModeArguments(secrets, spans, args);
+                break;
             case "voidauth":
                 maskAdminArguments(secrets, spans, args);
                 break;
@@ -119,7 +123,16 @@ public final class VoidAuthSensitiveLogSanitizer {
     /** Redacts confirmation codes and old recovery commands that players might still try. */
     private static void maskRecoveryArguments(Set<Integer> secrets, List<int[]> spans, String args) {
         String sub = argumentText(args, spans.get(0)).toLowerCase(Locale.ROOT);
-        if (sub.equals("recover") || sub.equals("confirm")) {
+        if (sub.equals("recover") || sub.equals("confirm") || sub.equals("admin-confirm") || sub.equals("login")) {
+            for (int index = 1; index < spans.size(); index++) secrets.add(index);
+        }
+    }
+
+    /** Redacts passwords typed after /authmode pirata; the form word itself stays readable. */
+    private static void maskAuthModeArguments(Set<Integer> secrets, List<int[]> spans, String args) {
+        if (spans.isEmpty()) return;
+        String sub = argumentText(args, spans.get(0)).toLowerCase(Locale.ROOT);
+        if (sub.equals("pirata") || sub.equals("pirate") || sub.equals("offline")) {
             for (int index = 1; index < spans.size(); index++) secrets.add(index);
         }
     }

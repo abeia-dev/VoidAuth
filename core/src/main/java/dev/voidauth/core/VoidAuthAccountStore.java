@@ -27,7 +27,7 @@ public final class VoidAuthAccountStore implements AutoCloseable {
     public static final String UNREGISTERED_HASH = "!unregistered";
     public static final String KIND_ELYBY = "ELYBY";
 
-    private static final int SCHEMA_VERSION = 8;
+    private static final int SCHEMA_VERSION = 9;
     private static final int MAX_POOL_SIZE = 32;
 
     private static final Pattern NAME_PATTERN =
@@ -441,6 +441,14 @@ public final class VoidAuthAccountStore implements AutoCloseable {
                     """);
 
                 statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS admin_login_totp (
+                        uuid VARCHAR(36) PRIMARY KEY,
+                        secret_cipher VARBINARY(512) NOT NULL,
+                        last_counter BIGINT NOT NULL
+                    )
+                    """);
+
+                statement.executeUpdate("""
                     CREATE TABLE IF NOT EXISTS account_identities (
                         kind VARCHAR(16) NOT NULL,
                         external_uuid VARCHAR(36) NOT NULL,
@@ -469,6 +477,15 @@ public final class VoidAuthAccountStore implements AutoCloseable {
                     CREATE TABLE IF NOT EXISTS elyby_claims (
                         account_uuid VARCHAR(36) PRIMARY KEY,
                         ely_uuid VARCHAR(36) NOT NULL UNIQUE,
+                        expires_at BIGINT NOT NULL
+                    )
+                    """);
+
+                statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS auth_switch_claims (
+                        account_uuid VARCHAR(36) PRIMARY KEY,
+                        kind VARCHAR(16) NOT NULL,
+                        external_uuid VARCHAR(36) NOT NULL UNIQUE,
                         expires_at BIGINT NOT NULL
                     )
                     """);
@@ -1191,6 +1208,213 @@ public final class VoidAuthAccountStore implements AutoCloseable {
                 "DELETE FROM elyby_claims WHERE account_uuid = ?",
                 accountUuid
         ) > 0);
+    }
+
+    // =========================================================
+    // AUTHENTICATION FORM SWITCH (pirata / Mojang / Ely.by)
+    // =========================================================
+    //
+    // A switch makes exactly one Java identity kind the account's form: the other
+    // Java identity rows are removed and, for Mojang/Ely.by, the premium-auto grant
+    // follows the new kind. Bedrock bindings are a separate platform identity and
+    // are never touched. The caller must have proved ownership of the account
+    // (authenticated session) and of the target identity (verified session or a
+    // completed staged claim) before invoking these methods.
+
+    /**
+     * Stages a verified-form switch: on the first login proved against the target
+     * provider within the window, {@link #completeVerifiedAuthSwitch} replaces the
+     * account's other Java identities with the proved one.
+     */
+    public boolean stageAuthSwitchClaim(
+            UUID accountUuid,
+            String kind,
+            UUID externalUuid,
+            String name,
+            long expiresAt
+    ) throws SQLException {
+        validateKind(kind);
+        if (!"JAVA_PREMIUM".equals(kind) && !KIND_ELYBY.equals(kind)) return false;
+        if (accountUuid == null || externalUuid == null || !validName(name) || expiresAt <= 0) return false;
+        try {
+            return booleanTransaction(connection -> {
+                if (!lockAccount(connection, accountUuid)) return false;
+                String accountName = query(connection,
+                        "SELECT name FROM accounts WHERE uuid = ?",
+                        row -> row.getString(1), accountUuid).orElse(null);
+                if (accountName == null || !accountName.equalsIgnoreCase(name)) return false;
+                Optional<UUID> bound = query(connection, """
+                        SELECT account_uuid FROM account_identities
+                        WHERE external_uuid = ?
+                        """, row -> UUID.fromString(row.getString(1)), externalUuid);
+                if (bound.isPresent() && !bound.get().equals(accountUuid)) return false;
+                clearFormSwitchClaims(connection, accountUuid);
+                return execute(connection, """
+                        INSERT INTO auth_switch_claims (account_uuid, kind, external_uuid, expires_at)
+                        VALUES (?, ?, ?, ?)
+                        """, accountUuid, kind, externalUuid, expiresAt) == 1;
+            });
+        } catch (SQLException ex) {
+            if (isDuplicate(ex)) return false;
+            throw ex;
+        }
+    }
+
+    public boolean cancelAuthSwitchClaim(UUID accountUuid) throws SQLException {
+        return read(connection -> execute(connection,
+                "DELETE FROM auth_switch_claims WHERE account_uuid = ?", accountUuid) > 0);
+    }
+
+    /**
+     * Completes a staged switch after the platform proved the target identity in
+     * the login handshake. Runs inside {@code VoidAuthPremiumAccountService.resolve}
+     * before the identity is resolved, so the proved login lands on the switched
+     * account only.
+     */
+    public boolean completeVerifiedAuthSwitch(
+            String kind,
+            UUID externalUuid,
+            String verifiedName,
+            long now
+    ) throws SQLException {
+        validateKind(kind);
+        if (!"JAVA_PREMIUM".equals(kind) && !KIND_ELYBY.equals(kind)) return false;
+        if (externalUuid == null || !validName(verifiedName)) return false;
+        try {
+            return booleanTransaction(connection -> {
+                Optional<UUID> claim = query(connection, """
+                        SELECT c.account_uuid
+                        FROM auth_switch_claims c
+                        JOIN accounts a ON a.uuid = c.account_uuid
+                        WHERE c.kind = ? AND c.external_uuid = ?
+                          AND c.expires_at > ?
+                          AND LOWER(a.name) = ?
+                        """, row -> UUID.fromString(row.getString(1)),
+                        kind, externalUuid, now, nameKey(verifiedName));
+                if (claim.isEmpty()) return false;
+                UUID accountUuid = claim.get();
+                if (!lockAccount(connection, accountUuid)) return false;
+                if (execute(connection, """
+                        DELETE FROM auth_switch_claims
+                        WHERE account_uuid = ? AND kind = ? AND external_uuid = ? AND expires_at > ?
+                        """, accountUuid, kind, externalUuid, now) != 1) return false;
+                return applyVerifiedIdentitySwitch(connection, accountUuid, kind, externalUuid);
+            });
+        } catch (SQLException ex) {
+            if (isDuplicate(ex)) return false;
+            throw ex;
+        }
+    }
+
+    /**
+     * Immediate verified-form switch for a target identity already proved on the
+     * live connection. Fails when the external identity belongs to another account.
+     */
+    public boolean switchToVerifiedIdentity(
+            UUID accountUuid,
+            IdentityKind kind,
+            UUID externalUuid
+    ) throws SQLException {
+        Objects.requireNonNull(kind);
+        if (kind != IdentityKind.JAVA_PREMIUM && kind != IdentityKind.ELYBY) return false;
+        if (accountUuid == null || externalUuid == null) return false;
+        try {
+            return booleanTransaction(connection -> {
+                if (!lockAccount(connection, accountUuid)) return false;
+                return applyVerifiedIdentitySwitch(connection, accountUuid, kind.name(), externalUuid);
+            });
+        } catch (SQLException ex) {
+            if (isDuplicate(ex)) return false;
+            throw ex;
+        }
+    }
+
+    private boolean applyVerifiedIdentitySwitch(
+            Connection connection, UUID accountUuid, String kind, UUID externalUuid
+    ) throws SQLException {
+        Optional<UUID> bound = query(connection, """
+                SELECT account_uuid FROM account_identities
+                WHERE kind IN ('JAVA_PREMIUM', 'JAVA_OFFLINE', 'ELYBY') AND external_uuid = ?
+                """, row -> UUID.fromString(row.getString(1)), externalUuid);
+        if (bound.isPresent() && !bound.get().equals(accountUuid)) return false;
+        deleteJavaIdentities(connection, accountUuid);
+        if (execute(connection, """
+                INSERT INTO account_identities (kind, external_uuid, account_uuid)
+                VALUES (?, ?, ?)
+                """, kind, externalUuid, accountUuid) != 1) return false;
+        if (!exists(connection,
+                "SELECT 1 FROM premium_auto_accounts WHERE account_uuid = ?", accountUuid)) {
+            execute(connection,
+                    "INSERT INTO premium_auto_accounts (account_uuid) VALUES (?)", accountUuid);
+        }
+        clearFormSwitchClaims(connection, accountUuid);
+        clearTrust(connection, accountUuid);
+        return true;
+    }
+
+    /**
+     * Switches the account to the offline (pirata) form. The caller supplies the
+     * password hash to store (the verified current one, or a freshly hashed new
+     * password for previously passwordless accounts); the premium-auto grant and
+     * the Mojang/Ely.by identities are removed.
+     */
+    public boolean switchToOfflineIdentity(
+            UUID accountUuid,
+            UUID offlineUuid,
+            String passwordHash
+    ) throws SQLException {
+        validateHash(passwordHash);
+        if (accountUuid == null || offlineUuid == null) return false;
+        try {
+            return booleanTransaction(connection -> {
+                if (!lockAccount(connection, accountUuid)) return false;
+                String name = query(connection,
+                        "SELECT name FROM accounts WHERE uuid = ?",
+                        row -> row.getString(1), accountUuid).orElse(null);
+                if (name == null || !offlineUuidFor(name).equals(offlineUuid)) return false;
+                Optional<UUID> bound = query(connection, """
+                        SELECT account_uuid FROM account_identities
+                        WHERE kind IN ('JAVA_PREMIUM', 'JAVA_OFFLINE', 'ELYBY') AND external_uuid = ?
+                        """, row -> UUID.fromString(row.getString(1)), offlineUuid);
+                if (bound.isPresent() && !bound.get().equals(accountUuid)) return false;
+                if (execute(connection,
+                        "UPDATE accounts SET password_hash = ? WHERE uuid = ?",
+                        passwordHash, accountUuid) != 1) return false;
+                deleteJavaIdentities(connection, accountUuid);
+                execute(connection,
+                        "DELETE FROM premium_auto_accounts WHERE account_uuid = ?", accountUuid);
+                if (execute(connection, """
+                        INSERT INTO account_identities (kind, external_uuid, account_uuid)
+                        VALUES ('JAVA_OFFLINE', ?, ?)
+                        """, offlineUuid, accountUuid) != 1) return false;
+                clearFormSwitchClaims(connection, accountUuid);
+                clearTrust(connection, accountUuid);
+                return true;
+            });
+        } catch (SQLException ex) {
+            if (isDuplicate(ex)) return false;
+            throw ex;
+        }
+    }
+
+    private static void deleteJavaIdentities(Connection connection, UUID accountUuid)
+            throws SQLException {
+        execute(connection, """
+                DELETE FROM account_identities
+                WHERE account_uuid = ? AND kind IN ('JAVA_PREMIUM', 'JAVA_OFFLINE', 'ELYBY')
+                """, accountUuid);
+    }
+
+    private static void clearFormSwitchClaims(Connection connection, UUID accountUuid)
+            throws SQLException {
+        execute(connection, "DELETE FROM premium_claims WHERE account_uuid = ?", accountUuid);
+        execute(connection, "DELETE FROM elyby_claims WHERE account_uuid = ?", accountUuid);
+        execute(connection, "DELETE FROM auth_switch_claims WHERE account_uuid = ?", accountUuid);
+    }
+
+    private static UUID offlineUuidFor(String name) {
+        return UUID.nameUUIDFromBytes(
+                ("OfflinePlayer:" + name).getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     public boolean enablePremiumAuto(
@@ -2064,6 +2288,30 @@ public final class VoidAuthAccountStore implements AutoCloseable {
         });
     }
 
+    Optional<RecoveryRecord> adminTotp(UUID uuid) throws SQLException {
+        return read(connection -> query(connection, """
+                SELECT secret_cipher, last_counter FROM admin_login_totp WHERE uuid = ?
+                """, row -> new RecoveryRecord(row.getBytes(1), row.getLong(2)), uuid));
+    }
+
+    boolean enrollAdminTotp(UUID uuid, byte[] cipher, long counter) throws SQLException {
+        return booleanTransaction(connection -> {
+            if (!lockAccount(connection, uuid) || exists(connection,
+                    "SELECT 1 FROM admin_login_totp WHERE uuid = ?", uuid)) return false;
+            return execute(connection, """
+                    INSERT INTO admin_login_totp (uuid, secret_cipher, last_counter) VALUES (?, ?, ?)
+                    """, uuid, cipher, counter) == 1;
+        });
+    }
+
+    boolean consumeAdminTotp(UUID uuid, RecoveryRecord enrollment, long counter) throws SQLException {
+        if (counter <= enrollment.lastCounter()) return false;
+        return booleanTransaction(connection -> execute(connection, """
+                UPDATE admin_login_totp SET last_counter = ?
+                WHERE uuid = ? AND secret_cipher = ? AND last_counter = ?
+                """, counter, uuid, enrollment.secretCipher(), enrollment.lastCounter()) == 1);
+    }
+
     // =========================================================
     // ACCOUNT DELETION
     // =========================================================
@@ -2099,6 +2347,7 @@ public final class VoidAuthAccountStore implements AutoCloseable {
                     "DELETE FROM recovery_totp WHERE uuid = ?",
                     uuid
             );
+            execute(connection, "DELETE FROM admin_login_totp WHERE uuid = ?", uuid);
 
             clearTrust(connection, uuid);
 

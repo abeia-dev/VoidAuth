@@ -26,6 +26,8 @@ proxy:
     segredo-arquivo: ''
 
 authentication:
+  # Authenticator für Operatoren und voidauth.admin unter Bukkit erzwingen. Vorher einrichten.
+  require-admin-2fa: false
 # Wie VoidAuth jeden Spieler erkennt.
 # AUTO (empfohlen): Originalkonten kommen verifiziert herein; alle anderen
 # setzen ein Passwort. Wie MIXED.

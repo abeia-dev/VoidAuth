@@ -31,6 +31,11 @@ public final class VoidAuthPremiumAccountService {
     public Resolution resolve(UUID verifiedUuid, String name, String identityKind) throws SQLException {
         if (verifiedUuid == null || name == null) throw new IllegalArgumentException("Verified profile required");
         if (identityKind == null || identityKind.isBlank()) throw new IllegalArgumentException("Identity kind required");
+        // A staged authentication-form switch wins over plain linking: completing it
+        // replaces the account's other Java identities with the proved one.
+        if (VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM.name().equals(identityKind)
+                || VoidAuthAccountStore.KIND_ELYBY.equals(identityKind))
+            accounts.completeVerifiedAuthSwitch(identityKind, verifiedUuid, name, clock.millis());
         if (VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM.name().equals(identityKind))
             // Staged /premium claims are a Mojang-only linking flow.
             accounts.completeVerifiedPremiumClaim(verifiedUuid, name, clock.millis());

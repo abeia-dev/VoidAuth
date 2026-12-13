@@ -26,6 +26,8 @@ proxy:
     segredo-arquivo: ''
 
 authentication:
+  # Vereist een authenticator voor operators en voidauth.admin op Bukkit. Stel deze vooraf in.
+  require-admin-2fa: false
 # Hoe VoidAuth elke speler identificeert.
 # AUTO (aanbevolen): originele accounts komen geverifieerd binnen; anderen
 # stellen een wachtwoord in. Gelijk aan MIXED.

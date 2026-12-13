@@ -26,6 +26,8 @@ proxy:
     segredo-arquivo: ''
 
 authentication:
+  # Bukkit'te operatörler ve voidauth.admin için doğrulama uygulaması gerektirir. Açmadan önce kaydolun.
+  require-admin-2fa: false
 # VoidAuth her oyuncuyu nasıl tanımlar.
 # AUTO (önerilen): orijinal hesaplar doğrulanmış girer; diğerleri
 # parola belirler. MIXED ile aynıdır.

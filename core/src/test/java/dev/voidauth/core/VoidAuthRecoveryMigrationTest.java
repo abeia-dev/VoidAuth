@@ -47,6 +47,8 @@ final class VoidAuthRecoveryMigrationTest {
             assertEquals(7, versions.getInt(1));
             assertTrue(versions.next());
             assertEquals(8, versions.getInt(1));
+            assertTrue(versions.next());
+            assertEquals(9, versions.getInt(1));
             assertFalse(versions.next());
         }
         try (var connection = DriverManager.getConnection(url); var sql = connection.createStatement();

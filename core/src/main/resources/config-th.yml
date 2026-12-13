@@ -26,6 +26,8 @@ proxy:
     segredo-arquivo: ''
 
 authentication:
+  # บังคับใช้แอปยืนยันตัวตนสำหรับโอเปอเรเตอร์และ voidauth.admin บน Bukkit โปรดลงทะเบียนก่อนเปิดใช้
+  require-admin-2fa: false
 # VoidAuth ระบุตัวตนผู้เล่นแต่ละคนอย่างไร
 # AUTO (แนะนำ): บัญชีแท้เข้าสู่ระบบโดยยืนยันแล้ว; ที่เหลือ
 # ตั้งรหัสผ่าน เหมือน MIXED

@@ -41,6 +41,10 @@ commands:
     usage: /premium
   elyby:
     usage: /elyby [cancel]
+  authmode:
+    aliases: [authform]
+    usage: /authmode [pirata <password>|pirata <new-password> <confirmation>|mojang|elyby]
+    permission: voidauth.use.authmode
 permissions:
   voidauth.command.delete:
     default: op
@@ -70,6 +74,8 @@ permissions:
     default: true
   voidauth.use.logout:
     default: true
+  voidauth.use.authmode:
+    default: true
   voidauth.*:
     default: op
     children:
@@ -91,6 +97,7 @@ permissions:
       voidauth.use.unregister: true
       voidauth.use.2fa: true
       voidauth.use.logout: true
+      voidauth.use.authmode: true
   voidauth.admin:
     default: op
   voidauth.impersonate:

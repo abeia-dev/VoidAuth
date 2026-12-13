@@ -26,6 +26,8 @@ proxy:
     segredo-arquivo: ''
 
 authentication:
+  # Wajibkan autentikator untuk operator dan voidauth.admin di Bukkit. Daftarkan sebelum mengaktifkan.
+  require-admin-2fa: false
 # Bagaimana VoidAuth mengidentifikasi setiap pemain.
 # AUTO (disarankan): akun asli masuk dalam keadaan terverifikasi; sisanya
 # menetapkan kata sandi. Sama seperti MIXED.
