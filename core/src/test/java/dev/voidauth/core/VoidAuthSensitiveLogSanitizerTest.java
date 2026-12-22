@@ -111,6 +111,19 @@ final class VoidAuthSensitiveLogSanitizerTest {
                 VoidAuthSensitiveLogSanitizer.sanitize("issued server command: /login a /register b c"));
     }
 
+    @Test void leavesHelpLinesWithPasswordPlaceholdersUntouched() {
+        // The log filter denies any line the sanitizer would change, so masking the
+        // literal <password> placeholder made register/changepass help vanish in console.
+        assertEquals("/voidauth register <player> <password> - cria uma conta (somente console)",
+                VoidAuthSensitiveLogSanitizer.sanitize(
+                        "/voidauth register <player> <password> - cria uma conta (somente console)"));
+        assertEquals("/voidauth changepass <player> <password> - define a senha de uma conta",
+                VoidAuthSensitiveLogSanitizer.sanitize(
+                        "/voidauth changepass <player> <password> - define a senha de uma conta"));
+        assertEquals("/register <password> <password>",
+                VoidAuthSensitiveLogSanitizer.sanitize("/register <password> <password>"));
+    }
+
     @Test void handlesNullAndEmptyInput() {
         assertNull(VoidAuthSensitiveLogSanitizer.sanitize(null));
         assertEquals("", VoidAuthSensitiveLogSanitizer.sanitize(""));

@@ -13,6 +13,18 @@ public final class VoidAuthPremiumAccountService {
 
     public record Resolution(UUID accountUuid, boolean automatic) { }
 
+    /**
+     * A registered account can still be entered with its password; an unregistered
+     * or passwordless-verified placeholder cannot be claimed by password at all,
+     * so a foreign proved identity there is a hard disconnect, not a prompt.
+     */
+    private boolean hasUsablePassword(VoidAuthAccount account) {
+        String hash = account.passwordHash();
+        return hash != null && !hash.isBlank()
+                && !VoidAuthAccountStore.UNREGISTERED_HASH.equals(hash)
+                && !NO_PASSWORD.equals(hash);
+    }
+
     public VoidAuthPremiumAccountService(VoidAuthAccountStore accounts, Clock clock) {
         this.accounts = Objects.requireNonNull(accounts);
         this.clock = Objects.requireNonNull(clock);
@@ -47,11 +59,23 @@ public final class VoidAuthPremiumAccountService {
 
         var existing = accounts.findByName(name);
         if (existing.isPresent()) {
-            if (existing.get().uuid().equals(verifiedUuid)
+            UUID owner = existing.get().uuid();
+            if (owner.equals(verifiedUuid)
                     && accounts.bindVerifiedIdentity(verifiedUuid, identityKind, verifiedUuid))
                 return new Resolution(verifiedUuid, true);
-            // An offline account with this name needs its password before /premium may link it.
-            return new Resolution(existing.get().uuid(), false);
+            // First-login anti-conflict: the nickname was first established by a
+            // pirata account (or a verified account of the other family) and this
+            // proved identity is not the holder's own staged link/switch (those
+            // completed above and already bound). Deny the join outright instead
+            // of handing out a password prompt for someone else's account.
+            if (accounts.hasForeignJavaForm(owner, identityKind)
+                    && hasUsablePassword(existing.get()))
+                throw new VoidAuthAccountStore.FirstFormConflictException(
+                        "Nickname already belongs to a first-form account");
+            // Same verified family (Mojang/Ely.by) or an account without a fixed
+            // Java form yet: the holder still has to prove ownership with the
+            // account password before /premium may link this identity.
+            return new Resolution(owner, false);
         }
 
         var created = new VoidAuthAccount(verifiedUuid, name, NO_PASSWORD, clock.millis());
@@ -60,6 +84,11 @@ public final class VoidAuthPremiumAccountService {
         // Concurrent joins may have created the same profile; never authorize an unrelated account.
         var concurrent = accounts.resolveIdentity(identityKind, verifiedUuid);
         if (concurrent.isPresent()) return new Resolution(concurrent.get(), true);
+        // A concurrent first login from the other family took the nickname.
+        var raced = accounts.findByName(name);
+        if (raced.isPresent() && accounts.hasForeignJavaForm(raced.get().uuid(), identityKind))
+            throw new VoidAuthAccountStore.FirstFormConflictException(
+                    "Nickname already belongs to a first-form account");
         throw new SQLException("Verified account could not be created");
     }
 }

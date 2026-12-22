@@ -68,11 +68,25 @@ public final class VoidAuthSensitiveLogSanitizer {
             int[] span = spans.get(index);
             masked.append(args, position, span[0]);
             String token = args.substring(span[0], span[1]);
-            masked.append(secrets.contains(index) ? maskToken(token) : token);
+            // Bracketed placeholders (<password> in help/usage lines) are documentation,
+            // not secrets: masking them made the log filter deny the whole help line in
+            // the console, so register/changepass help never appeared there.
+            masked.append(secrets.contains(index) && !isPlaceholder(token) ? maskToken(token) : token);
             position = span[1];
         }
         masked.append(args, position, args.length());
         return masked.toString();
+    }
+
+    /** True for documentation placeholders such as {@code <password>} (optionally quoted). */
+    private static boolean isPlaceholder(String token) {
+        String value = token;
+        if (value.length() >= 2
+                && ((value.startsWith("\"") && value.endsWith("\""))
+                        || (value.startsWith("'") && value.endsWith("'")))) {
+            value = value.substring(1, value.length() - 1);
+        }
+        return value.length() > 2 && value.startsWith("<") && value.endsWith(">");
     }
 
     private static String commandName(String label) {

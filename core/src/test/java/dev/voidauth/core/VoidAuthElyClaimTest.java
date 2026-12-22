@@ -47,14 +47,18 @@ final class VoidAuthElyClaimTest {
     @Test void directElyBindEnablesPremiumAuto() throws Exception {
         // Regression: enablePremiumAuto used to require a JAVA_PREMIUM identity row, so the
         // direct /elyby branch bound the identity but then reported failure and never enabled
-        // auto-login for Ely.by accounts.
+        // auto-login for Ely.by accounts. Anti-conflict: a pirata-first account can no
+        // longer take a verified identity through a bare bind; the holder's staged
+        // Ely.by claim (proved re-login) is the only path, and it enables auto-login.
         UUID offline = UUID.randomUUID();
         UUID ely = UUID.randomUUID();
         try (var store = VoidAuthAccountStore.sqlite(directory.resolve("ely-direct.db"), 1)) {
             assertTrue(store.insert(new VoidAuthAccount(offline, "DirectEly", "hash", 1),
                     VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, offline));
             assertFalse(store.enablePremiumAuto(offline, ely));
-            assertTrue(store.bindVerifiedIdentity(offline, VoidAuthAccountStore.KIND_ELYBY, ely));
+            assertFalse(store.bindVerifiedIdentity(offline, VoidAuthAccountStore.KIND_ELYBY, ely));
+            assertTrue(store.stageElyClaim(offline, ely, "DirectEly", 9_999_999_999L));
+            assertTrue(store.completeVerifiedElyClaim(ely, "DirectEly", 1_000));
             assertTrue(store.enablePremiumAuto(offline, ely));
             assertTrue(store.premiumAutoEnabled(offline));
             assertTrue(store.enablePremiumAuto(offline, ely));

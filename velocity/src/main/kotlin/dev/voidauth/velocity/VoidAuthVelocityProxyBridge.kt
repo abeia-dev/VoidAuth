@@ -1,6 +1,7 @@
 package dev.voidauth.velocity
 
 import com.velocitypowered.api.event.Subscribe
+import com.velocitypowered.api.event.command.CommandExecuteEvent
 import com.velocitypowered.api.event.connection.DisconnectEvent
 import com.velocitypowered.api.event.connection.LoginEvent
 import com.velocitypowered.api.event.connection.PluginMessageEvent
@@ -130,7 +131,50 @@ class VoidAuthVelocityProxyBridge(
         player.createConnectionRequest(destination).connectWithIndication()
     }
 
-    /** Keeps the player on the login backend until the backend confirmed the session. */
+    /**
+     * Cancels the built-in server-switch command while this connection has not
+     * completed authentication on the login backend. The name is only shifted once
+     * the backend signed the proof; before that the player is still logging in,
+     * whatever backend he currently sits on. Authenticated players keep `/server`.
+     */
+    @Subscribe(priority = Short.MIN_VALUE)
+    fun onCommandExecute(event: CommandExecuteEvent) {
+        if (!event.result.isAllowed) return
+        val player = event.commandSource as? Player ?: return
+        if (!isServerSwitchCommand(event.command)) return
+        if (isAuthenticated(player)) return
+        event.result = CommandExecuteEvent.CommandResult.denied()
+        player.sendMessage(Component.text(console.resolve(
+            "velocity.transfer-blocked",
+            "%server_name%: finish the login on the login server before joining another server."
+        )))
+    }
+
+    /**
+     * Read-only view for the pending-command guard: true while this connection is
+     * still logging in (no signed backend proof yet). Authenticated players are
+     * never blocked. Returns false when the bridge never saw the connection (the
+     * proxy owns login then, not this backend bridge).
+     */
+    fun isPendingLogin(player: Player): Boolean {
+        val token = tokens[player] ?: return false
+        return !gate.mayConnect(player.uniqueId, token, "")
+    }
+
+    /** True for Velocity's built-in {@code /server} switch (bare label, any case). */
+    private fun isServerSwitchCommand(command: String?): Boolean {
+        if (command == null) return false
+        val label = command.trim().substringBefore(' ').substringBefore('\t')
+        return label.equals("server", ignoreCase = true)
+    }
+
+    /**
+     * Keeps the player on the login backend until the backend confirmed the session.
+     * Fails closed: without a signed proof no non-login backend is reachable, so a
+     * login server that is down can never fall through to the main server. When the
+     * (fallback) login backend is registered the player is parked there; otherwise
+     * the connection is refused instead of being waved onto an unauthenticated server.
+     */
     @Subscribe(priority = Short.MIN_VALUE)
     fun onServerPreConnect(event: ServerPreConnectEvent) {
         if (!event.result.isAllowed) return
@@ -139,15 +183,23 @@ class VoidAuthVelocityProxyBridge(
         if (target == loginServer) return
         val token = tokens[player]
         if (token != null && gate.mayConnect(player.uniqueId, token, target)) return
-        val fallback = proxy.getServer(loginServer)
         player.sendMessage(Component.text(console.resolve(
             "velocity.transfer-blocked",
             "%server_name%: finish the login on the login server before joining another server."
         )))
+        val fallback = proxy.getServer(loginServer)
         if (fallback.isPresent && event.previousServer == null) {
             event.result = ServerPreConnectEvent.ServerResult.allowed(fallback.get())
         } else {
             event.result = ServerPreConnectEvent.ServerResult.denied()
+            // Nothing to park on: the login backend is unreachable or the player is
+            // already on a backend but not authenticated — never fall through.
+            if (event.previousServer == null) {
+                player.disconnect(Component.text(console.resolve(
+                    "velocity.transfer-blocked",
+                    "%server_name%: finish the login on the login server before joining another server."
+                )))
+            }
         }
     }
 

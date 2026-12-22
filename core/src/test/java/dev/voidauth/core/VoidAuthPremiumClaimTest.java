@@ -57,7 +57,12 @@ final class VoidAuthPremiumClaimTest {
             assertFalse(store.stagePremiumClaim(second, premium, "SecondUser", 3000));
             assertTrue(store.cancelPremiumClaim(first));
             assertFalse(store.completeVerifiedPremiumClaim(premium, "FirstUser", 1000));
-            assertTrue(store.bindVerifiedIdentity(second, VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premium));
+            // Anti-conflict: a pirata-first account cannot take the identity through
+            // a bare bind after cancelling its claim; only a fresh staged claim
+            // completed by a proved re-login (or /authmode) may migrate it.
+            assertFalse(store.bindVerifiedIdentity(second, VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premium));
+            assertTrue(store.stagePremiumClaim(second, premium, "SecondUser", 3000));
+            assertTrue(store.completeVerifiedPremiumClaim(premium, "SecondUser", 2000));
             assertFalse(store.stagePremiumClaim(first, premium, "FirstUser", 3000));
             assertEquals(second, store.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premium).orElseThrow());
         }

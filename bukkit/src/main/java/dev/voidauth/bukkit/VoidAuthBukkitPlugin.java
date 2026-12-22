@@ -227,7 +227,6 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private static final String PERMISSION_LOGIN = "voidauth.use.login";
     private static final String PERMISSION_REGISTER = "voidauth.use.register";
     private static final String PERMISSION_CHANGE_PASSWORD = "voidauth.use.changepassword";
-    private static final String PERMISSION_UNREGISTER = "voidauth.use.unregister";
     private static final String PERMISSION_TWO_FACTOR = "voidauth.use.2fa";
     private static final String PERMISSION_LOGOUT = "voidauth.use.logout";
 
@@ -807,7 +806,6 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             case "login" -> PERMISSION_LOGIN;
             case "register" -> PERMISSION_REGISTER;
             case "changepassword" -> PERMISSION_CHANGE_PASSWORD;
-            case "unregister" -> PERMISSION_UNREGISTER;
             case "2fa", "recovery" -> PERMISSION_TWO_FACTOR;
             default -> null;
         };
@@ -857,6 +855,22 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             return accounts.recovery(accountUuid).isPresent();
         } catch (Exception ex) {
             return false;
+        }
+    }
+
+    /**
+     * First-login anti-conflict check for login hooks that cannot throw checked
+     * SQL exceptions from stream lambdas: true when [name] already belongs to an
+     * account whose first form is foreign to [identityKind]. Storage errors fail
+     * closed (true) so a foreign offline login never slips through on a hiccup.
+     */
+    private boolean hasForeignFirstForm(String name, String identityKind) {
+        try {
+            var owner = accounts.findByName(name);
+            return owner.isPresent()
+                    && accounts.hasForeignJavaForm(owner.get().uuid(), identityKind);
+        } catch (Exception ex) {
+            return true;
         }
     }
 
@@ -1186,8 +1200,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             new VoidAuthCommandHelp(consoleResolver()).paper().forEach(sender::sendMessage);
             return true;
         }
-        long authenticated = Bukkit.getOnlinePlayers().stream()
-                .filter(player -> !pending(player)).count();
+        var authenticatedPlayers = Bukkit.getOnlinePlayers().stream()
+                .filter(player -> !pending(player)).toList();
+        long authenticated = authenticatedPlayers.size();
             VoidAuthChat.send(sender, messages.component("command-version-status",
                 Map.of("version", pluginVersion(), "state",
                         messages.get(accounts != null && sessions != null
@@ -1195,6 +1210,12 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
         VoidAuthChat.send(sender, messages.component("command-storage-status",
                 Map.of("storage", storageMode, "authenticated", String.valueOf(authenticated),
                         "online", String.valueOf(Bukkit.getOnlinePlayers().size()))));
+        if (!authenticatedPlayers.isEmpty()) {
+            String names = authenticatedPlayers.stream().map(Player::getName).sorted()
+                    .collect(java.util.stream.Collectors.joining(", "));
+            VoidAuthChat.send(sender, messages.component("command-authenticated-list",
+                    Map.of("names", names)));
+        }
         return true;
     }
 
@@ -1306,6 +1327,10 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             return;
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("dupeip")) {
+            if (!isIpLiteral(args[1])) {
+                VoidAuthChat.send(sender, messages.component("command-enter-ip"));
+                return;
+            }
             if (!sender.hasPermission("voidauth.command.dupeip")) {
                 VoidAuthChat.send(sender, messages.component("command-permission-denied"));
                 return;
@@ -1416,7 +1441,54 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             });
             return;
         }
-        VoidAuthChat.send(sender, messages.component("usage-voidauth-admin"));
+        sendAdminUsageDetail(sender, args);
+    }
+
+    /** True for numeric IP literals (IPv4 dotted quad or IPv6); hostnames are rejected without DNS. */
+    private static boolean isIpLiteral(String value) {
+        if (value.contains(":")) {
+            try {
+                return java.net.InetAddress.getByName(value) != null;
+            } catch (Exception ex) {
+                return false;
+            }
+        }
+        String[] parts = value.split("\\.", -1);
+        if (parts.length != 4) return false;
+        for (String part : parts) {
+            if (part.isEmpty() || part.length() > 3) return false;
+            for (int i = 0; i < part.length(); i++)
+                if (!Character.isDigit(part.charAt(i))) return false;
+            if (Integer.parseInt(part) > 255) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Wrong or missing arguments for one administrative subcommand: instead of the old
+     * one-line list of every command, show only that command's own help line (what it
+     * does, its exact form and, in the text, constraints such as console-only).
+     */
+    private void sendAdminUsageDetail(CommandSender sender, String[] args) {
+        VoidAuthChat.send(sender, messages.component("command-usage-heading"));
+        String sub = args.length > 0 ? args[0].toLowerCase(Locale.ROOT) : "";
+        String key = switch (sub) {
+            case "verify" -> "console.help.verify";
+            case "forcelogin" -> "console.help.forcelogin";
+            case "delete" -> "console.help.delete";
+            case "unregister" -> "console.help.unregister";
+            case "dupeip" -> "console.help.dupeip";
+            case "register" -> "console.help.register";
+            case "changepass" -> "console.help.changepass";
+            case "export" -> "console.help.export";
+            case "import" -> "console.help.import";
+            default -> null;
+        };
+        if (key != null) {
+            sender.sendMessage(messages.get(key));
+        } else {
+            new VoidAuthCommandHelp(consoleResolver()).paper().forEach(sender::sendMessage);
+        }
     }
 
     /**
@@ -1810,7 +1882,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
 
     private void playSuccessSound(Player player) {
         Sound sound = successSound;
-        if (sound != null) player.playSound(player.getLocation(), sound, 0.5f, 1.0f);
+        if (sound != null) player.playSound(player.getLocation(), sound, 0.5f, 1.15f);
     }
 
     private static @NonNull Component messageComponent(String message) {
@@ -1901,11 +1973,20 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     return;
                 }
                 if (premiumUuid != null) {
-                    boolean linked = accounts.bindVerifiedIdentity(accountUuid,
+                    // First-login anti-conflict: an account whose form is already
+                    // fixed (pirata) may only migrate through the staged claim
+                    // completed by a proved re-login; an unbound/linked account
+                    // links immediately. The online session itself is the proof.
+                    boolean foreignForm = accounts.hasForeignJavaForm(accountUuid,
+                            VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM.name());
+                    boolean linked = !foreignForm && accounts.bindVerifiedIdentity(accountUuid,
                             VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premiumUuid);
                     if (linked) linked = accounts.enablePremiumAuto(accountUuid, premiumUuid);
                     if (linked) accounts.cancelPremiumClaim(accountUuid);
-                    outcome = linked ? 1 : 0;
+                    if (!linked && foreignForm)
+                        outcome = accounts.stagePremiumClaim(accountUuid, premiumUuid, player.getName(),
+                                System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(10)) ? 2 : 0;
+                    else outcome = linked ? 1 : 0;
                 } else {
                     String name = player.getName();
                     var profile = proxyVerifier.lookup(name);
@@ -1988,11 +2069,16 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 }
                 UUID elyUuid = premiumSessions.get(uuid);
                 if (elybySessions.contains(uuid) && elyUuid != null) {
-                    boolean linked = accounts.bindVerifiedIdentity(accountUuid,
+                    boolean foreignForm = accounts.hasForeignJavaForm(accountUuid,
+                            VoidAuthAccountStore.KIND_ELYBY);
+                    boolean linked = !foreignForm && accounts.bindVerifiedIdentity(accountUuid,
                             VoidAuthAccountStore.KIND_ELYBY, elyUuid);
                     if (linked) linked = accounts.enablePremiumAuto(accountUuid, elyUuid);
                     if (linked) accounts.cancelElyClaim(accountUuid);
-                    outcome = linked ? 1 : 0;
+                    if (!linked && foreignForm)
+                        outcome = accounts.stageElyClaim(accountUuid, elyUuid, player.getName(),
+                                System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(10)) ? 2 : 0;
+                    else outcome = linked ? 1 : 0;
                 } else {
                     var elyConfig = dev.voidauth.core.VoidAuthElyByConfig.load(
                             getDataFolder().toPath().resolve("config.yml"));
@@ -2353,6 +2439,19 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                         return;
                     }
                     UUID verifiedUuid = admission.uuid();
+                    // First-login anti-conflict: a proved identity can only take a
+                    // nickname already established in its own form family (or one
+                    // with no account). Holder links/switches are completed inside
+                    // resolve() and re-checked there; this pre-login gate keeps a
+                    // foreign proved login from even reaching the configure loop.
+                    var nameOwner = accounts.findByName(event.getName());
+                    var bound = accounts.resolveIdentity(verifiedKind, verifiedUuid);
+                    if (nameOwner.isPresent()
+                            && bound.filter(nameOwner.get().uuid()::equals).isEmpty()
+                            && accounts.hasForeignJavaForm(nameOwner.get().uuid(), verifiedKind)) {
+                        rejectPreLogin(event, messages.get("disconnect-name-reserved"));
+                        return;
+                    }
                     replaceProfileId(event, verifiedUuid);
                     admittedPremium.put(verifiedUuid, new PremiumTicket(verifiedUuid, event.getName(),
                             address, verifiedKind, System.currentTimeMillis() + 120000));
@@ -2427,6 +2526,16 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     accountUuid = resolved.accountUuid();
                     premiumAuto = resolved.automatic();
                 } else {
+                    // First-login anti-conflict: an offline login under a nickname
+                    // first established by a verified account is refused here too,
+                    // even when pre-login already admitted the connection.
+                    var offlineOwner = accounts.findByName(name);
+                    if (offlineOwner.isPresent()
+                            && accounts.hasForeignJavaForm(offlineOwner.get().uuid(),
+                                    VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE.name())) {
+                        connection.disconnect(messageComponent(messages.get("disconnect-name-reserved")));
+                        return;
+                    }
                     accountUuid = accounts.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, uuid)
                             .orElse(uuid);
                 }
@@ -2447,7 +2556,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             if (chatForConnection && impersonation == null && !original) return;
             boolean canClose = impersonation == null && !original;
             attempt = new PreJoinAttempt(connection, uuid, accountUuid, name, address, registered, original,
-                    identityKind, canClose && registered && recoveryEnrolled(accountUuid), canClose);
+                    identityKind, registered && !original && recoveryEnrolled(accountUuid), canClose);
             if (preJoinTickets.containsKey(uuid) || preJoinAttempts.putIfAbsent(uuid, attempt) != null) {
                 connection.disconnect(messageComponent(messages.get("disconnect-login-in-progress")));
                 return;
@@ -2456,8 +2565,33 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             while (configConnected(connection) && isEnabled() && System.nanoTime() < deadline) {
                 Duration cooldown = limiter.retryAfter(name, address);
                 if (!cooldown.isZero()) {
-                    connection.disconnect(messageComponent(messages.get("disconnect-rate-limited")));
-                    return;
+                    // Rate-limited: show the reason and wait out the cooldown inside the
+                    // login deadline instead of disconnecting, so a single typo (the
+                    // default maximum-failures is 1) does not end the connection. A
+                    // submit arriving during the wait is handled like a normal result.
+                    long waitMillis = Math.min(cooldown.toMillis(),
+                            TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
+                    if (waitMillis <= 0) break;
+                    connection.getAudience().showDialog(VoidAuthPreJoinDialog.error(
+                            registered, attempt.recoveryAvailable, attempt.canClose,
+                            messages.get("disconnect-rate-limited"), currentMessages()));
+                    VoidAuthAuthService.Result early =
+                            attempt.results.poll(waitMillis, TimeUnit.MILLISECONDS);
+                    if (attempt.closed) return;
+                    if (early == VoidAuthAuthService.Result.UNAVAILABLE) {
+                        connection.disconnect(messageComponent(messages.get("auth-unavailable")));
+                        return;
+                    }
+                    if (early == VoidAuthAuthService.Result.SUCCESS) {
+                        limiter.success(name, address);
+                        preJoinTickets.put(uuid, new PreJoinTicket(accountUuid, name, address, !registered,
+                                System.currentTimeMillis() + 120000));
+                        connection.getAudience().closeDialog();
+                        return;
+                    }
+                    if (early != null)
+                        connection.getAudience().sendMessage(messageComponent(authResultMessage(early)));
+                    continue;
                 }
                 connection.getAudience().showDialog(VoidAuthPreJoinDialog.create(
                         registered, attempt.recoveryAvailable, attempt.canClose, currentMessages()));
@@ -2487,6 +2621,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             Thread.currentThread().interrupt();
             if (configConnected(connection))
                 connection.disconnect(messageComponent(messages.get("disconnect-login-interrupted")));
+        } catch (VoidAuthAccountStore.FirstFormConflictException ex) {
+            if (configConnected(connection))
+                connection.disconnect(messageComponent(messages.get("disconnect-name-reserved")));
         } catch (Exception ex) {
             if (configConnected(connection))
                 connection.disconnect(messageComponent(messages.get("auth-unavailable")));
@@ -2558,6 +2695,15 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     attempt.recoveryAvailable, attempt.canClose,
                     messages.get(register ? "dialog-confirmation-required" : "dialog-password-required"),
                     currentMessages()));
+            return;
+        }
+        if (!limiter.retryAfter(attempt.name, attempt.address).isZero()) {
+            // Still cooling down from earlier failures: show the reason and wait for the
+            // dialog loop's cooldown handling instead of verifying right away.
+            attempt.processing.set(false);
+            connection.getAudience().showDialog(VoidAuthPreJoinDialog.error(attempt.registered,
+                    attempt.recoveryAvailable, attempt.canClose,
+                    messages.get("disconnect-rate-limited"), currentMessages()));
             return;
         }
         if (rawPassword.length() > 128 || (rawConfirmation != null && rawConfirmation.length() > 128)) {
@@ -2727,6 +2873,9 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             boolean premiumAuto;
             boolean registered;
             boolean adminEnrolled;
+            // First-login anti-conflict denial is a hard disconnect with its own
+            // message, not the generic storage-unavailable kick below.
+            boolean firstFormConflict = false;
             try {
                 if (impersonation != null) {
                     accountUuid = impersonation.accountUuid();
@@ -2748,6 +2897,14 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                             .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
                             .isPresent();
                 } else {
+                    // First-login anti-conflict: an offline join under a nickname
+                    // first established by a verified account never lands on it.
+                    var joinOwner = accounts.findByName(player.getName());
+                    if (joinOwner.isPresent()
+                            && accounts.hasForeignJavaForm(joinOwner.get().uuid(),
+                                    VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE.name()))
+                        throw new VoidAuthAccountStore.FirstFormConflictException(
+                                "Nickname already belongs to a first-form account");
                     accountUuid = accounts.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, uuid)
                             .orElse(uuid);
                     premiumAuto = false;
@@ -2756,6 +2913,12 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                             .isPresent();
                 }
                 adminEnrolled = runtimeConfig.current().requireAdmin2fa() && recovery.hasAdminEnrollment(accountUuid);
+            } catch (VoidAuthAccountStore.FirstFormConflictException ex) {
+                firstFormConflict = true;
+                accountUuid = null;
+                premiumAuto = false;
+                registered = false;
+                adminEnrolled = false;
             } catch (Exception ex) {
                 accountUuid = null;
                 premiumAuto = false;
@@ -2766,9 +2929,14 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             boolean automaticPremium = premiumAuto;
             boolean hasAccount = registered;
             boolean hasAdminFactor = adminEnrolled;
+            boolean conflict = firstFormConflict;
             if (!isEnabled()) return;
             Bukkit.getScheduler().runTask(this, () -> {
                 if (!connectionToken.equals(connectionTokens.get(uuid)) || !player.isOnline()) return;
+                if (conflict) {
+                    player.kick(messageComponent(messages.get("disconnect-name-reserved")));
+                    return;
+                }
                 if (resolved == null) {
                     player.kick(messageComponent(messages.get("storage-unavailable")));
                     return;
@@ -3127,7 +3295,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             if (raw == null || raw.length() > 512) { event.setCancelled(true); return; }
             String command = passwordCommandName(raw.split(" ", 2)[0]);
             if (command.equals("register") || command.equals("login") || command.equals("changepassword")
-                     || command.equals("unregister") || command.equals("2fa") || command.equals("recovery")
+                     || command.equals("2fa") || command.equals("recovery")
                      || command.equals("authmode")) {
                 event.setCancelled(true);
                 if (event.getPlayer() instanceof Player player)
@@ -3399,12 +3567,11 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             VoidAuthChat.send(player, messages.component("admin-2fa-challenge"));
             return;
         }
-        if ((command.equals("changepassword") || command.equals("unregister"))
-                && impersonationBlocks(player)) {
+        if (command.equals("changepassword") && impersonationBlocks(player)) {
             VoidAuthChat.send(player, messages.component("impersonation-action-blocked"));
             return;
         }
-        boolean requiresAuth = command.equals("changepassword") || command.equals("unregister");
+        boolean requiresAuth = command.equals("changepassword");
         if (requiresAuth && pending(player)) { VoidAuthChat.send(player, messages.component("command-login-required")); return; }
         if (!requiresAuth && !pending(player)) { VoidAuthChat.send(player, messages.component("player-already-authenticated")); return; }
         int expected = command.equals("login") ? 2 : command.equals("changepassword") ? 4 : 3;
@@ -3413,7 +3580,6 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                 case "login" -> "usage-login";
                 case "register" -> "usage-register";
                 case "changepassword" -> "usage-changepass";
-                case "unregister" -> "usage-unregister";
                 default -> "command-invalid-args";
             };
             VoidAuthChat.send(player, messages.component(usageKey));
@@ -3466,7 +3632,6 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                                     : VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE);
                     case "login" -> auth.login(accountUuid, secrets[0]);
                     case "changepassword" -> auth.changePassword(accountUuid, secrets[0], secrets[1], secrets[2]);
-                    case "unregister" -> auth.unregister(accountUuid, secrets[0], secrets[1]);
                     default -> VoidAuthAuthService.Result.INVALID_PASSWORD;
                 };
             } catch (Exception ex) {
@@ -3490,20 +3655,14 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
     private void complete(Player player, UUID uuid, UUID connectionToken, String name, String address, String command,
             VoidAuthAuthService.Result result) {
         boolean impersonationSession = impersonating.contains(uuid);
-        boolean verifiesPassword = command.equals("login") || command.equals("changepassword") || command.equals("unregister");
+        boolean verifiesPassword = command.equals("login") || command.equals("changepassword");
         if (verifiesPassword && result == VoidAuthAuthService.Result.INVALID_PASSWORD) limiter.failure(name, address);
         if (verifiesPassword && result == VoidAuthAuthService.Result.SUCCESS) limiter.success(name, address);
-        if (command.equals("unregister") && result == VoidAuthAuthService.Result.SUCCESS) {
-            sessions.disconnect(uuid);
-            limiter.success(name, address);
-        }
         if (!connectionToken.equals(connectionTokens.get(uuid)) || !player.isOnline()
                 || !player.getUniqueId().equals(uuid)) return;
         if (result == null) { VoidAuthChat.send(player, messages.component("storage-unavailable")); return; }
         if (result == VoidAuthAuthService.Result.SUCCESS) {
-            if (command.equals("unregister")) {
-                player.kick(messageComponent(messages.get("account-removed", player.getName())));
-            } else if (command.equals("register") || command.equals("login") || command.equals("auto")
+            if (command.equals("register") || command.equals("login") || command.equals("auto")
                     || command.equals("premium-auto")) {
                 if (requiresAdmin2fa(player)) {
                     if (!command.equals("auto") && !impersonationSession) {
@@ -3705,7 +3864,6 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             case "log", "entrar", "l" -> "login";
             case "reg", "registrar" -> "register";
             case "changepass", "mudarsenha" -> "changepassword";
-            case "unreg" -> "unregister";
             default -> normalized;
         };
     }

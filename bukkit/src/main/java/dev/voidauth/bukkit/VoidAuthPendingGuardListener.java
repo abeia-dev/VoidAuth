@@ -57,7 +57,6 @@ public final class VoidAuthPendingGuardListener implements Listener {
             "login", "log", "entrar", "l",
             "register", "reg", "registrar",
             "changepassword", "changepass", "mudarsenha",
-            "unregister", "unreg",
             "2fa", "recovery");
 
     private final Predicate<Player> pending;
@@ -70,6 +69,19 @@ public final class VoidAuthPendingGuardListener implements Listener {
     public void onPlayerCommandPreprocess(PlayerCommandPreprocessEvent event) {
         Player player = event.getPlayer();
         if (pending.test(player) && !isAllowedCommand(event.getMessage())) {
+            event.setCancelled(true);
+        }
+    }
+
+    /**
+     * Login-server bypass hardening: while the player is still logging in, an
+     * explicit {@code /server} switch is always cancelled. Authenticated players
+     * are untouched (they are not pending, so {@code /server} works normally).
+     */
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onPlayerServerCommand(PlayerCommandPreprocessEvent event) {
+        Player player = event.getPlayer();
+        if (pending.test(player) && isServerSwitchCommand(event.getMessage())) {
             event.setCancelled(true);
         }
     }
@@ -159,5 +171,36 @@ public final class VoidAuthPendingGuardListener implements Listener {
             label = label.substring(separator + 1);
         }
         return !label.isEmpty() && ALLOWED_COMMANDS.contains(label);
+    }
+
+    /**
+     * True when the command is an explicit server-switch request ({@code /server},
+     * namespaced {@code minecraft:server}, with or without arguments). Login-server
+     * bypass hardening: while the player is still logging in (pending session) any
+     * server-switch command is cancelled outright, even on plugins that register
+     * it under a different label namespace; once authenticated, {@code /server}
+     * passes through the normal allow-list untouched (it is simply not auth).
+     */
+    static boolean isServerSwitchCommand(String message) {
+        if (message == null) return false;
+        int length = message.length();
+        int start = 0;
+        while (start < length
+                && (message.charAt(start) == '/' || Character.isWhitespace(message.charAt(start)))) {
+            start++;
+        }
+        if (start >= length) return false;
+        int end = start;
+        while (end < length && !Character.isWhitespace(message.charAt(end))) {
+            end++;
+        }
+        String label = message.substring(start, end).toLowerCase(Locale.ROOT);
+        int separator = label.indexOf(':');
+        if (separator >= 0) {
+            String namespace = label.substring(0, separator);
+            if (!namespace.equals(COMMAND_NAMESPACE) && !namespace.equals("minecraft")) return false;
+            label = label.substring(separator + 1);
+        }
+        return label.equals("server");
     }
 }

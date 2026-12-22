@@ -52,14 +52,21 @@ final class VoidAuthElyByIdentityTest {
                     accounts.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, mojangUuid).orElseThrow());
             assertTrue(accounts.resolveIdentity(VoidAuthAccountStore.KIND_ELYBY, mojangUuid).isEmpty());
 
-            // An existing offline account with the same name still needs its password (no auto-link).
+            // Anti-conflict: a pirata-first nickname denies a foreign Ely.by proof
+            // outright (no password prompt); the holder's staged claim is the
+            // only migration path and completes inside resolve().
             UUID offlineUuid = UUID.nameUUIDFromBytes("OfflinePlayer:Claimed".getBytes(java.nio.charset.StandardCharsets.UTF_8));
             assertTrue(accounts.insert(new VoidAuthAccount(offlineUuid, "Claimed", "hash", 1),
                     VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, offlineUuid));
             UUID elyClaim = UUID.randomUUID();
-            var notAutomatic = service.resolve(elyClaim, "Claimed", VoidAuthAccountStore.KIND_ELYBY);
-            assertEquals(offlineUuid, notAutomatic.accountUuid());
-            assertFalse(notAutomatic.automatic());
+            assertThrows(VoidAuthAccountStore.FirstFormConflictException.class,
+                    () -> service.resolve(elyClaim, "Claimed", VoidAuthAccountStore.KIND_ELYBY));
+            assertTrue(accounts.stageElyClaim(offlineUuid, elyClaim, "Claimed", 9_999_999_999L));
+            var claimService = new VoidAuthPremiumAccountService(accounts,
+                    Clock.fixed(java.time.Instant.ofEpochMilli(2_000), java.time.ZoneOffset.UTC));
+            var completed = claimService.resolve(elyClaim, "Claimed", VoidAuthAccountStore.KIND_ELYBY);
+            assertEquals(offlineUuid, completed.accountUuid());
+            assertTrue(completed.automatic());
         }
     }
 }

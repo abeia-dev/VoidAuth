@@ -24,6 +24,21 @@ import java.util.regex.Pattern;
 
 public final class VoidAuthAccountStore implements AutoCloseable {
 
+    /**
+     * Thrown when a proved identity is denied entry by the first-login anti-conflict
+     * rule: the nickname already belongs to an account whose first form is a
+     * different Java form (pirata/Mojang/Ely.by) and the proved identity is not the
+     * account holder's own staged link, switch, or provider pair (Mojang+Ely.by).
+     * Callers treat this as a hard disconnect, never as a password-login prompt.
+     */
+    public static class FirstFormConflictException extends SQLException {
+        private static final long serialVersionUID = 1L;
+
+        public FirstFormConflictException(String message) {
+            super(message);
+        }
+    }
+
     public static final String UNREGISTERED_HASH = "!unregistered";
     public static final String KIND_ELYBY = "ELYBY";
 
@@ -356,6 +371,41 @@ public final class VoidAuthAccountStore implements AutoCloseable {
 
     private static String nameKey(String name) {
         return name.toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * First-login anti-conflict, store side: returns true when [account] was first
+     * established in a Java form other than [identityKind]. The first creation that
+     * binds a Java identity for the nickname fixes its form;
+     * {@code JAVA_OFFLINE} (pirata), {@code JAVA_PREMIUM} (Mojang) and {@code ELYBY}
+     * are different forms, while Mojang and Ely.by are one verified family (the same
+     * holder proved through either session server). An account without any bound
+     * Java identity has no fixed form yet (legacy/import placeholders) and never
+     * conflicts. Bedrock bindings are a separate platform identity and ignored.
+     */
+    public boolean hasForeignJavaForm(UUID accountUuid, String identityKind) throws SQLException {
+        validateKind(identityKind);
+        if (accountUuid == null) return false;
+        return read(connection -> {
+            boolean hasJavaIdentity = exists(connection, """
+                    SELECT 1 FROM account_identities
+                    WHERE account_uuid = ?
+                      AND kind IN ('JAVA_PREMIUM', 'JAVA_OFFLINE', 'ELYBY')
+                    """, accountUuid);
+            if (!hasJavaIdentity) return false;
+            // The same form, or the other member of the verified family, is the
+            // holder's own form family — never a conflict.
+            String family = isVerifiedKind(identityKind) ? "'JAVA_PREMIUM', 'ELYBY'" : "'JAVA_OFFLINE'";
+            return !exists(connection, """
+                    SELECT 1 FROM account_identities
+                    WHERE account_uuid = ?
+                      AND kind IN (%s)
+                    """.formatted(family), accountUuid);
+        });
+    }
+
+    private static boolean isVerifiedKind(String kind) {
+        return "JAVA_PREMIUM".equals(kind) || KIND_ELYBY.equals(kind);
     }
 
     private static void validateKind(String kind) {
@@ -755,6 +805,34 @@ public final class VoidAuthAccountStore implements AutoCloseable {
                     return existing.get().equals(accountUuid);
                 }
 
+                // First-login anti-conflict: an authenticated holder may only add the
+                // other member of their verified family (Mojang <-> Ely.by). Binding
+                // across the pirata/verified divide without the holder-authenticated
+                // switch flow is refused: the first form owns the nickname.
+                if (isVerifiedKind(kind)) {
+                    boolean hasOffline = exists(connection, """
+                            SELECT 1 FROM account_identities
+                            WHERE account_uuid = ? AND kind = 'JAVA_OFFLINE'
+                            """, accountUuid);
+                    boolean hasVerified = exists(connection, """
+                            SELECT 1 FROM account_identities
+                            WHERE account_uuid = ?
+                              AND kind IN ('JAVA_PREMIUM', 'ELYBY')
+                            """, accountUuid);
+                    if (hasOffline && !hasVerified) return false;
+                } else if ("JAVA_OFFLINE".equals(kind)) {
+                    boolean hasVerified = exists(connection, """
+                            SELECT 1 FROM account_identities
+                            WHERE account_uuid = ?
+                              AND kind IN ('JAVA_PREMIUM', 'ELYBY')
+                            """, accountUuid);
+                    boolean hasOffline = exists(connection, """
+                            SELECT 1 FROM account_identities
+                            WHERE account_uuid = ? AND kind = 'JAVA_OFFLINE'
+                            """, accountUuid);
+                    if (hasVerified && !hasOffline) return false;
+                }
+
                 return execute(
                         connection,
                         """
@@ -778,6 +856,75 @@ public final class VoidAuthAccountStore implements AutoCloseable {
                         .isPresent();
             }
 
+            throw ex;
+        }
+    }
+
+    /**
+     * Import-only restore: binds an identity exactly as exported, bypassing the
+     * first-login anti-conflict guard of {@link #bindVerifiedIdentity}. The caller
+     * must already have validated the whole snapshot (account, name keys and every
+     * identity) before writing anything; a collision with a live account still
+     * fails. Never use for live logins or link commands.
+     */
+    public boolean bindRestoredIdentity(
+            UUID accountUuid,
+            IdentityKind kind,
+            UUID externalUuid
+    ) throws SQLException {
+        return bindRestoredIdentity(
+                accountUuid,
+                Objects.requireNonNull(kind).name(),
+                externalUuid
+        );
+    }
+
+    public boolean bindRestoredIdentity(
+            UUID accountUuid,
+            String kind,
+            UUID externalUuid
+    ) throws SQLException {
+        validateKind(kind);
+        Objects.requireNonNull(accountUuid);
+        Objects.requireNonNull(externalUuid);
+        try {
+            return booleanTransaction(connection -> {
+                if (!lockAccount(connection, accountUuid)) {
+                    return false;
+                }
+                Optional<UUID> existing = query(
+                        connection,
+                        """
+                        SELECT account_uuid
+                        FROM account_identities
+                        WHERE kind = ? AND external_uuid = ?
+                        """,
+                        row -> UUID.fromString(row.getString(1)),
+                        kind,
+                        externalUuid
+                );
+                if (existing.isPresent()) {
+                    return existing.get().equals(accountUuid);
+                }
+                return execute(
+                        connection,
+                        """
+                        INSERT INTO account_identities (
+                            kind, external_uuid, account_uuid
+                        )
+                        VALUES (?, ?, ?)
+                        """,
+                        kind,
+                        externalUuid,
+                        accountUuid
+                ) == 1;
+            });
+        } catch (SQLException ex) {
+            if (isDuplicate(ex)) {
+                return resolveIdentity(kind, externalUuid)
+                        .filter(accountUuid::equals)
+                        .isPresent();
+            }
             throw ex;
         }
     }

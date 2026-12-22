@@ -32,8 +32,13 @@ final class VoidAuthStableAccountSessionTest {
             assertEquals(VoidAuthAuthService.Result.SUCCESS, auth.register(accountId, "LinkedPlayer",
                     "first-secret".toCharArray(), "first-secret".toCharArray(),
                     VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE));
-            assertTrue(accounts.bindVerifiedIdentity(accountId, VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM,
-                    premiumId));
+            // Anti-conflict: the linked premium identity joins via the holder's
+            // staged claim completed by the proved re-login (resolve), which is
+            // exactly the session shape exercised below.
+            assertTrue(accounts.stagePremiumClaim(accountId, premiumId, "LinkedPlayer",
+                    clock.millis() + 600_000L));
+            assertEquals(accountId, new VoidAuthPremiumAccountService(accounts, clock)
+                    .resolve(premiumId, "LinkedPlayer").accountUuid());
             var sessions = new VoidAuthSessionStore(clock, Duration.ofMinutes(5));
             var api = new VoidAuthApi(accounts, sessions);
             var recovery = new VoidAuthRecoveryService(accounts, sessions, passwords,

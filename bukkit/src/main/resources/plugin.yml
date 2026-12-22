@@ -24,10 +24,6 @@ commands:
     aliases: [sair]
     usage: /logout
     permission: voidauth.use.logout
-  unregister:
-    aliases: [unreg]
-    usage: /unregister <password> <password>
-    permission: voidauth.use.unregister
   2fa:
     usage: /2fa <setup|confirm <code>|cancel [player]>
     permission: voidauth.use.2fa
@@ -68,8 +64,6 @@ permissions:
     default: true
   voidauth.use.changepassword:
     default: true
-  voidauth.use.unregister:
-    default: true
   voidauth.use.2fa:
     default: true
   voidauth.use.logout:
@@ -94,7 +88,6 @@ permissions:
       voidauth.use.login: true
       voidauth.use.register: true
       voidauth.use.changepassword: true
-      voidauth.use.unregister: true
       voidauth.use.2fa: true
       voidauth.use.logout: true
       voidauth.use.authmode: true

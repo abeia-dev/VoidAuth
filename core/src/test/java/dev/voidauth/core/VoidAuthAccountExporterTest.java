@@ -60,8 +60,8 @@ final class VoidAuthAccountExporterTest {
         try (var source = VoidAuthAccountStore.sqlite(sourceFile, 1)) {
             assertTrue(source.insert(new VoidAuthAccount(alpha, "Alpha_One", alphaHash, 1_000L),
                     VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, offlineIdentity));
-            assertTrue(source.bindVerifiedIdentity(alpha,
-                    VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premiumIdentity));
+            assertTrue(source.stagePremiumClaim(alpha, premiumIdentity, "Alpha_One", 9_999_999_999L));
+            assertTrue(source.completeVerifiedPremiumClaim(premiumIdentity, "Alpha_One", 1_000L));
             assertTrue(source.bindVerifiedIdentity(alpha,
                     VoidAuthAccountStore.IdentityKind.BEDROCK, bedrockIdentity));
             assertTrue(source.saveRecovery(alpha, recoveryCipher, 42L));

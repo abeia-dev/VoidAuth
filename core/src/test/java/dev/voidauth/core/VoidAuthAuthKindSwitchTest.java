@@ -200,8 +200,10 @@ final class VoidAuthAuthKindSwitchTest {
             assertEquals(VoidAuthAuthKindSwitchService.Result.SUCCESS,
                     kinds.stageVerified(account, PREMIUM, expiredMojang,
                             clock.millis() - 1));
-            var stale = premium.resolve(expiredMojang, "SwitchStale");
-            assertFalse(stale.automatic());
+            // The pirata-first nickname is fixed for everyone else (anti-conflict):
+            // an expired switch proof is denied instead of offered the password.
+            assertThrows(VoidAuthAccountStore.FirstFormConflictException.class,
+                    () -> premium.resolve(expiredMojang, "SwitchStale"));
             assertEquals(OFFLINE, kinds.currentKind(account).orElseThrow());
 
             assertEquals(VoidAuthAuthKindSwitchService.Result.SUCCESS,

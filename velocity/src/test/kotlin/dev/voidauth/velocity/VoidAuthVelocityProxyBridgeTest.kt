@@ -1,5 +1,6 @@
 package dev.voidauth.velocity
 
+import com.velocitypowered.api.event.command.CommandExecuteEvent
 import com.velocitypowered.api.event.connection.LoginEvent
 import com.velocitypowered.api.event.connection.PluginMessageEvent
 import com.velocitypowered.api.event.player.ServerPreConnectEvent
@@ -166,6 +167,29 @@ class VoidAuthVelocityProxyBridgeTest {
             )
         }
         assertEquals(listOf(f.lobby), f.automaticTransfers)
+    }
+
+    @Test
+    fun `server command is blocked while logging in and allowed after authentication`() {
+        val f = Fixture()
+        val token = f.start()
+        assertTrue(f.bridge.isPendingLogin(f.player))
+        val blocked = CommandExecuteEvent(f.player, "server lobby")
+        f.bridge.onCommandExecute(blocked)
+        assertFalse(blocked.result.isAllowed)
+        val upper = CommandExecuteEvent(f.player, "SERVER lobby")
+        f.bridge.onCommandExecute(upper)
+        assertFalse(upper.result.isAllowed)
+        val other = CommandExecuteEvent(f.player, "spawn")
+        f.bridge.onCommandExecute(other)
+        assertTrue(other.result.isAllowed)
+        val response = f.response(token)
+        f.bridge.onPluginMessage(PluginMessageEvent(f.actualConnection, f.player, VoidAuthVelocityProxyBridge.CHANNEL, response))
+        assertTrue(f.bridge.isAuthenticated(f.player))
+        assertFalse(f.bridge.isPendingLogin(f.player))
+        val allowed = CommandExecuteEvent(f.player, "server lobby")
+        f.bridge.onCommandExecute(allowed)
+        assertTrue(allowed.result.isAllowed)
     }
 
     @Test

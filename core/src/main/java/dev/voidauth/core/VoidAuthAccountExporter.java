@@ -476,7 +476,10 @@ public final class VoidAuthAccountExporter {
                 inserted.add(exported);
                 for (int index = 1; index < identities.size(); index++) {
                     Identity identity = identities.get(index);
-                    if (!target.bindVerifiedIdentity(account.uuid(), identity.kind(),
+                    // Imports restore a snapshot verbatim, so they bind every
+                    // exported identity directly (the first-login guard protects
+                    // live logins, not restores). A real collision still fails.
+                    if (!target.bindRestoredIdentity(account.uuid(), identity.kind(),
                             identity.externalUuid()))
                         throw new ImportConflictException("Verified identity is already linked in the target");
                 }

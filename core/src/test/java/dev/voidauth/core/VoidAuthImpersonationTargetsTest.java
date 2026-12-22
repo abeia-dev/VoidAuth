@@ -36,11 +36,14 @@ final class VoidAuthImpersonationTargetsTest {
         accounts.insert(new VoidAuthAccount(VoidAuthImpersonationTargets.offlineUuid("Pirata1"),
                 "Pirata1", "$2a$pirata", now));
         // Upgraded pirata: offline-form UUID with a linked premium identity (the misclassification case).
+        // Seeded through the holder's staged claim (proved re-login), the only
+        // cross-family migration path left after the first-login anti-conflict.
         UUID upgradedUuid = VoidAuthImpersonationTargets.offlineUuid("Upgraded1");
         UUID upgradedPremium = UUID.fromString("6f1c0b8e-1111-4a2b-9c3d-4e5f60718293");
-        accounts.insert(new VoidAuthAccount(upgradedUuid, "Upgraded1", "$2a$upgraded", now));
-        assertTrue(accounts.bindVerifiedIdentity(upgradedUuid,
-                VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, upgradedPremium));
+        accounts.insert(new VoidAuthAccount(upgradedUuid, "Upgraded1", "$2a$upgraded", now),
+                VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, upgradedUuid);
+        assertTrue(accounts.stagePremiumClaim(upgradedUuid, upgradedPremium, "Upgraded1", now + 60_000_000L));
+        assertTrue(accounts.completeVerifiedPremiumClaim(upgradedPremium, "Upgraded1", now));
         // Original account created through the premium flow: premium-form UUID and bound identity.
         UUID originalPremium = UUID.fromString("1a2b3c4d-2222-4b3c-8d4e-5f60718294a5");
         accounts.insert(new VoidAuthAccount(originalPremium, "Original1", "$2a$original", now),

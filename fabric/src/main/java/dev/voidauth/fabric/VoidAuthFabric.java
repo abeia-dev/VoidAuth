@@ -187,9 +187,6 @@ public final class VoidAuthFabric implements ModInitializer {
             dispatcher.register(net.minecraft.commands.Commands.literal("changepassword")
                     .then(net.minecraft.commands.Commands.argument("passwords", greedyString())
                             .executes(context -> 0)));
-            dispatcher.register(net.minecraft.commands.Commands.literal("unregister")
-                    .then(net.minecraft.commands.Commands.argument("passwords", greedyString())
-                            .executes(context -> 0)));
             dispatcher.register(net.minecraft.commands.Commands.literal("2fa")
                     .then(net.minecraft.commands.Commands.argument("action", greedyString())
                             .executes(context -> 0)));
@@ -425,6 +422,8 @@ public final class VoidAuthFabric implements ModInitializer {
                     UUID accountUuid;
                     boolean premiumAuto;
                     boolean registered;
+                    // First-login anti-conflict denial gets its own kick message.
+                    boolean firstFormConflict = false;
                     try {
                         if (identityMode == VoidAuthIdentityMode.ONLINE || mixedPremium) {
                             var resolvedPremium = new VoidAuthPremiumAccountService(accounts, Clock.systemUTC())
@@ -435,6 +434,12 @@ public final class VoidAuthFabric implements ModInitializer {
                             accountUuid = resolvedPremium.accountUuid();
                             premiumAuto = resolvedPremium.automatic();
                         } else {
+                            var joinOwner = accounts.findByName(handler.player.getGameProfile().name());
+                            if (joinOwner.isPresent()
+                                    && accounts.hasForeignJavaForm(joinOwner.get().uuid(),
+                                            VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE.name()))
+                                throw new VoidAuthAccountStore.FirstFormConflictException(
+                                        "Nickname already belongs to a first-form account");
                             accountUuid = accounts.resolveIdentity(
                                     VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, uuid).orElse(uuid);
                             premiumAuto = false;
@@ -442,6 +447,11 @@ public final class VoidAuthFabric implements ModInitializer {
                         registered = accounts.find(accountUuid)
                                 .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
                                 .isPresent();
+                    } catch (VoidAuthAccountStore.FirstFormConflictException ex) {
+                        firstFormConflict = true;
+                        accountUuid = null;
+                        premiumAuto = false;
+                        registered = false;
                     } catch (Exception ex) {
                         accountUuid = null;
                         premiumAuto = false;
@@ -450,8 +460,13 @@ public final class VoidAuthFabric implements ModInitializer {
                     UUID resolved = accountUuid;
                     boolean automaticPremium = premiumAuto;
                     boolean hasAccount = registered;
+                    boolean conflict = firstFormConflict;
                     server.execute(() -> {
                         if (connections.get(uuid) != handler || sessions == null) return;
+                        if (conflict) {
+                            handler.disconnect(Component.literal(messages.get("disconnect-name-reserved")));
+                            return;
+                        }
                         if (resolved == null) {
                             handler.disconnect(Component.literal(messages.get("storage-unavailable")));
                             return;
@@ -647,6 +662,12 @@ public final class VoidAuthFabric implements ModInitializer {
                         resolved = account.accountUuid();
                         automaticPremium = account.automatic();
                     } else {
+                        var preJoinOwner = accounts.findByName(attempt.name);
+                        if (preJoinOwner.isPresent()
+                                && accounts.hasForeignJavaForm(preJoinOwner.get().uuid(),
+                                        VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE.name()))
+                            throw new VoidAuthAccountStore.FirstFormConflictException(
+                                    "Nickname already belongs to a first-form account");
                         resolved = accounts.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE,
                                 attempt.uuid).orElse(attempt.uuid);
                         sessions.begin(attempt.uuid, resolved, attempt.address,
@@ -657,6 +678,9 @@ public final class VoidAuthFabric implements ModInitializer {
                         registered = accounts.find(resolved)
                                 .filter(account -> !account.passwordHash().equals(VoidAuthAccountStore.UNREGISTERED_HASH))
                                 .isPresent();
+                } catch (VoidAuthAccountStore.FirstFormConflictException ex) {
+                    attempt.handler.disconnect(Component.literal(messages.get("disconnect-name-reserved")));
+                    return;
                 } catch (Exception ex) {
                     attempt.handler.disconnect(Component.literal(messages.get("storage-unavailable")));
                     return;
@@ -1102,11 +1126,19 @@ public final class VoidAuthFabric implements ModInitializer {
                         return;
                     }
                     if (verifiedOriginal) {
-                        boolean linked = accounts.bindVerifiedIdentity(accountUuid,
+                        // First-login anti-conflict: a form-fixed pirata account
+                        // migrates only through the staged claim (proved re-login).
+                        boolean foreignForm = accounts.hasForeignJavaForm(accountUuid,
+                                VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM.name());
+                        boolean linked = !foreignForm && accounts.bindVerifiedIdentity(accountUuid,
                                 VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, uuid);
                         if (linked) linked = accounts.enablePremiumAuto(accountUuid, uuid);
                         if (linked) accounts.cancelPremiumClaim(accountUuid);
-                        outcome = linked ? 1 : 0;
+                        if (!linked && foreignForm)
+                            outcome = accounts.stagePremiumClaim(accountUuid, uuid,
+                                    player.getGameProfile().name(),
+                                    System.currentTimeMillis() + 600_000L) ? 2 : 0;
+                        else outcome = linked ? 1 : 0;
                     } else {
                         String name = player.getGameProfile().name();
                         var profile = mixedVerifier.lookup(name);
@@ -1517,7 +1549,7 @@ public final class VoidAuthFabric implements ModInitializer {
         if (raw == null || raw.length() > 512) return true;
         String label = VoidAuthCommandLabel.normalize(raw);
         if (label.equals("login") || label.equals("register")
-                || label.equals("changepassword") || label.equals("unregister")
+                || label.equals("changepassword")
                 || label.equals("2fa") || label.equals("recovery")) {
             if (current != null && current.server != null)
                 current.server.execute(() -> {
@@ -1692,7 +1724,7 @@ public final class VoidAuthFabric implements ModInitializer {
         String[] parts = raw.split(" ", -1);
         String command = parts[0].toLowerCase(Locale.ROOT);
         if (command.startsWith("voidauth:")) command = command.substring("voidauth:".length());
-        boolean requiresAuth = command.equals("changepassword") || command.equals("unregister");
+        boolean requiresAuth = command.equals("changepassword");
         if (requiresAuth != sessions.isAuthenticated(uuid)) {
             handler.player.sendSystemMessage(Component.literal(requiresAuth
                     ? messages.get("login-required") : messages.get("already-authenticated")));
@@ -1742,7 +1774,6 @@ public final class VoidAuthFabric implements ModInitializer {
                                         ? VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM
                                         : VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE);
                         case "changepassword" -> service.changePassword(accountUuid, secrets[0], secrets[1], secrets[2]);
-                        case "unregister" -> service.unregister(accountUuid, secrets[0], secrets[1]);
                         default -> VoidAuthAuthService.Result.INVALID_PASSWORD;
                     };
                 } catch (Exception ignored) {
@@ -1760,10 +1791,7 @@ public final class VoidAuthFabric implements ModInitializer {
                             if (outcome == VoidAuthAuthService.Result.SUCCESS) limiter.success(name, address);
                         }
                         if (outcome == VoidAuthAuthService.Result.SUCCESS) {
-                            if (action.equals("unregister")) {
-                                sessions.disconnect(uuid);
-                                handler.disconnect(Component.literal(messages.get("account-removed")));
-                            } else if (action.equals("changepassword")) {
+                            if (action.equals("changepassword")) {
                                 handler.player.sendSystemMessage(Component.literal(messages.get("password-changed")));
                             } else if (authenticate(uuid, address)) {
                                 handler.player.sendSystemMessage(Component.literal(messages.get("authenticated")));

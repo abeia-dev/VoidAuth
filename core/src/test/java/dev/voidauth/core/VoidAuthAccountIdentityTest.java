@@ -38,16 +38,25 @@ final class VoidAuthAccountIdentityTest {
         UUID offlineIdentity = UUID.randomUUID();
         UUID premiumIdentity = UUID.randomUUID();
         try (var store = VoidAuthAccountStore.sqlite(directory.resolve("identities.db"), 1)) {
+            // First-login anti-conflict: an unbound (legacy/import placeholder) account
+            // may bind its first family; the second family only joins through the
+            // staged-claim / switch completion paths inside resolve() (holder proved).
+            // These direct binds exercise the placeholder path in both orders.
             assertTrue(store.insert(new VoidAuthAccount(account, "FirstUser", "first-hash", 1)));
             assertTrue(store.insert(new VoidAuthAccount(otherAccount, "OtherUser", "other-hash", 1)));
             assertTrue(store.bindVerifiedIdentity(account, VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, offlineIdentity));
-            assertTrue(store.bindVerifiedIdentity(account, VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premiumIdentity));
+            assertFalse(store.bindVerifiedIdentity(account, VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premiumIdentity));
             assertEquals(account, store.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, offlineIdentity).orElseThrow());
-            assertEquals(account, store.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premiumIdentity).orElseThrow());
+            // The verified family may still join the same holder account both ways
+            // (Mojang <-> Ely.by), and a placeholder may fix its first family.
+            assertTrue(store.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premiumIdentity).isEmpty());
+            UUID mojangIdentity = UUID.randomUUID();
+            assertTrue(store.bindVerifiedIdentity(otherAccount, VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, mojangIdentity));
+            assertTrue(store.bindVerifiedIdentity(otherAccount, VoidAuthAccountStore.KIND_ELYBY, premiumIdentity));
             assertFalse(store.bindVerifiedIdentity(otherAccount, VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premiumIdentity));
             assertFalse(store.bindVerifiedIdentity(account, VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, UUID.randomUUID()));
             assertTrue(store.updateHash(account, "first-hash", "changed-hash"));
-            assertEquals(account, store.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premiumIdentity).orElseThrow());
+            assertEquals(otherAccount, store.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, mojangIdentity).orElseThrow());
             assertTrue(store.delete(account, "changed-hash"));
             assertTrue(store.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, offlineIdentity).isEmpty());
             assertTrue(store.resolveIdentity(VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premiumIdentity).isEmpty());

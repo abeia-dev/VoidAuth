@@ -15,8 +15,9 @@ final class VoidAuthPremiumAutoTest {
         UUID premium = UUID.randomUUID();
         UUID other = UUID.randomUUID();
         try (var store = VoidAuthAccountStore.sqlite(file, 1)) {
-            assertTrue(store.insert(new VoidAuthAccount(account, "OwnedName", "hash", 1),
-                    VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, account));
+            // Placeholder account (no bound Java identity yet): the first family-fix
+            // bind is allowed; premium-auto still needs the explicit opt-in.
+            assertTrue(store.insert(new VoidAuthAccount(account, "OwnedName", "hash", 1)));
             assertFalse(store.premiumAutoEnabled(account));
             assertFalse(store.enablePremiumAuto(account, premium));
             assertTrue(store.bindVerifiedIdentity(account, VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premium));

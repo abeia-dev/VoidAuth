@@ -26,6 +26,12 @@ public final class VoidAuthOfflineAdmission {
         if (existing.isEmpty()) return Decision.ALLOW;
         var account = existing.get();
         if (!account.name().equals(name)) return Decision.NAME_RESERVED;
+        // First-login anti-conflict: a nickname first established by a verified
+        // account (Mojang/Ely.by) can never be taken over by an offline login,
+        // even with the canonical offline UUID derived from the name itself.
+        if (accounts.hasForeignJavaForm(account.uuid(),
+                VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE.name()))
+            return Decision.NAME_RESERVED;
         var boundId = accounts.findIdentity(VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, account.uuid());
         return boundId.orElse(account.uuid()).equals(offlineUuid) ? Decision.ALLOW : Decision.NAME_RESERVED;
     }

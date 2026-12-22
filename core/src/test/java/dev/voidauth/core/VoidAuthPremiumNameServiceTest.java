@@ -115,8 +115,10 @@ final class VoidAuthPremiumNameServiceTest {
         try (var accounts = VoidAuthAccountStore.sqlite(directory.resolve("upgrade.db"), 1)) {
             assertTrue(accounts.insert(new VoidAuthAccount(offline, "BoughtGame", "hash", 1),
                     VoidAuthAccountStore.IdentityKind.JAVA_OFFLINE, offline));
-            assertTrue(accounts.bindVerifiedIdentity(offline,
-                    VoidAuthAccountStore.IdentityKind.JAVA_PREMIUM, premium));
+            // Anti-conflict: the premium identity joins only through the holder's
+            // staged claim (completed by a proved re-login), never a bare bind.
+            assertTrue(accounts.stagePremiumClaim(offline, premium, "BoughtGame", 9_999_999_999L));
+            assertTrue(accounts.completeVerifiedPremiumClaim(premium, "BoughtGame", 1_000));
             var outcome = new VoidAuthPremiumNameService(accounts).sync(premium, "BoughtGame2");
             assertEquals(VoidAuthPremiumNameService.Outcome.RENAMED, outcome.outcome());
             assertEquals("BoughtGame", outcome.previousName());

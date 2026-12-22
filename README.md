@@ -32,11 +32,12 @@ test.voidbukkit.vdhub.fun
 
 ## Recursos
 
-- `/register`, `/login`, `/logout`, `/changepassword` e `/unregister`, com aliases em português (`registrar`, `entrar`, `sair`, `mudarsenha`).
+- `/register`, `/login`, `/logout` e `/changepassword`, com aliases em português (`registrar`, `entrar`, `sair`, `mudarsenha`).
 - Diálogo pré-join com botões para entrar, registrar e recuperar.
 - Verificação de identidade Mojang no handshake com `online-mode=false`.
 - `/premium` para vincular a conta original e habilitar o auto-login premium por conta.
 - `/elyby` para vincular a conta Ely.by à conta com senha (com o mesmo fluxo de confirmação do `/premium`).
+- **Anti-conflito de primeiro login:** o primeiro login fixa a forma do nick (pirata, Mojang ou Ely.by). Depois disso, outro tipo de conta já não consegue usar aquele nick — só se o titular excluir a conta ou trocar de forma com `/authmode` (ou concluir o vínculo provado do `/premium`/`/elyby`). Vale nos dois sentidos e entre quaisquer tipos.
 - `/authmode` para trocar a forma de autenticação da própria conta entre pirata, Mojang e Ely.by, em qualquer direção, com prova dos dois lados (sessão autenticada + identidade de destino provada ou confirmada no reconectar).
 - Modo `ONLINE_ONLY`: aceita somente contas Ely.by verificadas e contas originais Mojang.
 - Pré-configuração guiada automática na primeira entrada de um operador/admin (sem comando), explicando cada opção antes de perguntar.
@@ -92,6 +93,16 @@ O progresso é salvo em `setup-state.properties`: se cair no meio, reconectar (o
 | `ONLINE` | Somente contas originais Mojang (exige `online-mode=true`). |
 | `ONLINE_ONLY` | **Somente contas Ely.by verificadas e contas originais Mojang.** Nomes offline são recusados na entrada. |
 | `NETWORK` (ou `PROXY`) | A verificação acontece no proxy Velocity (redes com vários servidores). |
+
+### Anti-conflito: o primeiro login fixa o nick
+
+O primeiro login que registra um nick (pirata, Mojang ou Ely.by) fixa a forma daquela conta. A partir daí:
+
+- um pirata que pegou um nick primeiro **bloqueia** qualquer login daquele nick como original ou Ely.by — nenhum outro provedor entra, nem com a senha da conta pirata;
+- o inverso também vale: um nick criado primeiro como original/Ely.by **bloqueia** o login pirata.
+- as únicas saídas são as do próprio titular: **excluir a conta** (libera o nick para qualquer forma) ou **trocar de forma com `/authmode`** (pirata ↔ Mojang ↔ Ely.by, com prova dos dois lados). O vínculo de `/premium`/`/elyby` continua disponível para o titular autenticado concluir a migração com o reconectar provado, mas ninguém de fora consegue tomar o nick dessa forma.
+
+No Velocity, enquanto o jogador ainda está logando, o `/server` é bloqueado e nenhuma transferência para outro servidor acontece sem a prova assinada do servidor de login — se o servidor de login cair, a conexão é recusada em vez de cair direto no servidor principal sem autenticação (falha fechada).
 
 ### Vincular conta Ely.by com `/elyby`
 
@@ -386,7 +397,6 @@ Crie o banco e o usuário antes de iniciar o servidor: o VoidAuth cria as tabela
 | `/login <senha>` | `log`, `entrar` | — |
 | `/logout` | `sair` | — |
 | `/changepassword <atual> <nova> <nova>` | `changepass`, `mudarsenha` | — |
-| `/unregister <senha> <senha>` | — | `voidauth.command.unregister` |
 | `/2fa <setup\|confirm\|cancel [player]\|admin-setup\|admin-confirm <code>\|login <code>\|recover>` | `recovery` | — |
 | `/premium` | — | — |
 | `/elyby [cancel]` | — | — |
@@ -444,7 +454,7 @@ confirme primeiro sua identidade e autenticação, restrinja o acesso inicial ao
 OP com `op <nick>`. Em servidor offline, nunca confie apenas no apelido como prova de identidade.
 O assistente de primeira configuração abre **automaticamente** para o primeiro operador/`voidauth.admin` autenticado numa instalação nova — **sem comando algum** — e guia por botões clicáveis no chat (texto livre só para o nome do servidor), explicando cada opção antes de perguntar e executando o reload final no console sozinho. Ele pergunta somente os valores que faltam (nome do servidor, idioma, modo de identidade, chat/menu+chat em `authentication.auth-method`), nunca sobrescreve valores já configurados explicitamente, persiste o progresso em `setup-state.properties` (retomando após reiniciar) e nunca concede OP ou permissões. Em modo offline, um apelido não verificado nunca é confiado: é preciso sessão autenticada ou conta verificada. Clientes anteriores a 1.21.6, que não abrem o formulário, usam o chat automaticamente naquela conexão.
 
-Os nós de uso dos jogadores (`voidauth.use.login`, `voidauth.use.register`, `voidauth.use.changepassword`, `voidauth.use.unregister`, `voidauth.use.2fa`, `voidauth.use.logout` e `voidauth.use.authmode`) possuem `default: true`. As permissões administrativas abaixo possuem `default: op`:
+Os nós de uso dos jogadores (`voidauth.use.login`, `voidauth.use.register`, `voidauth.use.changepassword`, `voidauth.use.2fa`, `voidauth.use.logout` e `voidauth.use.authmode`) possuem `default: true`. As permissões administrativas abaixo possuem `default: op`:
 
 - `voidauth.admin`
 - `voidauth.impersonate`
