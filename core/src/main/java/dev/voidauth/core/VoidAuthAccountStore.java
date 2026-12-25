@@ -153,6 +153,8 @@ public final class VoidAuthAccountStore implements AutoCloseable {
         config.setMinimumIdle(1);
         config.setConnectionTimeout(10_000);
         config.setValidationTimeout(5_000);
+        config.setIdleTimeout(60_000);
+        config.setMaxLifetime(30L * 60_000);
         config.setAutoCommit(true);
 
         if (username != null) {

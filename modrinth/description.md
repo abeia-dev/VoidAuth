@@ -4,6 +4,15 @@ VoidAuth lets verified Minecraft Java accounts (Mojang and Ely.by) and offline p
 
 **No client mod or proxy required** for a standalone server. Downloads are available for **Paper/Purpur/Leaf**, **Spigot** (chat-only variant) and **Velocity** (proxy component), plus a server-only **Fabric** mod for Minecraft 26.4 — pick the file for your platform in the version list, or get everything on [GitHub](https://github.com/abeia-dev/VoidAuth/releases).
 
+## What's new in 0.1.12
+
+- **Runtime optimizations (no behavior change):** session-expiry sweep now runs every 5s instead of every second; the chat-login XP countdown only sends level/exp updates when the displayed value actually changes; HikariCP pools get explicit idle timeout (60s) and max lifetime (30min).
+
+## What's new in 0.1.11
+
+- **First-login anti-conflict:** the first login fixes the nickname's form (pirate, Mojang or Ely.by). After that, a different kind of account can no longer use that nickname — only the holder can free or migrate it (delete the account, or switch form with `/authmode`, or complete the proved `/premium`/`/elyby` link). This applies in every direction.
+- **Login-server bypass fixed:** `/server` is blocked while the player is still logging in (not just on a bypass server), and with no reachable login server the connection is refused instead of falling through to the main server unauthenticated.
+
 ## What's new in 0.1.10
 
 - **Optional two-step login for admins (Paper/Spigot):** set `authentication.require-admin-2fa: true` and operators / `voidauth.admin` holders must enter an authenticator code (`/2fa login <code>`) right after their password. Enrollment uses a separate Admin authenticator entry (`/2fa admin-setup` → scan the QR map → `/2fa admin-confirm <code>`) and requires a password-proved session — IP auto-login never bypasses the second factor, and an unenrolled admin is disconnected with instructions instead of entering.
@@ -69,6 +78,15 @@ Choose from 20 languages. Change `language` in `config.yml` and run `/voidauth r
 O VoidAuth permite que contas verificadas do Minecraft Java (Mojang e Ely.by) e jogadores offline compartilhem o mesmo servidor. Quem tem conta verificada pode vincular a identidade para entrar automaticamente. Quem joga offline registra uma senha e usa `/login` quando volta.
 
 **Sem mod no cliente e sem proxy** num servidor standalone. Há downloads para **Paper/Purpur/Leaf**, **Spigot** (variante só por chat) e **Velocity** (componente de proxy), além do mod **Fabric** (só servidor) para Minecraft 26.4 — escolha o arquivo da sua plataforma na lista de versões, ou pegue tudo no [GitHub](https://github.com/abeia-dev/VoidAuth/releases).
+
+## Novidades da 0.1.12
+
+- **Otimizações de runtime (sem mudança de comportamento):** a varredura de sessões expiradas roda a cada 5s em vez de a cada segundo; a contagem regressiva de XP no chat só envia atualização quando o valor exibido muda de fato; os pools HikariCP ganham idle timeout (60s) e vida máxima (30min) explícitos.
+
+## Novidades da 0.1.11
+
+- **Anti-conflito de primeiro login:** o primeiro login fixa a forma do nick (pirata, Mojang ou Ely.by). Depois disso, outro tipo de conta não consegue mais usar aquele nick — só o próprio titular libera ou migra (excluir a conta, trocar com `/authmode`, ou concluir o vínculo provado de `/premium`/`/elyby`). Vale em qualquer direção.
+- **Bypass do servidor de login corrigido:** o `/server` é bloqueado enquanto o jogador ainda está logando (não só num servidor de bypass) e, sem servidor de login alcançável, a conexão é recusada em vez de cair direto no servidor principal sem autenticação.
 
 ## Novidades da 0.1.10
 

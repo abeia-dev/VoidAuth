@@ -166,7 +166,18 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
      * countdown never eats earned XP.
      */
     private record LoginXpCountdown(long deadlineNanos, long totalNanos, int snapshotTotalExperience,
-            int snapshotLevel, float snapshotProgress) { }
+            int snapshotLevel, float snapshotProgress, int lastLevel, float lastProgress) {
+        LoginXpCountdown(long deadlineNanos, long totalNanos, int snapshotTotalExperience,
+                         int snapshotLevel, float snapshotProgress) {
+            this(deadlineNanos, totalNanos, snapshotTotalExperience, snapshotLevel, snapshotProgress,
+                    Integer.MIN_VALUE, Float.NaN);
+        }
+
+        LoginXpCountdown withDisplay(int level, float progress) {
+            return new LoginXpCountdown(deadlineNanos, totalNanos, snapshotTotalExperience,
+                    snapshotLevel, snapshotProgress, level, progress);
+        }
+    }
     private final Map<UUID, LoginXpCountdown> loginXpCountdowns = new ConcurrentHashMap<>();
     /** Flight permission snapshotted while a player is pending; restored on authentication. */
     private record FlightSnapshot(boolean allowFlight) { }
@@ -420,7 +431,7 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
                     if (sessions.isExpired(player.getUniqueId()))
                         player.kick(messageComponent(messages.get("session-expired", player.getName())));
                 }
-            }, 20L, 20L);
+            }, 20L, 100L);
             Bukkit.getScheduler().runTaskTimer(this, this::tickLoginXpCountdowns, 10L, 10L);
         } catch (Exception ex) {
             // The cause is part of the answer: without it an operator can only guess which
@@ -3141,13 +3152,22 @@ public final class VoidAuthBukkitPlugin extends JavaPlugin implements Listener {
             LoginXpCountdown countdown = entry.getValue();
             long remaining = countdown.deadlineNanos() - System.nanoTime();
             if (remaining <= 0) {
-                player.setLevel(0);
-                player.setExp(0f);
+                if (countdown.lastLevel() != 0 || countdown.lastProgress() != 0f) {
+                    player.setLevel(0);
+                    player.setExp(0f);
+                    loginXpCountdowns.put(entry.getKey(), countdown.withDisplay(0, 0f));
+                }
                 continue;
             }
             long seconds = (remaining + 999_999_999L) / 1_000_000_000L;
-            player.setLevel((int) Math.min(Integer.MAX_VALUE, seconds));
-            player.setExp((float) remaining / (float) countdown.totalNanos());
+            int level = (int) Math.min(Integer.MAX_VALUE, seconds);
+            float progress = (float) remaining / (float) countdown.totalNanos();
+            // setLevel/setExp broadcast packets; skip unchanged values (the bar only
+            // needs an update when the displayed second or fraction actually moved).
+            if (level != countdown.lastLevel()) player.setLevel(level);
+            if (Float.compare(progress, countdown.lastProgress()) != 0) player.setExp(progress);
+            if (level != countdown.lastLevel() || Float.compare(progress, countdown.lastProgress()) != 0)
+                loginXpCountdowns.put(entry.getKey(), countdown.withDisplay(level, progress));
         }
         // Lazily arm the countdown and the pending flight grant for pending players reached
         // without the prompt block; authenticated players get their flight grant back (the
